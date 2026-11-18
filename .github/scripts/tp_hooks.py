@@ -678,7 +678,7 @@ class TestPlanHooks:
         print(f"  [{ticket_key}] Score: {total}/10 ({verdict_str})")
 
     def _publish_score_labels(self, pr_number, verdict, *, nonfatal=False):
-        for label in (self.scored_label, *VERDICT_LABELS[verdict]):
+        for label_index, label in enumerate((self.scored_label, *VERDICT_LABELS[verdict])):
             live = self.ensure_current()
             if live is not None or self.score_revision is not None:
                 labels = live.get("labels") if isinstance(live, dict) else None
@@ -695,7 +695,11 @@ class TestPlanHooks:
             except RuntimeError:
                 if not nonfatal:
                     raise
-                print(f"  [TP-{pr_number}] Score label publication failed", file=sys.stderr)
+                kind = "scored" if label_index == 0 else (
+                    "human-sign-off" if verdict == "Ready" else "rubric-fail"
+                )
+                print(f"  [TP-{pr_number}] WARNING: Score label publication failed (kind={kind})",
+                      file=sys.stderr)
                 self.publication_failed = True
                 continue
             print(f"  [TP-{pr_number}] Added score label {label}")
