@@ -2,7 +2,7 @@
 
 ## Status
 
-- Rounds completed: 4
+- Rounds completed: 7
 - Open gaps: 0
 - Exit criteria met: Yes
 
@@ -80,21 +80,21 @@ A plugin or individual extension load failure displays an error message, placed 
 
 ---
 
-### R1.Q5: Extension BFF authentication and authorization
+### R1.Q5: Plugin backend authentication and authorization
 
-What support is required when an extension uses a backend-for-frontend (BFF)?
+What support is required when an extension uses a plugin backend?
 
 #### Answer
 
-The OSAC UI proxy should forward the user's token to the extension's BFF so the BFF can perform authentication and authorization checks.
+The OSAC UI proxy should forward the user's token to a plugin backend, which uses it for authentication and authorization checks.
 
 #### Impact
 
-The PRD must include extension BFF support and token forwarding for the BFF's user checks.
+The PRD must include plugin backend support and token forwarding for user checks.
 
 #### Decision (D5)
 
-The OSAC UI proxy forwards the user's token to an extension's BFF for authentication and authorization checks.
+The OSAC UI proxy forwards the user's token to a plugin backend for authentication and authorization checks.
 
 ---
 
@@ -212,6 +212,58 @@ Cloud Provider Admin, Tenant Admin, and Tenant User share the page-opening capab
 
 ---
 
+## Round 5 — Navigation visibility and direct URL access
+
+### R5.Q1: Should role restrictions apply only to navigation visibility, or also to direct route access?
+
+#### Answer
+
+Filter plugin navigation by role only. Direct URLs remain accessible regardless of role.
+
+#### Impact
+
+The PRD and design apply role checks to navigation visibility only. They do not block direct route access based on the user's role.
+
+#### Decision (D12)
+
+Plugin role metadata controls navigation visibility only; direct routes are not gated by this rule. D12 supersedes D2's direct-page-access interpretation and narrows D11 to navigation visibility. This user-directed decision conflicts with the current Jira Feature Definition of Done, which still requires direct-link denial; Jira has not been changed.
+
+---
+
+## Round 6 — Context-provider failure behavior
+
+### R6.Q1: What should happen when a ContextProvider extension fails?
+
+#### Answer
+
+Do not display an in-UI error message for a failed ContextProvider. Log the failure with `console.error`, skip that provider, and continue rendering its nested providers and application content.
+
+#### Impact
+
+The PRD and design distinguish route-extension failures, which retain a route-local error message, from ContextProvider failures, which are logged and skipped without blocking the application content or healthy sibling providers.
+
+#### Decision (D13)
+
+A ContextProvider extension that fails during resolution or render is logged with `console.error` and omitted from the provider chain. Its nested providers and application children continue rendering without an in-UI error. D13 qualifies D4 for ContextProvider failures.
+
+## Round 7 — Shared TLS opt-out
+
+### R7.Q1: Should one setting disable the HTTPS requirement for both plugin frontend and backend URLs?
+
+#### Answer
+
+Yes. HTTPS remains required by default for plugin frontend and backend URLs. Setting `PLUGINS_INSECURE=1` on the proxy disables the HTTPS requirement for both. No separate CLI opt-out is used.
+
+#### Impact
+
+The PRD, design, testplan, development scripts, and plugin documentation must describe one opt-out for both URL types.
+
+#### Decision (D14)
+
+`PLUGINS_INSECURE=1` is the single opt-out that permits HTTP plugin frontend and backend URLs. HTTPS is required for both when the variable is unset or has any value other than `1`. [User]
+
+---
+
 ## Remaining Gaps
 
-No clarification gaps remain that block drafting. The PRD should carry forward decisions D1–D5 and D7–D11; D6's page-audience interpretation is refined by D11.
+No clarification gaps remain that block drafting. The PRD should carry forward decisions D1–D5 and D7–D14; D6's page-audience interpretation is refined by D11. D12 records the latest user direction and the remaining Jira wording discrepancy.
