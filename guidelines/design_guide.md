@@ -17,38 +17,6 @@ A design EP answers:
 - How does the system behave on failure, and how does it recover?
 - What is the test strategy?
 
-## Two accepted layouts
-
-A design EP may use either layout. Both are accepted for new designs.
-
-- **This repository's template** ([design_template.md](design_template.md)),
-  used by designs written by hand and by designs published before November
-  2026. It covers the full EP section set.
-- **The simplified layout**, shipped with the design workflow at
-  `osac-ai-skills/.design/templates/design.md` (see
-  [osac-project/osac-ai-skills#13](https://github.com/osac-project/osac-ai-skills/pull/13)).
-  It is short by design: one paragraph, one diagram, about 15 numbered
-  points, and the topics that change, compiled into one or two pages.
-
-The two layouts differ in one way that matters to an author: which sections
-the design must have. The simplified layout's sections, their rules, and the
-length and plain-language limits live in one place, the section guidance that
-ships with the workflow:
-`osac-ai-skills/.design/templates/section-guidance.md`. This guide does not
-restate them, so there is one rule set to keep correct.
-
-Two things an author needs to know, in either layout:
-
-- The review applies the simplified layout's rules only to designs written in
-  that layout. A design in this repository's template keeps its own section
-  set, and the review does not expect simplified-format sections in it.
-- The detailed test plan is a separate file, `testplan.md`, reviewed on its
-  own. A design in the simplified layout has no Test Plan section.
-
-Existing designs keep the layout they were merged with. The layout applies
-to designs drafted from now on. A design that changes no interface says so
-in one line instead of listing one.
-
 ## PRD vs Design EP
 
 OSAC uses a two-stage enhancement process. The PRD comes first and defines
@@ -81,17 +49,6 @@ Description** section — name them explicitly when describing who triggers
 each step.
 
 ## Per-Section Authoring Guidance
-
-This section describes the sections of this repository's template. A design
-written in the simplified layout follows the section guidance that ships with
-the workflow, at
-`osac-ai-skills/.design/templates/section-guidance.md`. Where the two differ,
-the layout the design uses decides. Two differences matter most:
-
-- A simplified-layout design has no Test Plan section. Its test plan is a
-  separate file, `testplan.md`, reviewed on its own.
-- A simplified-layout design includes UX Alignment only when it changes the
-  UI or a matching `@temp-api` file exists.
 
 These apply across all sections:
 
@@ -222,9 +179,6 @@ section is transient: when a question is resolved during review, fold the
 answer into the relevant section and remove the entry.
 
 ### Test Plan
-
-This section belongs to this repository's template. A simplified-layout design
-leaves the test plan out of the design and publishes it as `testplan.md`.
 
 *Not required until targeted at a release.* List concrete test scenarios
 under Unit, Integration, and E2E sub-sections — not general strategy. Each
