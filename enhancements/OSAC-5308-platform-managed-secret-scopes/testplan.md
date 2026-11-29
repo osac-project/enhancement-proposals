@@ -2,27 +2,24 @@
 
 ## Overview
 
-- **Feature** — Platform-managed Secret scopes for Core in 0.6. [PRD](prd.md), [Design](design.md).
-- **Total test cases** — 21, including the seven rows in the Secret type table.
-- **Requirements covered** — 5 of 5 behavioral PRD requirements. IDs match the [clarification log](clarifications.md). Documentation is tracked in Gaps.
-- **Interface changes covered** — 7 of 7. These are planned tests.
+Platform-managed Secrets use a hidden `system` project in each regular tenant. The plan has 15 scenarios and 21 cases, including seven Secret type cases. All five behavioral requirements and seven interface changes have planned checks. [PRD](prd.md), [Design](design.md), [Clarification log](clarifications.md)
 
 ## Test Case Index
 
 | ID | Scenario | IC | Priority |
 | --- | --- | --- | --- |
 | TC-R1Q1-01 | Manage each supported Secret type | IC-1 | critical |
-| TC-R1Q1-02 | Keep scope and ownership immutable | IC-1 | high |
+| TC-R1Q1-02 | Provision and reserve the hidden project | IC-1 | high |
 | TC-R1Q1-03 | Preserve the three existing scopes | IC-1 | high |
-| TC-R1Q2-01 | Delegate controller CRUD and bind Get to the owner | IC-1, IC-2 | critical |
+| TC-R1Q2-01 | Limit controller management to explicitly authorized identities | IC-1, IC-2 | critical |
 | TC-R1Q2-02 | Resolve a protected storage Secret by name | IC-2 | critical |
-| TC-R1Q3-01 | Hide protected metadata and values from tenants | IC-1 | critical |
-| TC-R1Q3-02 | Suppress protected Secret watch events | IC-3 | high |
+| TC-R1Q3-01 | Hide the project and its contents | IC-1 | critical |
+| TC-R1Q3-02 | Suppress hidden-project watch events | IC-3 | high |
 | TC-R1Q3-03 | Redact references and preserve them on update | IC-3 | critical |
-| TC-R1Q3-04 | Limit Vault data and metadata access | IC-7 | critical |
-| TC-R1Q4-01 | Delete one tenant's protected Secrets and Vault entries | IC-4, IC-7 | critical |
-| TC-R1Q4-02 | Keep offboarding pending when Vault deletion fails | IC-4, IC-7 | critical |
-| TC-R1Q4-03 | Serialize a protected write with tenant deletion | IC-4 | high |
+| TC-R1Q3-04 | Prove platform-only access to the tenant Vault mount | IC-7 | critical |
+| TC-R1Q4-01 | Delete the tenant's hidden project and Vault data | IC-4, IC-7 | critical |
+| TC-R1Q4-02 | Keep offboarding pending after cleanup fails | IC-4, IC-7 | critical |
+| TC-R1Q4-03 | Prevent a protected write from surviving tenant deletion | IC-4 | high |
 | TC-R1Q5-01 | Manage protected Secrets through the private REST API | IC-1 | high |
 | TC-R1Q5-02 | Manage protected Secrets through the CLI | IC-5 | high |
 | TC-R1Q5-03 | Manage protected Secrets through the web console | IC-6 | critical |
@@ -39,12 +36,12 @@
 
 ##### Steps
 
-1. As a provider admin, use private Create and Get for each type with the fixture below and `platform_managed=true` on tenant A.
-2. Attempt to change `data` using an explicit field mask. Read the object again, then delete it.
+1. As a provider admin, create each Vault-backed type in `acme/system` through private Secrets Create and read it by ID.
+2. Update the data with an explicit field mask, read it again, then delete it.
 
 ##### Expected Results
 
-Every Create returns `platform_managed=true` and owner A. Get returns the submitted bytes. After Delete, Get by ID returns `NotFound`.
+Create returns tenant `acme` and project `system`. Get returns the fixture value. Get after Delete returns `NotFound`.
 
 | Type | Data fixture | Update result |
 | --- | --- | --- |
@@ -54,23 +51,17 @@ Every Create returns `platform_managed=true` and owner A. Get returns the submit
 | User data | `userdata` with a cloud-init fixture | Update returns `InvalidArgument`. Get returns the original bytes. |
 | Value | `value=first` | Get returns `value=second`. |
 | SSH public key | `public_key` with a generated test public key | Get returns the replacement public key. |
-| Service-account credential | `client_secret` with a synthetic value | Provider-admin Get returns the replacement bytes. |
+| Service-account credential | `client_secret` with a synthetic value | Get returns the replacement bytes. |
 
-#### TC-R1Q1-02 — Keep scope and ownership immutable
+#### TC-R1Q1-02 — Provision and reserve the hidden project
 
 | Interface Change | Priority | Automation |
 | --- | --- | --- |
 | IC-1 | high | automated |
 
-##### Steps
+**Steps.** Run provisioning twice for a new tenant and an existing tenant. Repeat with a pre-existing ordinary `system` project. As a tenant admin, try to claim the reserved name, modify the provisioned project, or grant membership to it. Try to change a protected Secret's tenant or project and to create a duplicate name in the same project.
 
-1. As a provider admin, attempt protected Create without an owner, with `shared` or `system` as owner, and with the hub backend.
-2. Attempt to clear an existing protected Secret's flag or move it to another tenant. Attempt to create a second protected Secret at the same owner, project, and name.
-
-##### Expected Results
-
-- Invalid scope, backend, and update requests return `InvalidArgument`. The duplicate returns `AlreadyExists`.
-- A subsequent admin Get returns the original ID, scope, and owner.
+**Expected.** The platform provisions one hidden project per eligible tenant. An existing project with that name blocks activation for its tenant and keeps its existing visibility. Tenant claims and mutations are rejected and grant no access. Moving the Secret is rejected, a duplicate returns `AlreadyExists`, and the same name can be used in an ordinary project.
 
 #### TC-R1Q1-03 — Preserve the three existing scopes
 
@@ -78,40 +69,21 @@ Every Create returns `platform_managed=true` and owner A. Get returns the submit
 | --- | --- | --- |
 | IC-1 | high | automated |
 
-##### Steps
+**Steps.** With a pre-feature client, read ordinary tenant Secrets, shared metadata, and a global `system` Secret as a provider admin. Use an existing shared template with a shared pull Secret.
 
-1. Use a pre-feature client and records restored from before the migration. Also create Secrets with the new flag omitted under tenant A, `shared`, and `system`.
-2. Query them through the public API as a tenant and as a provider admin. As the Fulfillment controller, call private Get with just the Secret ID for each existing scope. Verify that a shared template can select its existing shared pull Secret.
-
-##### Expected Results
-
-- The tenant can list and Get its ordinary Secret. Shared metadata follows the existing visibility rules, and direct tenant Get of shared values returns `PermissionDenied`.
-- Provider-admin public List includes the global `system` Secret and public Get returns its fixture value. Tenant Get returns `NotFound`.
-- The controller's ID-only private Gets return the fixture values for the existing scopes. The configured template selects its shared pull Secret.
+**Expected.** Ordinary Secrets keep their tenant/project access. Tenant callers can list allowed shared metadata, with shared values restricted to platform callers. Provider-admin public reads of the global Secret still work. The existing shared template resolves its pull Secret.
 
 ### R1.Q2 — Controller access and tenant-bound resolution
 
-#### TC-R1Q2-01 — Delegate controller CRUD and bind Get to the owner
+#### TC-R1Q2-01 — Limit controller management to explicitly authorized identities
 
 | Interface Change | Priority | Automation |
 | --- | --- | --- |
 | IC-1, IC-2 | critical | automated |
 
-##### Preconditions
+**Steps.** Give the configured Fulfillment controller permission to create, list, read, update, and delete a synthetic Secret in `acme/system` through private RPCs. Repeat with an identity lacking the grant. Attempt to use the Secret for a consuming resource owned by another tenant.
 
-- A disposable deployment with the provisioned Fulfillment controller client and a managed tenant automation identity. Tenants A and B have distinct test Secrets.
-
-##### Steps
-
-1. Use a token issued to the Fulfillment controller to create a protected Secret for A, list by owner, Get with `expected_tenant=A`, update it, and Get again.
-2. Repeat Get for the same ID with `expected_tenant=B`, then without `expected_tenant`. Also submit the private Get as managed tenant automation and as a platform service identity with no Secrets grant.
-3. Delete A's Secret as the controller and read B's Secret.
-
-##### Expected Results
-
-- Owner A's private list includes the Secret and omits its values. The matched reads give the original and replacement bytes.
-- The wrong owner returns `NotFound`. The missing expected owner returns `InvalidArgument`. Tenant automation and the ungranted platform service receive `PermissionDenied` from the private API.
-- Get of the deleted ID returns `NotFound`. Get for B still returns B's original bytes.
+**Expected.** The granted controller completes the workflow. The ungranted caller receives `PermissionDenied`. A cross-tenant use is rejected before Secret data is fetched.
 
 #### TC-R1Q2-02 — Resolve a protected storage Secret by name
 
@@ -119,51 +91,31 @@ Every Create returns `platform_managed=true` and owner A. Get returns the submit
 | --- | --- | --- |
 | IC-2 | critical | automated |
 
-##### Preconditions
+**Steps.** In tenants A and B, create `system/vast-east` with distinct synthetic values. In A's ordinary `storage` project create another Secret of the same name. Resolve a full reference to project `system` and name `vast-east` for a resource in A, then repeat for B. Try A's lookup with an explicit B tenant selector, a missing name, and A's ordinary local reference.
 
-- Tenants A and B each own a protected opaque Secret named `vast-east` in their `storage` project with distinct synthetic `config.yaml` values. A also has an ordinary Secret with the same name and project.
+**Expected.** Each full lookup finds exactly one Secret for the consuming resource's tenant and reads its value by the returned ID. Cross-tenant and missing targets fail without a value. The ordinary local reference still resolves within `storage`.
 
-##### Steps
+### R1.Q3 — Protected metadata, values, and references
 
-1. As the authorized Fulfillment controller, use private `Secrets/List` with exact owner, project `storage`, name `vast-east`, and `platform_managed=true` for each tenant. Get each returned ID with its matching `expected_tenant`.
-2. Repeat the name lookup for an empty project scope in A.
-
-##### Expected Results
-
-- Each List returns one ID and no value. Each Get returns only the selected tenant's synthetic `config.yaml` value. A's ordinary Secret does not appear.
-- The empty project returns zero matches.
-
-### R1.Q3 — Protected values, metadata, and reference redaction
-
-#### TC-R1Q3-01 — Hide protected metadata and values from tenants
+#### TC-R1Q3-01 — Hide the project and its contents
 
 | Interface Change | Priority | Automation |
 | --- | --- | --- |
 | IC-1 | critical | automated |
 
-##### Steps
+**Steps.** As the owning Tenant Admin, a Tenant User, a managed service account, and a second tenant user, try Project and Secret List (including `limit=0`, positive pages, and name/project filters), Get, Update, and Delete against a hidden project and its Secret. Use a service-account credential in the hidden project and an ordinary credential as a control. Try private RPCs with the tenant identities.
 
-1. Create a tenant-associated protected Secret in A and a global protected Secret. Query public List with a name filter, `limit=0`, and a positive page size as A's Tenant Admin and Tenant User, a tenant automation identity, and a user from B.
-2. For supported public verbs, try each protected ID and a random absent ID. Try calling the private endpoint with the same tenant credentials.
-3. As A's authorized tenant user, create an ordinary Secret with the same name and project as A's protected one. Repeat List and Get.
-4. As provider admin, create a tenant-managed and a platform-managed service-account credential Secret for A. As A's Tenant Admin, filter public List for both and Get each by ID.
+**Expected.** Tenant lists and totals omit the project and its Secrets. Direct accesses by ID match an absent object where the caller has the verb. Private RPCs deny tenant identities. The owning Tenant Admin can still read the ordinary service-account credential.
 
-##### Expected Results
-
-- Before the ordinary create, filtered List returns `total=0` and an empty page. No protected name or ID appears.
-- Public Get, Update, and Delete return the same `NotFound` result as for the random absent ID when the caller has that verb. Private RPCs return `PermissionDenied`.
-- The ordinary create succeeds. An authorized List returns exactly one result and Get returns only the ordinary values.
-- A's Tenant Admin sees only the tenant-managed credential in List and can Get its fixture value. Get for the platform-managed credential returns `NotFound`.
-
-#### TC-R1Q3-02 — Suppress protected Secret watch events
+#### TC-R1Q3-02 — Suppress hidden-project watch events
 
 | Interface Change | Priority | Automation |
 | --- | --- | --- |
 | IC-3 | high | automated |
 
-**Steps:** 1. Open an authenticated public watch as A before the writes. → 2. Create, update, and delete protected Secrets in A and `system`, then perform the same operations on a visible Secret to provide control events.
+**Steps.** Start an authenticated tenant Watch. Create a hidden project in a provisionable test tenant and create, update, and delete a protected Secret. Send ordinary project and Secret controls in the watched partition. Include a built-in `system` tenant control.
 
-**Expected:** Within 30 seconds of the final visible operation, the watch has delivered the visible controls in broker order and contains no protected Secret payload or identifier. Use the watched partition's control events to distinguish filtering from an inactive subscriber.
+**Expected.** Within 30 seconds of the final visible operation, Watch delivers the ordinary controls in broker order. It emits no hidden-project or protected Secret payload or identifier.
 
 #### TC-R1Q3-03 — Redact references and preserve them on update
 
@@ -171,91 +123,53 @@ Every Create returns `platform_managed=true` and owner A. Get returns the submit
 | --- | --- | --- |
 | IC-3 | critical | automated |
 
-##### Preconditions
+**Steps.** Seed a tenant-readable resource with a protected full reference. Compare public Get, List, an exact reference-ID filter, and public event projection for references to the hidden project and the built-in `system` tenant. Round-trip the empty reference in a public label update. Try public attachment by protected name and ID. Through the private path, try a same-owner authorized change, a cross-tenant change, a wrong type or lifecycle state, and an ungranted destination change. Fail the target lookup during projection when identifiers are insufficient.
 
-- Seed a tenant-readable resource with a protected reference in the Fulfillment server test fixture. Include a second resource without a reference and a Secret whose name exists only in the protected scope. Mapper fixtures include full and local reference forms for both protected scopes.
+**Expected.** The public reference remains present with empty identifying fields. The exact-ID filter returns zero results and a zero total. Label updates keep the stored canonical reference. Public attachment fails like an unknown target. Only an eligible authorized private update changes the reference or its destination. A failed lookup withholds the affected response or event.
 
-##### Steps
-
-1. Get and list the resource as A's Tenant Admin. Filter the list by the configured Secret ID and pass a fixture event through public projection.
-2. Submit an allowed label update that includes the redacted reference. On the second resource, try to attach the protected Secret by name or ID through a public write.
-3. Check the stored reference via private Get as the provider admin. Use an eligible private writer to update it by name with a same-tenant Secret of the expected type and lifecycle state. Try a wrong owner, wrong type, invalid lifecycle state, and an ungranted writer. Exercise a permitted credential destination update and the same attempted update without the grant.
-4. Fail the metadata lookup when projecting public output for the referenced resource.
-
-##### Expected Results
-
-- The public reference message stays present with empty identifying fields for both protected scopes. The ID filter returns zero items and a zero total. The event contains no Secret ID, name, scope, owner, project, or bytes.
-- The metadata update persists the new label. The protected-only name and ID have the same rejection as a missing name or ID.
-- After the public metadata update, the provider-admin Get still returns the original canonical reference.
-- The permitted private write stores the new canonical name and ID. Denied writes preserve the stored reference and credential destination. Only an authorized platform writer can change the destination.
-- When the metadata lookup fails, the affected public output is withheld.
-
-#### TC-R1Q3-04 — Limit Vault data and metadata access
+#### TC-R1Q3-04 — Prove platform-only access to the tenant Vault mount
 
 | Interface Change | Priority | Automation |
 | --- | --- | --- |
 | IC-7 | critical | automated |
 
-**Steps:** 1. Store a protected Secret through Fulfillment. → 2. Read its data and list A's protected keys against the real backend with the Fulfillment role and a role restricted to A's ordinary mount.
+**Steps.** Create a Vault-backed Secret in A's hidden project. Verify the existing `system/<name>` key path and data through Fulfillment's Vault role. Try direct Vault authentication and key listing with a tenant identity and test the permitted platform roles.
 
-**Expected:** The Fulfillment role reads the fixture value and lists the expected key. The restricted role's read and list receive HTTP `403` without key names or values. Its ordinary mount remains readable according to that role's policy.
+**Expected.** The Fulfillment role can fetch the fixture and list its key. Tenant identities gain neither a usable mount credential nor key names or values. The enabled deployment grants ordinary mount access only to authorized platform identities.
 
-### R1.Q4 — Offboarding deletes owned protected Secrets
+### R1.Q4 — Offboarding removes protected values before completion
 
-#### TC-R1Q4-01 — Delete one tenant's protected Secrets and Vault entries
-
-| Interface Change | Priority | Automation |
-| --- | --- | --- |
-| IC-4, IC-7 | critical | automated |
-
-##### Preconditions
-
-- Tenants A and B have protected Secrets with the same name. A has a protected Secret in the root project and one in a child project. Seed one synthetic unreferenced key in A's protected Vault storage to represent an interrupted Create.
-
-##### Steps
-
-1. Request deletion of A via the private Tenant API. Poll every second for up to five minutes until the tenant Get returns `NotFound`.
-2. Check A's owner filter and verify cleanup through the Vault API for the chosen layout. Read B's Secret and a platform-global control Secret.
-
-##### Expected Results
-
-- The controller removes A's project Secrets. The provider-admin owner filter returns `total=0` when tenant deletion finishes.
-- A's Vault namespace is gone for tenant-local placement. For shared placement, the mount is available and lists zero keys under A's prefix. Both checks include the synthetic orphan. B and the global control return their original values.
-
-#### TC-R1Q4-02 — Keep offboarding pending when Vault deletion fails
+#### TC-R1Q4-01 — Delete the tenant's hidden project and Vault data
 
 | Interface Change | Priority | Automation |
 | --- | --- | --- |
 | IC-4, IC-7 | critical | automated |
 
-##### Steps
+**Steps.** Create protected Secrets with the same name in tenants A and B. Seed a synthetic orphan and a historical version in A's Vault namespace. Delete A. Poll every second for up to five minutes, then check the project, Secret inventory, and namespace.
 
-1. On an isolated backend, temporarily deny the Vault cleanup operation for the chosen layout, then request tenant deletion.
-2. Observe the backend denial for A. Check tenant Get every second for 15 seconds following that denial. Restore the grant and allow the actual reconciler to retry.
+**Expected.** A's project and Secret records disappear before A completes deletion. Its Vault namespace is absent, including the orphan and old version. B and a global control Secret return their original values.
 
-##### Expected Results
+#### TC-R1Q4-02 — Keep offboarding pending after cleanup fails
 
-- While the backend denies cleanup, tenant Get retains its deletion timestamp and still returns the tenant. The test observes a real deletion attempt and leaves completion to the controller.
-- Within five minutes of restoring the grant, tenant Get returns `NotFound` and Vault confirms A's protected data is gone using the check from TC-R1Q4-01. Fixture teardown restores the policy even if the test fails.
+| Interface Change | Priority | Automation |
+| --- | --- | --- |
+| IC-4, IC-7 | critical | automated |
 
-#### TC-R1Q4-03 — Serialize a protected write with tenant deletion
+**Steps.** In the isolated OpenBao fixture, deny namespace removal. Delete A, observe the actual denial, and poll A every second for 15 seconds. Restore the grant and let reconciliation retry.
+
+**Expected.** Tenant deletion stays pending during the denial. Within five minutes of restoring the grant, tenant Get returns `NotFound` and A's Vault namespace is absent. Restore the test policy in teardown on every exit.
+
+#### TC-R1Q4-03 — Prevent a protected write from surviving tenant deletion
 
 | Interface Change | Priority | Automation |
 | --- | --- | --- |
 | IC-4 | high | automated |
 
-##### Steps
+**Steps.** Use concurrent clients and a server barrier to order protected Create or Update against tenant Delete. Once the Vault settlement behavior is confirmed, delay an accepted write past the caller's timeout in the deployed fixture.
 
-1. Use concurrent API clients and a test barrier to exercise both lock orders for protected Create and tenant Delete.
-2. Read the caller's result and wait for tenant deletion, using the lifecycle bound from TC-R1Q4-01 for the deployed check.
+**Expected.** A write begun after deletion starts returns `FailedPrecondition`. An earlier write can leave no protected data once deletion completes. Completion waits for project cleanup and verified namespace removal.
 
-##### Expected Results
-
-- When deletion takes the owner lock first, Create returns `FailedPrecondition`. When Create finishes first, its returned ID becomes `NotFound` before tenant removal completes.
-- Both lock orders end with A's protected Vault storage removed, using the check from TC-R1Q4-01. The deployed case uses the real storage path and controller. The in-process PostgreSQL subcase makes the ordering deterministic.
-- Add the timed-out-write subcase after Core resolves the settlement mechanism. Tenant deletion completes only after cleanup is verified and the timed-out operation can no longer add protected data for A.
-
-### R1.Q5 — Provider-admin workflows through three interfaces
+### R1.Q5 — Provider-admin workflows
 
 #### TC-R1Q5-01 — Manage protected Secrets through the private REST API
 
@@ -263,15 +177,9 @@ Every Create returns `platform_managed=true` and owner A. Get returns the submit
 | --- | --- | --- |
 | IC-1 | high | automated |
 
-##### Steps
+**Steps.** POST synthetic Secrets to `/api/private/v1/secrets` under `acme/system` and a second tenant's `system`. List with `this.metadata.tenant` and `this.metadata.project` filters. PATCH Acme's value with an explicit mask, GET it, and DELETE it.
 
-1. As a provider admin, POST a protected `VALUE` Secret under A and B. GET the private collection with the owner and flag CEL filter for A.
-2. PATCH A's data with an explicit mask, GET by ID, then DELETE A's Secret and query both owners again.
-
-##### Expected Results
-
-- The filter for A returns only A's ID and no Secret data. Get by ID returns the replacement value.
-- After deleting A's Secret, the filter for A returns zero and B's still returns one. Get of A's ID returns HTTP `404`.
+**Expected.** List returns the selected owner's Secret metadata without its value. Get returns the replacement bytes. Deleting Acme's Secret leaves the other owner's Secret available.
 
 #### TC-R1Q5-02 — Manage protected Secrets through the CLI
 
@@ -279,15 +187,9 @@ Every Create returns `platform_managed=true` and owner A. Get returns the submit
 | --- | --- | --- |
 | IC-5 | high | automated |
 
-##### Steps
+**Steps.** In a private admin session, select tenant `acme` and project `system`, create a synthetic Secret, then list by tenant/project and describe, get, edit, and delete it. As a tenant user, Get another protected Secret by ID.
 
-1. In a private admin session, run `osac --tenant acme create secret --platform-managed --name fixture --type value --from-file=value=<fixture-file>` and capture its ID. Use `get secret --filter` for scope and owner, `describe secret <id>`, and `get secret <id> -o yaml`.
-2. Use `edit secret <id>` to update the data, verify it with structured Get, and delete by ID. Repeat Get from a tenant session while a second protected test Secret exists.
-
-##### Expected Results
-
-- List and describe identify the owner and scope. Structured Get in the private session returns the expected synthetic bytes before and after the edit. Private Delete exits zero and the following Get reports `NotFound`.
-- The tenant session's Get of an existing protected ID reports `NotFound`, and its output contains no protected metadata or data.
+**Expected.** The admin sees the owner and project and reads the value only through an authorized detail operation. Edit changes the value and Delete removes the Secret. Tenant Get returns `NotFound` without identifying details.
 
 #### TC-R1Q5-03 — Manage protected Secrets through the web console
 
@@ -295,54 +197,26 @@ Every Create returns `platform_managed=true` and owner A. Get returns the submit
 | --- | --- | --- |
 | IC-6 | critical | automated |
 
-##### Steps
+**Steps.** As provider admin, select tenant A and its `system` project. Create, filter, open, edit, and delete a synthetic Secret. Before deleting it, sign in as A's Tenant Admin and try its list and captured detail link. In a UI unit case, render an empty reference.
 
-1. In the deployed console as provider admin, choose **Platform-managed**, select tenant A, create a Secret, then filter by A. Open the details, update its fixture value, and read the result.
-2. Sign in as A's Tenant Admin, open the tenant Secrets page, and try the captured detail link.
-3. Return as provider admin, delete the Secret, and check the owner-filtered list. In the UI unit subcase, render a resource with an empty reference through the mocked Connect transport.
-
-##### Expected Results
-
-- The admin list and detail show the owner and scope. The edited value appears through the allowed detail action.
-- The tenant list omits the Secret, and its detail link displays the ordinary unavailable-resource state. The rendered empty reference shows **Configured** with no Secret link or identifier.
-- The admin list no longer includes the deleted Secret.
+**Expected.** The admin sees the selected owner and project and can manage the Secret. The tenant list omits the Secret and the captured link shows the usual unavailable state. The unit case shows **Configured** without a link or identifier.
 
 ## Execution and Boundaries
 
-Paths below are relative to the `osac` repository. The cases extend the named suites. The commands are suite entry points. [Test policy](https://github.com/osac-project/osac/blob/6c883aa9f/docs/INTEGRATION-TESTING.md).
+These are planned checks. Commands run from the `osac` checkout or the stated component directory. [Integration test policy](https://github.com/osac-project/osac/blob/6c883aa9f/docs/INTEGRATION-TESTING.md)
 
-| Suite | Command and prerequisites | Real dependencies and doubles |
+| Owner | Cases | Tier and execution |
 | --- | --- | --- |
-| A — Fulfillment server and mapper | In `fulfillment-service/`, `ginkgo run --timeout 10m internal/servers`. Extend `private_secrets_server_test.go`, `generic_mapper_test.go`, and `events_server_test.go`. Container runtime for PostgreSQL. | Component integration for handler/DB cases uses an in-process Fulfillment server and real PostgreSQL, with controlled tenancy and Vault. Mapper-only cases use the unit tier with a lookup double. |
-| B — Fulfillment `it/` | From the monorepo root, `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment`, after `make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac`. Use a disposable Kind cluster with the service-only phase and the existing credentials fixtures. | Real Fulfillment, PostgreSQL, Keycloak, OpenBao, and deployed Fulfillment reconcilers. Watch tests use real Kafka. The name lookup uses synthetic bundle values. The operator, AAP, and external providers are outside this boundary. |
-| C — Vault policy and failure harness | Extend Suite B with a **proposed** fixture for the restricted ordinary-mount role, owner cleanup checks, and a reversible failure for the chosen Vault layout. The target is Suite B after that fixture is added. | Real OpenBao, Vault data and metadata APIs, and Fulfillment credentials. A test-controlled policy change injects the failure. |
-| D — Maintained UI browser suite | In `osac-ui/`, use the Playwright harness in `apps/playwright` and proposed `apps/e2e-tests/src/generic/secret-scopes.spec.ts`. Register a `secret-scopes` project, then use the proposed command `pnpm --filter @osac/playwright exec playwright test --project=secret-scopes --workers=1`. Requires a deployed console with provider-admin and tenant-admin browser identities. | E2E through a real browser, SPA, Go proxy, Keycloak, Fulfillment, PostgreSQL, and OpenBao. Isolate the fixture's tenants and delete its test-owned objects in teardown. |
-| E — Console reference display | In `osac-ui/`, `pnpm --filter @osac/app-frontend run test`. Extend the shared resource-detail tests. | Unit coverage measures rendering with a mocked Connect transport. |
-
-| Owner | Behavior and requirement | Tier and evidence path |
-| --- | --- | --- |
-| Fulfillment [DEV] | Secret type policy and old-client inputs, IC-1, R1.Q1 | Component integration. TC-R1Q1-01–03 in B, extending `it_public_secrets_test.go`. Compatibility uses a pre-feature client and a fixture with pre-migration Secrets. |
-| Fulfillment [DEV] | Ownership locks and CRUD permissions, IC-1/2/4, R1.Q2 and R1.Q4 | Component integration. TC-R1Q2-01 and TC-R1Q4-03 in A and B, extending `private_secrets_server_test.go` and `it_tenant_lifecycle_test.go`. The deterministic lock-order barrier lives in A. |
-| Fulfillment [DEV] | Name-based lookup and controller Get, IC-2, R1.Q2 | Component integration. TC-R1Q2-02 in B, extending `it_public_secrets_test.go` with an authorized controller client and synthetic opaque bundles. |
-| Fulfillment [DEV] | Public output and private reference updates, IC-3, R1.Q2–Q3 | Component integration and unit. TC-R1Q3-03 in A with a proposed protected-reference fixture, real PostgreSQL, and a synthetic event passed to the public event handler. The mapper suite covers full and local references and a failed metadata lookup. The resource fixture covers reference authorization, owner, type, lifecycle, and destination changes. |
-| Fulfillment [DEV] | Public List/Get and watch visibility, IC-1/3, R1.Q3 | Component integration. TC-R1Q3-01–02 in B, extending `it_public_secrets_test.go` and a proposed `it_protected_secret_events_test.go`. Real broker controls establish delivery. |
-| Fulfillment and installer [DEV] | Protected mount data access and owner cleanup, IC-4/7, R1.Q3 and R1.Q4 | Component integration. TC-R1Q3-04 and TC-R1Q4-01–02 in C, extending `it_tenant_lifecycle_test.go` and a proposed `it_protected_vault_policy_test.go`. The real policy-failure and orphan fixtures are new. |
-| Fulfillment CLI and API [DEV] | Private REST and CLI management and tenant CLI denial, IC-1/5, R1.Q3 and R1.Q5 | Component integration. TC-R1Q5-01–02 in B, extending the Secret suite and CLI harness. Real authenticated private and public gateways, CLI, and store. |
-| Web console [QE] | Provider and tenant browser journeys, IC-6, R1.Q5 | E2E. TC-R1Q5-03 in D. The existing browser harness supplies authentication. The Secret project and spec are proposed. |
-| Web console [DEV] | Render redacted reference, IC-6, R1.Q5 | Unit subcase of TC-R1Q5-03 in E. |
+| Fulfillment [DEV] | TC-R1Q1-02, TC-R1Q2-02, TC-R1Q3-03, TC-R1Q4-03 | Component integration with real PostgreSQL and controlled Vault/identity inputs. From `fulfillment-service/`, run `ginkgo run --timeout 10m internal/servers`. Extend Project, Secret, generic mapper, and event tests. Use a proposed protected-reference fixture. Projection passes a synthetic event to the public event handler. |
+| Fulfillment [DEV] | TC-R1Q1-01–03, TC-R1Q2-01–02, TC-R1Q3-01–02, TC-R1Q5-01–02 | Deployed component integration. Run `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` after `make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac`. Use real Fulfillment, PostgreSQL, Keycloak, OpenBao, and the CLI binary where applicable. Extend `it_public_secrets_test.go` and the CLI harness. Use real Kafka and a proposed Watch fixture. |
+| Fulfillment [DEV] | TC-R1Q3-04, TC-R1Q4-01–03 | The same deployed suite with the tenant lifecycle tests and proposed policy/failure fixture. Use real OpenBao, PostgreSQL, and reconcilers. A temporary fixture policy change injects the namespace deletion failure. The late-write probe depends on the settlement check. |
+| Web console [UI] | TC-R1Q5-03 display subcase | Unit. Run `pnpm --filter @osac/app-frontend run test` from `osac-ui/`. Extend the shared detail tests with a mocked Connect transport. |
+| Web console [QE] | TC-R1Q5-03 browser subcase | E2E against a real browser, console, proxy, Keycloak, Fulfillment, PostgreSQL, and OpenBao. Add the proposed spec at `apps/e2e-tests/src/generic/secret-scopes.spec.ts`, register the project, then run `pnpm --filter @osac/playwright exec playwright test --project=secret-scopes --workers=1` from `osac-ui/`. Use real provider and tenant identities and remove test-owned Secrets in teardown. |
 
 ## Gaps
 
-### Requirement Coverage Gaps
-
-- All five behavioral requirements have planned cases. Publishing the four-scope permission matrix and admin instructions is documentation work and has a release criterion in the design.
-- The protected-reference fixture, OpenBao ACL failure fixture, and Secret browser project are pending implementation. Core and UI own the relevant work under the feature. Follow-up task IDs are unresolved. [OSAC-5308](https://redhat.atlassian.net/browse/OSAC-5308)
-- Core owns the open Vault placement and timed-out write questions. The chosen layout determines the cleanup probe and fault injection in Suite C. TC-R1Q4-01 covers an orphan already present when cleanup starts. A write that lands after cleanup verification needs a case once the design resolves that behavior. [OSAC-5308](https://redhat.atlassian.net/browse/OSAC-5308)
-- A deployed browser check for **Configured** needs a resource fixture with a protected reference. The identified CaaS storage consumer is follow-up work. TC-R1Q3-03 covers server projection and the TC-R1Q5-03 unit subcase covers console display until an eligible fixture is available. [OSAC-5308](https://redhat.atlassian.net/browse/OSAC-5308)
-
-### Interface Change Coverage Gaps
-
-- All seven interface changes have planned cases. IC-7's injected Vault failure and IC-6's browser flow depend on the proposed harness additions above.
+- Core owns the proposed protected-reference, Watch, and Vault policy fixtures and the timed-out-write check. The named CaaS consumer is follow-up work. The server and UI separately check reference redaction and **Configured** until a deployed resource fixture is available.
+- The console team owns the proposed browser project. The four-scope permission matrix and admin workflow are tracked as documentation.
 
 ## Summary
 
@@ -351,9 +225,8 @@ Paths below are relative to the `osac` repository. The cases extend the named su
 | Total test cases | 21 |
 | Critical | 15 |
 | High | 6 |
-| Medium | 0 |
-| Low | 0 |
+| Medium or low | 0 |
 | Automated | 21 |
 | Manual | 0 |
-| Requirements with test cases | 5 / 5 behavioral |
+| Requirements with test cases | 5 / 5 |
 | Interface changes with test cases | 7 / 7 |
