@@ -41,6 +41,29 @@ belongs in the design EP.
 | "Clusters are reachable without manual networking setup" | Playbook names, API schemas |
 | "Admins can see storage readiness across all tenants" | Helm/installer changes |
 
+### In Scope and Out of Scope
+
+In Scope sets the boundary of this increment: which use cases, personas,
+resources, environments, or situations it covers. Out of Scope names plausible
+cases that are excluded or deferred. A single clear boundary can be enough;
+do not make a bullet for every user story or applicable feature dimension.
+User Stories explain what people can do or see and why it matters. The design
+EP explains implementation choices. Keep precise product constraints in the
+PRD when they determine eligibility or an externally visible outcome.
+
+For runtime VMaaS workload-cluster registration, this is the distinction:
+
+- **Overloaded In Scope:** "Registration verifies connectivity and access,
+  reports actionable errors, supports credential updates, and routes UI and
+  CLI requests through the workload-cluster API."
+- **Boundary:** "The initial release covers provider-admin registration of
+  one prepared OpenShift Virtualization cluster as the VMaaS target at runtime,
+  including a cluster outside ACM; tenants do not select a cluster."
+
+The readiness, error, and credential-update requirements belong with the
+relevant User Stories; API routing belongs in the design EP. Provisioning
+clusters and adopting existing VMs are Out of Scope for this increment.
+
 ### Platform vocabulary is not design leakage
 
 Referencing OSAC platform terms by name is acceptable context in a PRD:
