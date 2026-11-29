@@ -39,7 +39,8 @@ and good/bad examples, see [prd_guide.md](prd_guide.md).
 
 ## In Scope
 
-- {What this work delivers}
+- {Which use cases, personas, resources, or situations does this increment
+  cover? State only boundaries not already clear from User Stories.}
 
 ## Out of Scope
 

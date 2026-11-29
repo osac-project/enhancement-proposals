@@ -41,6 +41,38 @@ belongs in the design EP.
 | "Clusters are reachable without manual networking setup" | Playbook names, API schemas |
 | "Admins can see storage readiness across all tenants" | Helm/installer changes |
 
+### In Scope and Out of Scope
+
+In Scope sets the boundary of this increment: which use cases, personas,
+resources, environments, or situations it covers. Out of Scope names plausible
+cases that are excluded or deferred. A single clear boundary can be enough;
+do not make a bullet for every user story or applicable feature dimension.
+Stop after stating who, which resources or use cases, and under what
+conditions. A paragraph of lifecycle or status requirements remains a second
+requirements list even if it has no bullets.
+User Stories explain what people can do or see and why it matters. The design
+EP explains implementation choices. Keep precise product constraints in the
+PRD when they determine eligibility or an externally visible outcome.
+
+For runtime VMaaS workload-cluster registration, this is the distinction:
+
+- **Overloaded In Scope:** "Registration verifies connectivity and access,
+  reports actionable errors, supports credential updates, and routes UI and
+  CLI requests through the workload-cluster API."
+- **Boundary:** "The initial release covers provider-admin registration of
+  one prepared OpenShift Virtualization cluster as the VMaaS target at runtime,
+  including a cluster outside ACM; tenants do not select a cluster."
+
+The readiness, error, and credential-update requirements belong with the
+relevant User Stories; API routing belongs in the design EP. Provisioning
+clusters and adopting existing VMs are Out of Scope for this increment.
+
+When revising a draft, rebuild In Scope from coverage decisions rather than
+keeping every existing topic heading. For a DNS feature, publication status,
+cleanup and resolver behavior are requirements to place with the relevant
+User Stories; independently deliverable ExternalIP naming needs an explicit
+first-increment scope decision.
+
 ### Platform vocabulary is not design leakage
 
 Referencing OSAC platform terms by name is acceptable context in a PRD:
