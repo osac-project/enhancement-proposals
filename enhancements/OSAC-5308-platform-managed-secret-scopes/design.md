@@ -14,7 +14,7 @@ prd:
 
 ## Summary
 
-Give each regular tenant a platform-only `system` project so its Secrets stay tenant-owned and visible only to authorized platform identities. Use the existing Secret API and Vault store. [PRD](prd.md), [Juan’s proposal](https://github.com/osac-project/enhancement-proposals/pull/561#pullrequestreview-6086730611)
+Give each regular tenant a platform-only `system` project so its Secrets stay tenant-owned and visible only to authorized platform identities. Use the existing Secret API and Vault store. [PRD](prd.md)
 
 ## Motivation
 
@@ -103,6 +103,6 @@ Upgrade all serving Fulfillment replicas and controllers with the visibility rul
 ## Provenance
 
 Authored: revise @ design 0.15.0 - 760cf64, workspace main @ f0a8211
-Phases: draft, revise, revise, revise, revise, revise, revise, revise
+Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"f0a8211","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"f0a8211","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
