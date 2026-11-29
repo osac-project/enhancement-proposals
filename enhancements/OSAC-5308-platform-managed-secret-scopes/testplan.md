@@ -59,9 +59,9 @@ Create returns tenant `acme` and project `system`. Get returns the fixture value
 | --- | --- | --- |
 | IC-1 | high | automated |
 
-**Steps.** Run provisioning twice for a new tenant and an existing tenant. Repeat with a pre-existing ordinary `system` project. Try to set or clear `admin.osac.openshift.io/platform-owned` through public Project requests and through the private API as a caller other than the provisioner. As a tenant admin, try to claim the reserved name, modify the provisioned project, or grant membership to it. Try to change a protected Secret's tenant or project and to create a duplicate name in the same project.
+**Steps.** Try to create `system` through the private Project API as a caller other than the tenant reconciler. Onboard the tenant, then retry the provisioning step. As a tenant admin, try to claim the reserved name, modify the project, or grant membership to it. Try to change a protected Secret's tenant or project and to create a duplicate name in the same project.
 
-**Expected.** The platform provisions one annotated hidden project per eligible tenant. An existing project with that name blocks activation for its tenant and keeps its existing visibility. Attempts to forge or clear the annotation are rejected. Tenant claims and mutations are rejected and grant no access. Moving the Secret is rejected, a duplicate returns `AlreadyExists`, and the same name can be used in an ordinary project.
+**Expected.** Onboarding creates exactly one top-level `system` project. Retrying reuses that project. Attempts to create it through another caller or grant a tenant access are rejected. Moving the Secret is rejected, a duplicate returns `AlreadyExists`, and the same name can be used in an ordinary project.
 
 #### TC-R1Q1-03 — Preserve the three existing scopes
 
@@ -69,7 +69,7 @@ Create returns tenant `acme` and project `system`. Get returns the fixture value
 | --- | --- | --- |
 | IC-1 | high | automated |
 
-**Steps.** With a pre-feature client, read ordinary tenant Secrets, shared metadata, and a global `system` Secret as a provider admin. Use an existing shared template with a shared pull Secret.
+**Steps.** Read ordinary tenant Secrets and shared metadata as a tenant. Read a global `system` Secret as a provider admin. Use a shared template with a shared pull Secret.
 
 **Expected.** Ordinary Secrets keep their tenant/project access. Tenant callers can list allowed shared metadata, with shared values restricted to platform callers. Provider-admin public reads of the global Secret still work. The existing shared template resolves its pull Secret.
 
@@ -113,7 +113,7 @@ Create returns tenant `acme` and project `system`. Get returns the fixture value
 | --- | --- | --- |
 | IC-3 | high | automated |
 
-**Steps.** Start an authenticated tenant Watch. Create a hidden project in a provisionable test tenant and create, update, and delete a protected Secret. Send ordinary project and Secret controls in the watched partition. Include a built-in `system` tenant control.
+**Steps.** Start an authenticated tenant Watch in the onboarding fixture before the hidden project is created. Complete onboarding, then create, update, and delete a protected Secret. Send ordinary project and Secret controls in the watched partition. Include a built-in `system` tenant control.
 
 **Expected.** Within 30 seconds of the final visible operation, Watch delivers the ordinary controls in broker order. It emits no hidden-project or protected Secret payload or identifier.
 
