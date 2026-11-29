@@ -59,9 +59,9 @@ Create returns tenant `acme` and project `system`. Get returns the fixture value
 | --- | --- | --- |
 | IC-1 | high | automated |
 
-**Steps.** Run provisioning twice for a new tenant and an existing tenant. Repeat with a pre-existing ordinary `system` project. As a tenant admin, try to claim the reserved name, modify the provisioned project, or grant membership to it. Try to change a protected Secret's tenant or project and to create a duplicate name in the same project.
+**Steps.** Run provisioning twice for a new tenant and an existing tenant. Repeat with a pre-existing ordinary `system` project. Try to set or clear `admin.osac.openshift.io/platform-owned` through public Project requests and through the private API as a caller other than the provisioner. As a tenant admin, try to claim the reserved name, modify the provisioned project, or grant membership to it. Try to change a protected Secret's tenant or project and to create a duplicate name in the same project.
 
-**Expected.** The platform provisions one hidden project per eligible tenant. An existing project with that name blocks activation for its tenant and keeps its existing visibility. Tenant claims and mutations are rejected and grant no access. Moving the Secret is rejected, a duplicate returns `AlreadyExists`, and the same name can be used in an ordinary project.
+**Expected.** The platform provisions one annotated hidden project per eligible tenant. An existing project with that name blocks activation for its tenant and keeps its existing visibility. Attempts to forge or clear the annotation are rejected. Tenant claims and mutations are rejected and grant no access. Moving the Secret is rejected, a duplicate returns `AlreadyExists`, and the same name can be used in an ordinary project.
 
 #### TC-R1Q1-03 — Preserve the three existing scopes
 
