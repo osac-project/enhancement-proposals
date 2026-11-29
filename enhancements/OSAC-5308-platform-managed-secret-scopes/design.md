@@ -35,7 +35,7 @@ Fulfillment creates one top-level `system` project during onboarding for each re
 
 ### Workflow Description
 
-A Cloud Provider Admin puts an opaque Secret named `vast-east` in `acme/system`. In the CaaS storage follow-up, the selected tier refers to `vast-east` in project `system`. The authorized controller looks it up under Acme. A tenant-facing resource can show **Configured** with the reference details removed.
+A Cloud Provider Admin stores an opaque Secret named `vast-east` in `acme/system` for the CaaS storage follow-up.
 
 ### Interface Changes
 
@@ -54,7 +54,10 @@ The existing fields and RPCs support the new scope. Requirement IDs come from th
 ### Implementation Details/Notes/Constraints
 
 - **Visibility.** Identify the reserved project by tenant and the top-level name `system`. Extend the existing project checks to hide it and its contents, including from tenant admins and managed service accounts. Apply the checks before List totals and on direct reads, writes, reference lookups, and events. Controllers need an explicit grant. [Current visibility rules](https://github.com/osac-project/osac/blob/6c883aa9f/fulfillment-service/internal/auth/default_tenancy_logic.go#L113-L129)
-- **References.** A field that accepts a protected reference uses a full reference. For a resource outside `system`, its local references still resolve within its own project. Resolve the full reference in the owning tenant's `system` project and check the returned tenant and project before fetching the Secret by ID. Only authorized platform writers can set that reference or change where the credential is sent. Public responses and Watch redact the identifiers, and empty reference messages preserve stored references on public updates. [Reference rules](https://github.com/osac-project/osac/blob/6c883aa9f/fulfillment-service/docs/API.md#object-references)
+- **References.**
+  1. An authorized platform writer uses the private API to set `{"project":"system","name":"vast-east"}` on an Acme resource. This is a full reference, which can point to another project. A local reference stays in the resource's own project. Changing where the credential is sent requires the same permission. [Reference rules](https://github.com/osac-project/osac/blob/6c883aa9f/fulfillment-service/docs/API.md#object-references)
+  2. The controller gets the tenant from the resource and looks up `vast-east` in `acme/system`. It checks that the result belongs to Acme's `system` project before reading it by ID. Any tenant named in the reference must match the resource's tenant.
+  3. Public responses and Watch return an empty reference. The tenant's console can show **Configured**. If the tenant edits a label and sends the empty reference back, Fulfillment keeps the stored reference.
 - **Storage and cleanup.** Use the current Vault path and the existing project and tenant cleanup. Enable the feature where the tenant mount is platform-only and Fulfillment manages the tenant Vault namespace. Reject protected writes once tenant deletion starts. Keep deletion pending until project cleanup and namespace removal succeed, including after a timed-out write. [Vault store](https://github.com/osac-project/osac/blob/6c883aa9f/fulfillment-service/internal/vault/vault_secret_store.go#L312-L330), [Tenant cleanup](https://github.com/osac-project/osac/blob/6c883aa9f/fulfillment-service/internal/controllers/tenant/tenant_reconciler_function.go#L640-L680)
 
 ### RBAC / Tenancy
@@ -103,6 +106,6 @@ Enable provisioning during onboarding once all serving Fulfillment replicas and 
 ## Provenance
 
 Authored: revise @ design 0.15.0 - 760cf64, workspace main @ f0a8211
-Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise
+Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"f0a8211","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"f0a8211","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
