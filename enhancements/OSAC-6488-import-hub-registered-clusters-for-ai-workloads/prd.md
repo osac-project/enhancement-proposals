@@ -24,8 +24,10 @@ controls. [User]
   when its OSAC Hub has no ACM installation. [User]
 - Cloud Provider Admins can import an existing AI Capable cluster as a MaaS
   spoke through the UI, CLI, and API. They can declare its AI Grid role
-  (inference, ingress, or both) and select the registered MaaS Hub that
-  manages it. If they leave the link unset, the spoke stays unverified until
+  (inference, ingress, or both) and select the MaaS Hub that manages it.
+  An ACM hub that manages itself can be registered as a MaaS Hub and spoke
+  in one record. The admin explicitly selects that registration as its own
+  MaaS Hub. If they leave the link unset, the spoke stays unverified until
   they select a MaaS Hub. [User]
 - Cloud Provider Admins can see MaaS Hub and spoke registration outcomes
   through the UI, CLI, and API.

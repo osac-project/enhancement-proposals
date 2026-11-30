@@ -72,7 +72,7 @@ Create ignores supplied status, a masked Update targeting status returns
 | IC-3 · Update | `WorkloadClusters.Update` or `PATCH /{id}` changes labels, MaaS namespace, or AI Grid spoke role. An unlinked spoke can select a MaaS Hub once. First assignment checks ACM identity uniqueness and uses the resource version to prevent races. A conflicting write returns `Aborted`. |
 | IC-4 · Delete | Disconnect is deferred. Fulfillment explicitly denies Delete, including for admins, with `PermissionDenied`. |
 | IC-5 · CLI | With `osac login --private`, the `create`, `get`, `describe`, and `edit` commands for `workload-cluster` call the private service. |
-| IC-6 · Admin UI | Use the private service through the existing Connect proxy, forwarding the caller's identity as for External IP Pools. Offer type-specific fields and a MaaS Hub selector. Show `Available` in the list and both conditions with reasons and messages in details. |
+| IC-6 · Admin UI | Use the private service through the existing Connect proxy, forwarding the caller's identity as for External IP Pools. Offer type-specific fields and a MaaS Hub selector with a **This cluster** option for dual-type registrations during Create and first assignment. Show `Available` in the list and both conditions with reasons and messages in details. |
 | IC-7 · Placement data | List can filter by MaaS spoke type, selected MaaS Hub, AI Grid role, and `Available=True`. An inference query selects inference and combined roles. It excludes unlinked spokes and hub-only records. List returns observation timestamps for the consumer to evaluate freshness. |
 
 ### Registration fields
@@ -89,8 +89,16 @@ for uniqueness checks and observation.
 | `spec.secret` | Immutable reference to a typed kubeconfig Secret in the provider `system` scope. Required for any record with the MaaS Hub type. A spoke-only record can omit it, and observation uses the selected MaaS Hub's credential even if the spoke supplies its own. |
 | `spec.maas_hub_config.namespace` | Required with the MaaS Hub type. Names the provider's MaaS namespace and follows Kubernetes namespace syntax. |
 | `spec.maas_spoke_config.role` | Required with the MaaS spoke type. Valid values are `AI_GRID_ROLE_INFERENCE`, `AI_GRID_ROLE_INGRESS`, and `AI_GRID_ROLE_COMBINED`. |
-| `spec.maas_spoke_config.maas_hub` | Optional reference to a WorkloadCluster with the MaaS Hub type. It cannot reference the record itself, and an assigned reference cannot change or be cleared. |
+| `spec.maas_spoke_config.maas_hub` | Optional reference to a WorkloadCluster with the MaaS Hub type. A dual-type record can explicitly select itself. An assigned reference cannot change or be cleared. |
 | `spec.maas_spoke_config.managed_cluster_name` | Optional immutable ACM ManagedCluster name. If present it must be a nonempty valid Kubernetes name. If omitted, use `metadata.name`. |
+
+On Create, a dual-type record selects itself by setting `maas_hub.name`
+to its own `metadata.name` with the ID omitted. Fulfillment resolves that
+reference to the generated ID and persists the record and binding in one
+write. An unlinked dual-type record can select itself by name or ID on
+first Update under the usual version check. A self-managed hub whose ACM
+entry is `local-cluster` uses that as `managed_cluster_name` if its OSAC
+name differs.
 
 Each type's configuration is accepted only when that type is declared.
 A linked spoke reserves its effective ManagedCluster name within its
@@ -110,7 +118,8 @@ supplies `get`, `list`, and `watch` access. A watch is usable after an
 authenticated list and cache sync. Create, first hub assignment, changes
 on the selected hub, and reconnect trigger observation. An outage on one
 hub affects only records that rely on that hub's watch. A hub's own
-watch runs independently of any spoke role on the same record.
+watch runs independently of any spoke role on the same record. A
+self-selected spoke uses that watch for its ManagedCluster lookup.
 
 `HubReachable` becomes `True` when every applicable watch is usable.
 For a hub role, `Available=True` requires a usable watch on that hub.

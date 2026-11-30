@@ -196,3 +196,10 @@ in the follow-up.
 
 The OSAC-6488 follow-up discussion restores the `WorkloadCluster` resource
 name for MaaS Hub and spoke registrations.
+
+### Decision (D14) — Self-managed MaaS Hubs
+
+A registration with both MaaS Hub and spoke types can explicitly select
+itself as its MaaS Hub on Create or first assignment. Its spoke role uses
+the same watch as its hub role. An omitted selection stays unassigned.
+[Design review](https://github.com/osac-project/enhancement-proposals/pull/563#discussion_r4738973610)
