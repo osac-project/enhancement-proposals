@@ -78,7 +78,9 @@ Publication can finish before the first attachment. Once published, the reservat
 
 Release triggers deletion of the allocation’s record. The provider’s IP pool policy governs when the address can be reused, including while authoritative DNS cleanup is pending. OSAC retains unfinished cleanup, retries when access returns, and preserves records owned by others, including replacements. Recursive resolvers may still hold earlier answers after authoritative cleanup completes. [Feature acceptance criteria](https://redhat.atlassian.net/browse/OSAC-6156) · [November 25 recovery scenario](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d8)
 
-Disabling naming removes only that tenant’s managed ExternalIP records and preserves its addresses and attachments. Re-enabling with the same suffix restores the original FQDNs for surviving allocations and publishes the other eligible allocations. A November 30 clarification allows the admin to change zones while cleanup is outstanding. OSAC starts cleanup of its old-zone records and publishes in the new zone. A different suffix gives surviving allocations new names. The Cloud Provider Admin can see the new publication outcome and outstanding cleanup in the former zone independently. [User]
+Disabling naming removes only that tenant’s managed ExternalIP records and preserves its addresses and attachments. Re-enabling with the same suffix restores the original FQDNs for surviving allocations and publishes the other eligible allocations. [User]
+
+The November 30 decision allows the Cloud Provider Admin to switch a tenant’s zone during an outage. OSAC can publish in the new zone while cleanup in the former zone is pending. A different suffix gives surviving allocations new names and starts cleanup of the obsolete names, including when both suffixes use the same zone. The admin can see publication and outstanding cleanup independently. OSAC rejects a change to its own DNS settings if it would discard the only configured way to remove records it still owns, and identifies the affected zone and records. If the DNS provider revokes access directly, unfinished cleanup stays visible and OSAC retries when access returns. [Earlier cleanup safeguard](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d10) [User]
 
 ---
 
@@ -121,6 +123,8 @@ The November 25 correction names Infoblox as the requested backend. Red Hat’s 
 #### Decision (D6)
 
 Qualify at least one supported integration end to end with only ExternalIP naming enabled. From outside the tenant VirtualNetwork, verify lookup before attachment and while the attached VM lacks DNS access. Verify deletion on release and tenant disablement. After disablement and re-enablement under the same suffix during an outage, surviving allocations must resolve under their original names. Cleanup must remove records still owned by released allocations and preserve a replacement’s record even if it has the same name and address. Record the private-zone Infoblox results and any gaps even if another integration qualifies the release. [Clarify: R2.Q1] [User]
+
+On the qualifying integration, switch the tenant from zone A to zone B while OSAC cannot reach A. Verify that a permitted client outside the tenant VirtualNetwork resolves the new FQDN in B to the allocated address while the admin can still see pending cleanup in A. Restore access to A and verify that OSAC removes only its obsolete records there. Unrelated records in A and the current record in B must survive. [Clarify: R2.Q1] [User]
 
 ## Remaining Gaps
 
