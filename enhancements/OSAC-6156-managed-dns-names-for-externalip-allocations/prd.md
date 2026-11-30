@@ -35,7 +35,7 @@ In OSAC 0.6, one provider-controlled setting per tenant enables naming for exist
 
 ### Cloud Provider Admin
 
-- As a Cloud Provider Admin, I want to choose a public or private DNS zone for a tenant’s ExternalIP records so that users on the intended networks can resolve the names. OSAC manages each allocation’s record in the zone I select. The provider’s DNS configuration determines who can resolve the name. [Clarify: R1.Q1] [Clarify: R2.Q1]
+- As a Cloud Provider Admin, I want to choose a public or private DNS zone for a tenant’s ExternalIP records so that users on the intended networks can resolve the names. With naming enabled, OSAC publishes each eligible allocation’s record in the zone I select, whether the address is privately routed or internet-routable. The provider’s DNS configuration determines which clients can resolve the name. [Clarify: R1.Q1] [Clarify: R2.Q1]
 - As a Cloud Provider Admin, I want to remove or restore a tenant’s managed ExternalIP records so that I can change DNS publication without disrupting its allocations or attachments. Disabling naming deletes only that tenant’s managed ExternalIP records. Re-enabling restores the original FQDNs for surviving allocations and publishes names for other eligible addresses, including those acquired while naming was off. [Clarify: R2.Q1]
 - As a Cloud Provider Admin, I want existing ExternalIP names to keep their spelling, IPv4 answer, and DNS visibility when internal VM naming is introduced so that users can keep using the names they already share. [Clarify: R1.Q3]
 
@@ -46,17 +46,21 @@ In OSAC 0.6, one provider-controlled setting per tenant enables naming for exist
 
 ## Dependencies
 
-The initial target is Infoblox through the Red Hat OpenShift External DNS Operator. Providers using other DNS services supported by the Operator should be able to use the same integration. [Clarify: R2.Q3]
+The initial target is Infoblox through the Red Hat OpenShift External DNS Operator. For this integration, OSAC follows Red Hat’s documented DNS provider support for the Operator version OSAC supports. OSAC verifies the ExternalIP workflow in the intended private Infoblox zone and reports the results and any gaps, even if another integration qualifies the release. [Clarify: R2.Q3]
 
 The same naming, publication status, and cleanup requirements apply to every external DNS integration OSAC supports for ExternalIP records. [User]
 
-For 0.6, at least one supported integration must demonstrate lookup from outside the tenant VirtualNetwork, record deletion on allocation release and when naming is disabled for the tenant, and safe recovery after a DNS outage. Another supported integration can qualify the release. In either case, OSAC evaluates the Operator with Infoblox in the intended private zone and reports which workflows it verified and where gaps remain. Release documentation distinguishes the Operator’s documented provider support from workflows verified by OSAC. [Clarify: R2.Q3]
+At least one supported integration must demonstrate the following outcomes for 0.6. [Clarify: R2.Q3]
+
+- A client outside the tenant VirtualNetwork resolves a published reservation to its allocated IPv4 address before attachment. The same lookup succeeds when the reservation is attached to a VM that has no DNS access.
+- Releasing an allocation deletes its managed record. Disabling naming deletes that tenant’s managed ExternalIP records and preserves its allocations and attachments.
+- After naming is disabled and re-enabled during a DNS outage, surviving allocations resolve under their original names. Delayed cleanup removes stale records still owned by released allocations and preserves any record now owned by a replacement, even when its name and address match.
 
 ---
 
 ## Provenance
 
 Authored: revise @ prd 0.11.5 - 760cf64, workspace prd/OSAC-6158-externalip-dns @ cac80c4b1
-Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise
+Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->

@@ -68,7 +68,7 @@ Who needs to resolve the name, and what happens to the DNS record as the address
 
 The Cloud Provider Admin selects the publication zone. OSAC manages the allocation’s record there and reports its publication status. The provider’s DNS administrators control which networks can resolve the name. For example, they can make a private zone available over the corporate VPN. Once the record is published, a colleague on the VPN can look up the ExternalIP from a laptop outside the tenant VirtualNetwork, even if the VM has no DNS access.
 
-The November 25 Feature says privately routed ExternalIPs use private DNS. On November 30, the Feature owner clarified that the provider owns that policy. The admin’s zone selection determines where OSAC publishes for both privately routed and internet-routable allocations. [November 25 Feature acceptance criteria](https://redhat.atlassian.net/browse/OSAC-6156)
+If a tenant has both privately routed and internet-routable ExternalIPs, OSAC publishes both in the selected zone. For example, a provider can choose private DNS for corporate VPN users or a public zone for public lookup. Network routing determines whether the client can then reach the address. [Feature acceptance criteria](https://redhat.atlassian.net/browse/OSAC-6156)
 
 #### Impact
 
@@ -110,7 +110,7 @@ Does 0.6 have to wait for a proven Operator/Infoblox path? What can OSAC say abo
 
 #### Answer
 
-The initial target is Red Hat’s OpenShift External DNS Operator and its ExternalDNS operand with Infoblox. The Feature owner wants the same integration to work with the Operator’s other supported DNS services and would test them where practical. The owner confirmed that another supported integration can qualify 0.6 if it is easier to demonstrate.
+Infoblox through Red Hat’s OpenShift External DNS Operator is the initial target. OSAC follows the DNS provider support Red Hat documents for the specific Operator version OSAC supports. OSAC verifies the ExternalIP workflow in a private Infoblox zone, documents its results and reports any additional providers it exercises. Another supported integration can qualify 0.6. [User]
 
 #### Impact
 
@@ -118,7 +118,7 @@ The November 25 correction names Infoblox as the requested backend. Red Hat’s 
 
 #### Decision (D6)
 
-Qualify at least one supported integration end to end for lookup from outside the tenant VirtualNetwork, record deletion on allocation release and when naming is disabled for the tenant, and safe recovery after a DNS outage. Evaluate the Operator with Infoblox in the intended private zone and report which workflows were verified and where gaps remain, even if another integration qualifies 0.6.
+Qualify at least one supported integration end to end. From outside the tenant VirtualNetwork, verify lookup before attachment and while the attached VM lacks DNS access. Verify deletion on release and tenant disablement. After disablement and re-enablement during an outage, surviving allocations must resolve under their original names. Cleanup must remove records still owned by released allocations and preserve a replacement’s record even if it has the same name and address. Record the private-zone Infoblox results and any gaps even if another integration qualifies the release. [Clarify: R2.Q1] [User]
 
 ## Remaining Gaps
 
