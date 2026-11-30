@@ -34,11 +34,11 @@ The requester chooses the VM’s OSAC name at creation. For automatic external a
 
 #### Impact
 
-Two tenants or projects can use the same resource name safely, including nested projects with the same leaf name. An automatic allocation and a reservation with the same readable label in one project also receive distinct FQDNs. Design determines the rest of the name and documents the stable, unique spelling used when a VM name exceeds the DNS integration’s label limit.
+Two tenants or projects can use the same resource name safely, including nested projects with the same leaf name. An automatic allocation and a reservation with the same readable label in one project also receive distinct FQDNs. The provider may serve these names from a shared zone or use separate zones. Design determines the rest of the name and documents the stable, unique spelling used when a VM name exceeds the DNS integration’s label limit.
 
 #### Decision (D2)
 
-The ExternalIP allocation owns the assigned FQDN throughout its life. Preserve a readable name derived from the appropriate resource, stable under the chosen suffix and unique across allocations. Clients can discover the complete FQDN after assignment.
+The ExternalIP allocation owns its managed name. While the selected suffix stays the same, its FQDN stays stable throughout the allocation’s life. A deliberate suffix change assigns a new FQDN as described in D4. In both cases the name remains readable, derived from the appropriate resource, unique across allocations and discoverable after assignment. [User]
 
 ---
 
@@ -76,7 +76,9 @@ Publication can finish before the first attachment. Once published, the reservat
 
 #### Decision (D4)
 
-Release triggers deletion of that allocation’s record. Disabling naming removes only the tenant’s managed ExternalIP records and preserves allocations and attachments. Re-enabling restores the original FQDNs for surviving allocations and publishes other eligible allocations. After a DNS outage, OSAC retries pending cleanup and preserves unrelated records, including a record now owned by a replacement allocation. Assess cleanup in authoritative DNS. A recursive resolver may still hold an earlier answer. [Feature acceptance criteria](https://redhat.atlassian.net/browse/OSAC-6156) · [November 25 recovery scenario](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d8)
+Release triggers deletion of the allocation’s record. The provider’s IP pool policy governs when the address can be reused, including while authoritative DNS cleanup is pending. OSAC retains unfinished cleanup, retries when access returns, and preserves records owned by others, including replacements. Recursive resolvers may still hold earlier answers after authoritative cleanup completes. [Feature acceptance criteria](https://redhat.atlassian.net/browse/OSAC-6156) · [November 25 recovery scenario](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d8)
+
+Disabling naming removes only that tenant’s managed ExternalIP records and preserves its addresses and attachments. Re-enabling with the same suffix restores the original FQDNs for surviving allocations and publishes the other eligible allocations. A November 30 clarification allows the admin to change zones while cleanup is outstanding. OSAC starts cleanup of its old-zone records and publishes in the new zone. A different suffix gives surviving allocations new names. The Cloud Provider Admin can see the new publication outcome and outstanding cleanup in the former zone independently. [User]
 
 ---
 
@@ -86,17 +88,17 @@ Where can each persona find the information they need, including when there is n
 
 #### Answer
 
-The Feature owner confirmed all three interfaces for each of these reads, subject to existing permissions.
+The Feature owner confirmed the following reads in all three interfaces, subject to existing permissions.
 
 | Persona | Information available in the UI, CLI and API |
 |---|---|
 | Tenant User | On an allocation they can view, its assigned FQDN and publication status, including while detached or awaiting publication. In the UI, this belongs with External IPs. |
 | Tenant Admin | On the tenant, its assigned DNS domain, including when the tenant holds zero ExternalIPs. |
-| Cloud Infrastructure Admin | Failed publication and the affected name for pending or failed cleanup, including after the allocation has left inventory. |
+| Cloud Infrastructure Admin | Failed publications and the tenant, zone, and FQDN of each pending or failed cleanup, including former zones and allocations that have left inventory. |
 
 #### Impact
 
-An administrator who starts investigating after an outage must still be able to find unfinished cleanup. Design and UX can select the exact screens, commands and API resources.
+An administrator who starts investigating after an outage must still be able to find unfinished cleanup. A tenant user can distinguish a DNS service failure from an ownership conflict on an allocation they can view. An otherwise healthy VM and ExternalIP can be provisioned and used by address during either failure. Publication resumes after a transient DNS outage on the same allocation. Design and UX can select the exact screens, commands and API resources. [User]
 
 #### Decision (D5)
 
@@ -118,11 +120,11 @@ The November 25 correction names Infoblox as the requested backend. Red Hat’s 
 
 #### Decision (D6)
 
-Qualify at least one supported integration end to end with only ExternalIP naming enabled. From outside the tenant VirtualNetwork, verify lookup before attachment and while the attached VM lacks DNS access. Verify deletion on release and tenant disablement. After disablement and re-enablement during an outage, surviving allocations must resolve under their original names. Cleanup must remove records still owned by released allocations and preserve a replacement’s record even if it has the same name and address. Record the private-zone Infoblox results and any gaps even if another integration qualifies the release. [Clarify: R2.Q1] [User]
+Qualify at least one supported integration end to end with only ExternalIP naming enabled. From outside the tenant VirtualNetwork, verify lookup before attachment and while the attached VM lacks DNS access. Verify deletion on release and tenant disablement. After disablement and re-enablement under the same suffix during an outage, surviving allocations must resolve under their original names. Cleanup must remove records still owned by released allocations and preserve a replacement’s record even if it has the same name and address. Record the private-zone Infoblox results and any gaps even if another integration qualifies the release. [Clarify: R2.Q1] [User]
 
 ## Remaining Gaps
 
-Design owns the collision-safe name format and the supported way to publish and confirm an allocation’s record in the intended DNS zone or view. Engineering and QE own the deployment evidence for D6 and record which additional Operator providers they exercise.
+Design owns the collision-safe name format and the supported way to publish and confirm an allocation’s record in the intended DNS zone or view. Engineering and QE own the deployment evidence for D6 and record which additional Operator providers they exercise. The test plan should cover VM-derived naming and cleanup on VM deletion, and tenant-wide changes in a shared zone that also serves another tenant and existing CaaS endpoints. Support guidance should distinguish authoritative publication, lookup from a client network, and reachability of an attached VM. [User]
 
 During design, evaluate whether a provider can reuse a compatible installation of the Red Hat OpenShift External DNS Operator. [October 29 existing-installation question](https://github.com/osac-project/enhancement-proposals/pull/445#discussion_r4418976537)
 
