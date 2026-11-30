@@ -56,7 +56,7 @@ For example, the provider might publish the allocation as `build-07.dev.north.ac
 
 #### Decision (D3)
 
-Choose ExternalIP names in 0.6 that can keep their spelling, answer and visibility when internal naming is introduced. Enabling, disabling or cleaning up either kind of record must preserve the other kind.
+The 0.6 ExternalIP naming design leaves room for a distinct internal VM name under the same suffix. ExternalIP publication and cleanup preserve records owned by others. The internal VM naming Feature owns the reciprocal acceptance check. With the external allocation and its DNS configuration unchanged, enabling, disabling, or cleaning up internal VM DNS preserves the published ExternalIP FQDN, its IPv4 answer, and the networks from which it can be resolved. [OSAC-8255](https://redhat.atlassian.net/browse/OSAC-8255)
 
 ## Round 2 — What must users and administrators be able to observe?
 
