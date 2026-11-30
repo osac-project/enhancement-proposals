@@ -11,7 +11,7 @@ The design’s component tests render the actual wizard or adapter step in jsdom
 
 ## Test Cases
 
-#### TC-WZ-01: Cluster schema returns a nested SSH field error
+#### TC-WZ-01: Cluster General uses a named SSH-key Secret
 
 | Priority | Automation |
 |---|---|
@@ -19,17 +19,18 @@ The design’s component tests render the actual wizard or adapter step in jsdom
 
 - **Tier:** Unit
 - **Owner:** [DEV]
-- **References:** [Design — Unit tests](design.md#unit-tests-existing-pattern)
-- **Execution:** `osac-ui/libs/ui-components/src/components/Cluster/CreateWizard/schemas.test.ts`
-- **Evidence:** `buildClusterStepSchema / rejects malformed ssh public key on general step` ([source](https://github.com/osac-project/osac/blob/46531b8c4da14b8e0f420b4de72ae350e80d3641/osac-ui/libs/ui-components/src/components/Cluster/CreateWizard/schemas.test.ts#L143)).
-- **Selector:** `pnpm --filter @osac/app-frontend run test libs/ui-components/src/components/Cluster/CreateWizard/schemas.test.ts -t 'rejects malformed ssh public key on general step'` from `osac-ui` in OSAC.
+- **References:** [Design — Cluster General and step validation](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1421-cluster-and-vm-provisioning-wizard/design.md#L107-L111)
+- **Dependencies:** Planned cluster wizard in jsdom with Formik and an in-memory Connect transport supplying a synthetic SSH-key Secret. No deployed Secret service.
+- **Gap:** The cluster wizard has no verified assertion covering editable SSH Secret selection through submit. The design’s inline SSH field validation is also unverified in the current wizard.
 
-**Preconditions.** Use a cluster catalog item, name `my-cluster`, a populated pull-secret fixture and SSH input `not-a-key`.
+**Preconditions.** Use a cluster catalog fixture with an editable SSH field, a valid name and pull-secret reference, and one named SSH public-key Secret in the fixture project.
 
-1. Validate the General step.
-2. Compare the nested errors.
+1. Select the fixture Secret on General and advance through the wizard.
+2. Submit and inspect the captured Create request.
 
-**Expected results.** Only the nested `spec.sshPublicKey.value` error is returned, with the supported OpenSSH types.
+**Expected results.** General accepts the selection and Create carries the Secret name in `spec.sshKey`.
+
+**Current implementation.** General renders a Secret picker in place of the design’s inline field. The payload helper separately asserts the named reference shape. [General picker](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/osac-ui/libs/ui-components/src/components/Cluster/CreateWizard/ClusterGeneralStep.tsx#L31-L40) · [Payload assertion](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/osac-ui/libs/ui-components/src/components/Cluster/CreateWizard/payload.test.ts#L29-L71).
 
 #### TC-WZ-02: Wizard step ordering reflects the selected resource and launch entry
 
@@ -258,16 +259,18 @@ The design’s component tests render the actual wizard or adapter step in jsdom
 
 - **Tier:** Unit
 - **Owner:** [DEV]
-- **References:** [Design — Review shows the selected configuration and omitted fields](design.md#forward-navigation-and-review)
+- **References:** [Design — Forward navigation and Review](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1421-cluster-and-vm-provisioning-wizard/design.md#L286-L294)
 - **Dependencies:** Real wizard, Formik, i18n and render tree in jsdom. Connect uses an in-memory transport and canned resource lists. Browser, proxy and fulfillment deployment are absent.
 - **Gap:** The existing submit and per-step specs do not assert the complete Review, Back and omission sequence.
 
-**Preconditions.** Use a catalog item with an SSH default, single-option synthetic picker lists, one cluster node set and optional service CIDR left blank.
+**Preconditions.** Use a catalog item with a locked synthetic SSH-key Secret reference, single-option synthetic picker lists, one cluster node set and optional service CIDR left blank.
 
 1. Advance to Review and go Back once. Replace a node count and return to Review.
 2. Read labels and values, then inspect the mock submission.
 
-**Expected results.** Review echoes the resolved picker names, SSH default and updated node count. The request omits the blank service CIDR.
+**Expected results.** Review shows the resolved picker names, SSH-key Secret name and updated node count. The request omits the blank service CIDR.
+
+**Current implementation.** The design describes a plain-string SSH default. The cluster Review step displays the Secret reference name. [Review field](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/osac-ui/libs/ui-components/src/components/Cluster/CreateWizard/ClusterReviewStep.tsx#L107-L113).
 
 #### TC-WZ-14: Picker errors and nonblocking create warnings have distinct outcomes
 

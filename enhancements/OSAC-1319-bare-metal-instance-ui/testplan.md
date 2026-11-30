@@ -67,7 +67,7 @@ The current design replaces the draft’s no-op Networking slot with a Networkin
 
 **Expected results.** Metadata contains the name and empty project. Spec has the catalog ID, ALWAYS strategy, empty disk image ID, empty attachments and automatic external IP false.
 
-#### TC-BUI-04: Access rejects a malformed SSH key
+#### TC-BUI-04: Access uses a named SSH-key Secret
 
 | Priority | Automation |
 |---|---|
@@ -75,15 +75,18 @@ The current design replaces the draft’s no-op Networking slot with a Networkin
 
 - **Tier:** Unit
 - **Owner:** [DEV]
-- **References:** [Design — unit test matrix](design.md#test-plan) and [Current design — Networking and Access](https://github.com/osac-project/enhancement-proposals/blob/55618504c773791f5363815a4300b71f1028b376/enhancements/OSAC-1319-bare-metal-instance-ui/design.md#L80)
-- **Gap:** BMI Access schema and step tests exercise authentication selection. No BMI SSH format matrix was verified.
+- **References:** [UI design — Access and OpenSSH validation](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1319-bare-metal-instance-ui/design.md#L86-L90) · [SSH key registry — BareMetalInstance reference](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-51-ssh-key-registry/design.md#L82-L87)
+- **Dependencies:** Planned BMI wizard in jsdom with Formik and an in-memory Connect transport supplying a synthetic SSH-key Secret. No deployed Secret service.
+- **Gap:** The UI design’s client-side OpenSSH format matrix remains unverified. The current wizard selects a registered Secret, and editable Secret selection through BMI submit remains unverified.
 
-**Preconditions.** Prepare generated public-only RSA, Ed25519 and supported ECDSA fixtures and a malformed single-token value. Supply valid inline data when required to isolate SSH validation.
+**Preconditions.** Use a BMI catalog fixture with editable SSH selection, valid required fields, and a named SSH public-key Secret in the fixture project.
 
-1. Validate the nonempty keys on Access individually.
-2. Read the SSH field result.
+1. Select the fixture Secret on Access & initial run and proceed to Review.
+2. Submit and inspect the captured Create request.
 
-**Expected results.** Each supported OpenSSH public key passes format validation. The malformed value produces the SSH field’s format error.
+**Expected results.** Access accepts the selection and the request carries the selected Secret name in `spec.sshKey`.
+
+**Current implementation.** Access renders a Secret picker. OpenSSH format validation belongs to Secret registration under the registry design. [Access picker](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/osac-ui/libs/ui-components/src/components/BareMetalInstance/CreateWizard/BareMetalAccessStep.tsx#L17-L26) · [Secret registration design](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-51-ssh-key-registry/design.md#L66-L72).
 
 #### TC-BUI-05: Conditions display the empty state and condition values
 
