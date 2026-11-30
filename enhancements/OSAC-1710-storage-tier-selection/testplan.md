@@ -39,7 +39,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Owner:** [DEV]
 - **References:** [design.md, lines 525-528](https://github.com/osac-project/enhancement-proposals/blob/71a6101a18a06a832695adefc5c505f20f5e24b4/enhancements/OSAC-1710-storage-tier-selection/design.md#L525-L528)
 - **Dependencies:** Local validation and synthetic disks; no API server.
-- **Gap:** Deployed gRPC tests cover inputs on both disks. The focused validateDisk matrix remains unresolved in fulfillment server tests.
+- **Gap:** Local spec validation rejects missing and empty tiers on boot and additional disks with the same required-field diagnostic per disk. In deployed gRPC tests, missing tiers reach disk validation and empty references are rejected by the reference interceptor. The combined local matrix including valid controls remains unverified.
 
 **Preconditions.** Prepare a valid boot disk and additional disk fixture.
 
@@ -180,7 +180,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Owner:** [DEV]
 - **References:** [design.md, lines 530-534](https://github.com/osac-project/enhancement-proposals/blob/71a6101a18a06a832695adefc5c505f20f5e24b4/enhancements/OSAC-1710-storage-tier-selection/design.md#L530-L534)
 - **Dependencies:** Real envtest API server and CRD admission, in-process mapping helper; no AAP or storage provider.
-- **Gap:** Fulfillment handoff tests assert selected class behavior. No exact admission matrix found in the operator test inventory.
+- **Gap:** Fulfillment handoff tests assert selected class behavior. A deployed Kubernetes patch test rejects a boot-tier change and accepts either an immutability message or a generic invalid diagnostic. The combined Envtest mapping and admission matrix for both disks remains unverified.
 
 **Preconditions.** Use a ComputeInstance proto with boot fast and additional standard.
 
@@ -217,10 +217,10 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** Component integration
 - **Owner:** [DEV]
 - **References:** [design.md, lines 536-539](https://github.com/osac-project/enhancement-proposals/blob/71a6101a18a06a832695adefc5c505f20f5e24b4/enhancements/OSAC-1710-storage-tier-selection/design.md#L536-L539)
-- **Dependencies:** Real Kind, authenticated fulfillment, PostgreSQL, and storage/operator fixtures. Recording AAP, no actual provider or guest.
+- **Dependencies:** Isolated Kind compute-storage deployment with authenticated fulfillment, PostgreSQL, storage and ComputeInstance controllers, tier and StorageClass fixtures, and the recording AAP double. Use the matching kubeconfig, Kind cluster name and fulfillment HTTPS port.
 - **Execution:** `fulfillment-service/it/it_compute_instance_storage_handoff_test.go`
 - **Evidence:** `resolves a visible shared StorageTier name for a tenant-scoped instance` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/fulfillment-service/it/it_compute_instance_storage_handoff_test.go#L116)).
-- **Selector:** Ginkgo focus `resolves a visible shared StorageTier name for a tenant-scoped instance` in the installer SUITE=compute-storage phase from OSAC root. Source reviewed, test not run.
+- **Selector:** From `fulfillment-service` in the prepared disposable compute-storage fixture, set `IT_TEST_SUITE=compute-storage`, `KIND_CLUSTER` and `IT_HTTPS_PORT` for that deployment and select `ginkgo run --timeout 30m --label-filter compute-storage --focus='resolves a visible shared StorageTier name for a tenant-scoped instance' it`. The broader installer `test SUITE=compute-storage` target runs the label-filtered suite ([installer target](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/osac-installer/Makefile#L1307-L1310)). Source reviewed, test not run.
 
 **Preconditions.** Use the compute-storage fixture with two shared tiers, both class fixtures, and an authorized tenant identity.
 

@@ -60,7 +60,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Owner:** [QE]
 - **References:** [README.md, lines 344-355](https://github.com/osac-project/enhancement-proposals/blob/71a6101a18a06a832695adefc5c505f20f5e24b4/enhancements/OSAC-1027-computeinstance-phase-condition-expansion/README.md#L344-L355)
 - **Dependencies:** Real deployed fulfillment, operator, AAP and KubeVirt in a disposable stack; isolated scheduling fixture.
-- **Gap:** Canonical VM lifecycle suites were reviewed. No deployed case found that drives ErrorUnschedulable and verifies the resulting failure in tenant output.
+- **Gap:** An in-process CLI fixture asserts the formatting of provisioning failure fields. Deployed coverage remains open for a VM becoming unschedulable and the tenant seeing FAILED.
 
 **Preconditions.** Use an isolated VM fixture with an unavailable scheduling placement.
 

@@ -183,17 +183,17 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **References:** [README.md, lines 623-638](https://github.com/osac-project/enhancement-proposals/blob/71a6101a18a06a832695adefc5c505f20f5e24b4/enhancements/OSAC-46-vm-instance-types/README.md#L623-L638)
 - **Dependencies:** Real deployed fulfillment, CLI, PostgreSQL and hub API; fixtures only.
 - **Execution:** `tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py`
-- **Evidence:** `test_compute_instance_deletion_protection` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py#L379)).
+- **Evidence:** `test_compute_instance_deletion_protection` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py#L453-L488)).
 - **Selector:** `uv run pytest -n 0 tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py::test_compute_instance_deletion_protection` from OSAC root. Source reviewed, test not run.
 
 **Preconditions.** Create a fixture VM referencing an active synthetic type.
 
-1. Wait for the VM to appear in the list and hub.
+1. Confirm the VM ID through gRPC Get and wait for its hub resource.
 2. Attempt deletion of the type through the private CLI.
 
 **Expected results.** Deletion fails with a conflict or reference-in-use diagnostic.
 
-#### TC-VIT-10: Default public InstanceType List excludes the obsolete fixture
+#### TC-VIT-10: Default public InstanceType List returns two results for three fixture names
 
 | Priority | Automation |
 |---|---|
@@ -213,6 +213,8 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 2. Count the returned items.
 
 **Expected results.** The name-scoped list returns two items.
+
+**Remaining coverage.** The design requires default List to exclude OBSOLETE types. The response count leaves the exact returned IDs and exclusion of the obsolete fixture unverified.
 
 #### TC-VIT-12: An explicit state filter returns the obsolete fixture
 
