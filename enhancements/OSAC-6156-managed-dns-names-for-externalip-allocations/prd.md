@@ -46,11 +46,11 @@ In OSAC 0.6, one provider-controlled setting per tenant enables naming for exist
 
 ## Dependencies
 
-The initial target is Infoblox through the Red Hat OpenShift External DNS Operator. For this integration, OSAC follows Red Hat’s documented DNS provider support for the Operator version OSAC supports. OSAC verifies the ExternalIP workflow in the intended private Infoblox zone and reports the results and any gaps, even if another integration qualifies the release. [Clarify: R2.Q3]
+The initial target is Infoblox through the Red Hat OpenShift External DNS Operator. For this integration, OSAC follows Red Hat’s documented DNS provider support for the Operator version OSAC supports. OSAC evaluates the ExternalIP workflow in the intended private Infoblox zone and documents which behaviors passed and any gaps, even if another supported integration qualifies the release. [Clarify: R2.Q3]
 
 The same naming, publication status, and cleanup requirements apply to every external DNS integration OSAC supports for ExternalIP records. [User]
 
-At least one supported integration must demonstrate the following outcomes for 0.6. [Clarify: R2.Q3]
+For 0.6, at least one supported integration must demonstrate the following outcomes with only ExternalIP naming enabled. [Clarify: R2.Q3]
 
 - A client outside the tenant VirtualNetwork resolves a published reservation to its allocated IPv4 address before attachment. The same lookup succeeds when the reservation is attached to a VM that has no DNS access.
 - Releasing an allocation deletes its managed record. Disabling naming deletes that tenant’s managed ExternalIP records and preserves its allocations and attachments.
@@ -61,6 +61,6 @@ At least one supported integration must demonstrate the following outcomes for 0
 ## Provenance
 
 Authored: revise @ prd 0.11.5 - 760cf64, workspace prd/OSAC-6158-externalip-dns @ cac80c4b1
-Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise
+Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->

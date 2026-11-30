@@ -110,7 +110,7 @@ Does 0.6 have to wait for a proven Operator/Infoblox path? What can OSAC say abo
 
 #### Answer
 
-Infoblox through Red Hat’s OpenShift External DNS Operator is the initial target. OSAC follows the DNS provider support Red Hat documents for the specific Operator version OSAC supports. OSAC verifies the ExternalIP workflow in a private Infoblox zone, documents its results and reports any additional providers it exercises. Another supported integration can qualify 0.6. [User]
+Infoblox through Red Hat’s OpenShift External DNS Operator is the initial target. OSAC follows the DNS provider support Red Hat documents for the specific Operator version OSAC supports. OSAC evaluates the ExternalIP workflow in the intended private Infoblox zone, documents which behaviors passed and any gaps, and reports any additional providers it exercises. Another supported integration can qualify 0.6. [User]
 
 #### Impact
 
@@ -118,7 +118,7 @@ The November 25 correction names Infoblox as the requested backend. Red Hat’s 
 
 #### Decision (D6)
 
-Qualify at least one supported integration end to end. From outside the tenant VirtualNetwork, verify lookup before attachment and while the attached VM lacks DNS access. Verify deletion on release and tenant disablement. After disablement and re-enablement during an outage, surviving allocations must resolve under their original names. Cleanup must remove records still owned by released allocations and preserve a replacement’s record even if it has the same name and address. Record the private-zone Infoblox results and any gaps even if another integration qualifies the release. [Clarify: R2.Q1] [User]
+Qualify at least one supported integration end to end with only ExternalIP naming enabled. From outside the tenant VirtualNetwork, verify lookup before attachment and while the attached VM lacks DNS access. Verify deletion on release and tenant disablement. After disablement and re-enablement during an outage, surviving allocations must resolve under their original names. Cleanup must remove records still owned by released allocations and preserve a replacement’s record even if it has the same name and address. Record the private-zone Infoblox results and any gaps even if another integration qualifies the release. [Clarify: R2.Q1] [User]
 
 ## Remaining Gaps
 
