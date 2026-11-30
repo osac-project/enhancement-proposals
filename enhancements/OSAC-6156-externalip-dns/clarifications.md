@@ -68,7 +68,7 @@ Who needs to resolve the name, and what happens to the DNS record as the address
 
 The Cloud Provider Admin selects the publication zone. OSAC manages the allocation’s record there and reports its publication status. The provider’s DNS administrators control which networks can resolve the name. For example, they can make a private zone available over the corporate VPN. Once the record is published, a colleague on the VPN can look up the ExternalIP from a laptop outside the tenant VirtualNetwork, even if the VM has no DNS access.
 
-If a tenant has both privately routed and internet-routable ExternalIPs, OSAC publishes both in the selected zone. For example, a provider can choose private DNS for corporate VPN users or a public zone for public lookup. Network routing determines whether the client can then reach the address. [Feature acceptance criteria](https://redhat.atlassian.net/browse/OSAC-6156)
+If a tenant has both privately routed and internet-routable ExternalIPs, OSAC publishes DNS records for both in the selected zone. For example, a provider can choose private DNS for corporate VPN users or a public zone for public lookup. Network routing determines whether the client can then reach the address. [Feature acceptance criteria](https://redhat.atlassian.net/browse/OSAC-6156)
 
 #### Impact
 
@@ -78,7 +78,7 @@ Publication can finish before the first attachment. Once published, the reservat
 
 Release triggers deletion of the allocation’s record. The provider’s IP pool policy governs when the address can be reused, including while authoritative DNS cleanup is pending. OSAC retains unfinished cleanup, retries when access returns, and preserves records owned by others, including replacements. Recursive resolvers may still hold earlier answers after authoritative cleanup completes. [Feature acceptance criteria](https://redhat.atlassian.net/browse/OSAC-6156) · [November 25 recovery scenario](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d8)
 
-Disabling naming removes only that tenant’s managed ExternalIP records and preserves its addresses and attachments. Re-enabling with the same suffix restores the original FQDNs for surviving allocations and publishes the other eligible allocations. [User]
+Disabling naming removes only that tenant’s managed ExternalIP records and preserves its addresses and attachments. Re-enabling with the same suffix restores the original FQDNs for surviving allocations and publishes DNS records for the other eligible allocations. [User]
 
 The November 30 decision allows the Cloud Provider Admin to switch a tenant’s zone during an outage. OSAC can publish in the new zone while cleanup in the former zone is pending. A different suffix gives surviving allocations new names and starts cleanup of the obsolete names, including when both suffixes use the same zone. The admin can see publication and outstanding cleanup independently. OSAC rejects a change to its own DNS settings if it would discard the only configured way to remove records it still owns, and identifies the affected zone and records. If the DNS provider revokes access directly, unfinished cleanup stays visible and OSAC retries when access returns. [Earlier cleanup safeguard](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d10) [User]
 
@@ -100,7 +100,7 @@ The Feature owner confirmed the following reads in all three interfaces, subject
 
 #### Impact
 
-An administrator who starts investigating after an outage must still be able to find unfinished cleanup. A Tenant User can distinguish a DNS service failure from an ownership conflict on an allocation they can view. When another owner holds the proposed FQDN, the allocation shows Failed with the assigned name and the reason. If the DNS administrator removes the conflicting record while naming remains enabled, OSAC publishes the existing allocation under the same FQDN once DNS is available. An otherwise healthy VM and ExternalIP can be provisioned and used by address during either failure. Publication resumes after a transient DNS outage on the same allocation. Design and UX can select the exact screens, commands and API resources. [User]
+An administrator who starts investigating after an outage must still be able to find unfinished cleanup. A Tenant User can distinguish a DNS service failure from an ownership conflict on an allocation they can view. When another owner holds the proposed FQDN, the allocation shows Failed with the assigned name and the reason. If the DNS administrator removes the conflicting record while naming remains enabled, OSAC publishes the DNS record under the allocation’s assigned FQDN once DNS is available. An otherwise healthy VM and ExternalIP can be provisioned and used by address during either failure. Publication resumes after a transient DNS outage on the same allocation. Design and UX can select the exact screens, commands and API resources. [User]
 
 #### Decision (D5)
 
