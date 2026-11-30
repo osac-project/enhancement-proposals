@@ -261,24 +261,27 @@ Each table row runs once for Create and once for Update: six cases total.
 ##### Steps
 
 1. Update using the mask and body in the row. Use a complete valid spec for a
-   parent `spec` mask and a complete valid object for an omitted mask.
+   parent `spec` mask and a complete valid object for a private nil-mask update.
 2. Get the instance and compare its persisted state with the snapshot.
-3. For rows that do not select the source, verify no user-data Secret lookup,
-   store fetch, or XML validation occurs. For selected references, run the
-   normal resolver/type/access/key/size checks and return only canonical refs.
+3. For rows that do not select the source, verify the handler skips user-data
+   resolution, store fetch, and XML validation. Generic reference validation
+   still applies before the handler; use valid references for success cases.
+   Selected references receive the normal type/access/key/size checks.
 
 ##### Expected Results
 
 | Mask and request | Expected Result |
 |---|---|
-| Metadata-only mask; body omits source | Requested metadata changes; the stored source and rest of the spec are unchanged; no user-data validation occurs. |
-| Metadata-only mask; body also supplies a different Secret | Only selected metadata changes; the supplied source is ignored; no user-data validation occurs. |
-| Explicit non-nil empty mask; body supplies a different source | No persisted field changes and no user-data validation occurs. |
+| Metadata-only mask; body omits source | Requested metadata changes; the stored source and rest of the spec are unchanged; no handler user-data validation occurs. |
+| Metadata-only mask; body also supplies a different Secret | Only selected metadata changes; the supplied source is ignored; no handler user-data validation occurs. |
+| Explicit non-nil empty mask; body supplies a different source | No persisted field changes and no handler user-data validation occurs. |
 | Exact source mask; same Secret by ID | Update succeeds after normal reference validation and retains canonical ID/name. |
 | Exact source mask; same Secret by name | Update succeeds after normal reference validation and retains canonical ID/name. |
 | Child mask `spec.user_data_source.secret`; same reference | Update succeeds after normal reference validation; source identity and other spec fields are unchanged. |
 | Parent mask `spec`; complete unchanged valid spec | Update succeeds after normal reference validation and preserves the canonical source. |
-| Omitted mask; complete object with unchanged valid source and changed mutable metadata | Full replacement succeeds after normal reference validation and preserves the canonical source. |
+| Private nil mask; complete object with unchanged valid source and changed mutable metadata | Full replacement succeeds after normal reference validation and preserves the canonical source. |
+| Public omitted mask; populated source and mutable metadata | Inferred mask selects the supplied fields; the unchanged source receives normal validation. |
+| Empty or unrelated spec mask; body supplies a missing Secret reference | Generic reference validation returns content-free `InvalidArgument`; persisted spec remains unchanged. |
 | Exact source mask; same reference after the referenced Secret is deleted | Update returns content-free `InvalidArgument` for the missing Secret; the persisted instance is unchanged. An unchanged reference does not skip lookup. |
 
 #### TC-FR3-04: A set Secret reference cannot be replaced or removed (parameterized)
@@ -292,16 +295,18 @@ Each table row runs once for Create and once for Update: six cases total.
 1. Create a supported Windows instance with a valid typed Secret and snapshot
    its persisted spec.
 2. Submit each independent replacement/removal request below.
-3. Get the instance and inspect the controlled resolver calls.
+3. Get the instance and inspect the controlled handler resolver calls. Earlier
+   generic reference or schema validation may reject the request before the
+   handler; immutability diagnostics are required only when that check is reached.
 
 ##### Expected Results
 
 | Request | Expected Result |
 |---|---|
-| Exact source mask; different valid typed Secret | Immutable-field `InvalidArgument` before replacement lookup; persisted source/spec unchanged. |
-| Exact source mask; source omitted | Immutable-field `InvalidArgument`; persisted source/spec unchanged. A missing value must not skip this check. |
+| Exact source mask; different valid typed Secret | `InvalidArgument`; the handler rejects immutability before its own Secret lookup; persisted source/spec unchanged. |
+| Exact source mask; source omitted | `InvalidArgument`; persisted source/spec unchanged. A missing value must not skip this check. |
 | Exact source mask; valid inline XML | Immutable-field `InvalidArgument`; persisted source/spec unchanged. |
-| Omitted mask; complete object with only its source removed | Immutable-field `InvalidArgument`; persisted source/spec unchanged. |
+| Private nil mask; complete object with only its source removed | `InvalidArgument`; persisted source/spec unchanged. |
 
 #### TC-FR3-05: Inline edits and switching to a typed Secret retain validation (parameterized)
 
@@ -353,7 +358,7 @@ instance unchanged.
 | Reference | Expected Result |
 |---|---|
 | Windows Secret in another project of the same tenant | Both operations return `InvalidArgument` without Secret data. |
-| Windows Secret in the shared tenant | Both operations return `InvalidArgument` stating shared Secrets cannot be used. |
+| Windows Secret in the shared tenant | Both operations return a sanitized `InvalidArgument` without Secret data; a scoped not-found/denied error is also valid. |
 | Windows Secret owned by another tenant | Both operations return a sanitized not-found/denied `InvalidArgument` without revealing the foreign Secret. |
 
 #### TC-NFR2-02: VM responses omit resolved Secret data
