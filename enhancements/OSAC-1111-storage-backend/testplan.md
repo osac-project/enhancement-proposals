@@ -236,7 +236,7 @@ The design calls for a specific stale-write status. The existing server assertio
 
 **Expected results.** The interceptor returns InvalidArgument and never calls the stub handler.
 
-#### TC-SB-12: Managed backend Create requires credentials
+#### TC-SB-12: OSAC-managed Pure Create rejects omitted credentials
 
 | Priority | Automation |
 |---|---|
@@ -247,14 +247,16 @@ The design calls for a specific stale-write status. The existing server assertio
 - **References:** [StorageBackend validation](https://github.com/osac-project/enhancement-proposals/blob/8065d527d9a113c00eb10dea3af95f3d5524ee72/enhancements/OSAC-1111-storage-backend/design.md#L357)
 - **Dependencies:** Real protobuf validator, called locally. Downstream handler is a stub.
 - **Execution:** `fulfillment-service/internal/validation/protovalidate_interceptor_test.go`
-- **Evidence:** `TestValidation / Protovalidate interceptor / StorageBackend spec validation / Rejects create request with missing credentials` ([source](https://github.com/osac-project/osac/blob/46531b8c4da14b8e0f420b4de72ae350e80d3641/fulfillment-service/internal/validation/protovalidate_interceptor_test.go#L665)).
-- **Selector:** `go test ./internal/validation -run '^TestValidation$' -ginkgo.focus='^Protovalidate interceptor StorageBackend spec validation Rejects create request with missing credentials$'` from `fulfillment-service` in OSAC.
+- **Evidence:** `TestValidation / Protovalidate interceptor / StorageBackend spec validation / Rejects OSAC-managed Pure when backend credentials are missing` ([source](https://github.com/osac-project/osac/blob/c1ba765cd61558a6e43e798129343b8558a7a3fa/fulfillment-service/internal/validation/protovalidate_interceptor_test.go#L665-L696)).
+- **Selector:** `go test ./internal/validation -run '^TestValidation$' -ginkgo.focus='^Protovalidate interceptor StorageBackend spec validation Rejects OSAC-managed Pure when backend credentials are missing$'` from `fulfillment-service` in OSAC.
 
-**Preconditions.** Use a valid synthetic VAST backend request with credentials omitted or empty as appropriate.
+**Preconditions.** Use a synthetic Create request with provider `pure`, name `my-backend`, and endpoint `https://storage.example.com`. Leave `csp_managed` at its default `false` and omit the credentials object.
 
-1. Pass the request through the local protobuf validator interceptor.
+1. Pass the request through the local protobuf validator interceptor for private StorageBackend Create.
 
-**Expected results.** The interceptor returns InvalidArgument and never calls the stub handler.
+**Expected results.** The interceptor returns a nil response and an `InvalidArgument` error with a message containing `validation failed`. The stub handler is never called.
+
+**Coverage limitation.** Omission behavior across providers, field-level diagnostics, and rejection through the deployed private API remain unverified by this case. Adjacent VAST specs exercise empty username and password fields in supplied credentials.
 
 #### TC-SB-13: Private Delete with no tier references removes the backend
 
