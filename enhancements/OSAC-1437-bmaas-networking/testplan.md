@@ -19,9 +19,9 @@ Current proposals main clarifies persisted lease timing and tenant versus admini
 
 - **Tier:** Component integration
 - **Owner:** [DEV]
-- **References:** [Design — test plan](design.md#test-plan)
+- **References:** [Design — test plan](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1437-bmaas-networking/design.md#test-plan)
 - **Dependencies:** Real BMF, osac-operator and Kind Kubernetes, with scripted inventory, power and Fabric Manager responses. The host is a fixture.
-- **Gap:** The operator envtest proves narrower job ordering with injected outcomes. The combined Kind BMF and operator lifecycle is unverified.
+- **Gap:** The combined Kind lifecycle with both controllers and their apply, lease and delete jobs remains unverified.
 
 **Preconditions.** Enable provider networking in an isolated Kind fixture and seed a BMI, subnet and eligible fake host.
 
@@ -29,6 +29,8 @@ Current proposals main clarifies persisted lease timing and tenant versus admini
 2. Delete the BMI and inspect the delete job before host release.
 
 **Expected results.** Apply completes before handoff, lease query starts after handoff, and the recorded delete job completes before the host is released.
+
+**Partial evidence.** The Kind BMF fixture supplies attachment readiness and a lease, then verifies assignment is held while a simulated networking-controller finalizer remains. [Kind fixture](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/bare-metal-fulfillment-operator/test/integration/networking_test.go#L116-L183).
 
 #### TC-BN-02: Two provisioned BMIs on one subnet can reach each other
 
@@ -160,11 +162,11 @@ Current proposals main clarifies persisted lease timing and tenant versus admini
 
 - **Tier:** Component integration
 - **Owner:** [DEV]
-- **References:** [Design — BareMetalInstance attachment admission](design.md#network-attachment-and-validation)
+- **References:** [Design — BareMetalInstance attachment admission](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1437-bmaas-networking/design.md#L436)
 - **Dependencies:** Real PostgreSQL test container, in-process fulfillment server and DAOs. Fixture doubles supply tenancy and attribution. No deployed gateway or provider.
 - **Execution:** `fulfillment-service/internal/servers/private_baremetal_instances_server_test.go`
-- **Evidence:** `TestServers / Rejects multiple attachments` ([source](https://github.com/osac-project/osac/blob/46531b8c4da14b8e0f420b4de72ae350e80d3641/fulfillment-service/internal/servers/private_baremetal_instances_server_test.go#L2635)).
-- **Selector:** `go test ./internal/servers -run '^TestServers$' -ginkgo.focus='Rejects multiple attachments'` from `fulfillment-service` in OSAC.
+- **Evidence:** `TestServers / Private bare metal instances server / Network attachment server validation / Rejects multiple attachments` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/fulfillment-service/internal/servers/private_baremetal_instances_server_test.go#L2635)).
+- **Selector:** `go test ./internal/servers -run '^TestServers$' -ginkgo.focus='^Private bare metal instances server Network attachment server validation Rejects multiple attachments$'` from `fulfillment-service` in OSAC.
 
 **Preconditions.** Use a valid image, catalog and two synthetic attachments for the private BMI server.
 
@@ -278,9 +280,9 @@ Current proposals main clarifies persisted lease timing and tenant versus admini
 
 - **Tier:** Component integration
 - **Owner:** [DEV]
-- **References:** [Design — ordered teardown](design.md#delete)
+- **References:** [Design — ordered teardown](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1437-bmaas-networking/design.md#L228-L233)
 - **Dependencies:** Real BMF, osac-operator and Kind Kubernetes, with scripted inventory, power and Fabric Manager responses. The host is a fixture.
-- **Gap:** The public fulfillment, operator and BMF suites inspected establish narrower behavior. The complete requirement at this tier is unverified.
+- **Gap:** The two-controller sequence with pending creation, a Fabric delete job and preservation of an unrelated attachment remains unverified.
 
 **Preconditions.** Use scripted power observations, one in-flight attachment creation and an unrelated attachment in the same fixture namespace.
 
@@ -288,6 +290,8 @@ Current proposals main clarifies persisted lease timing and tenant versus admini
 2. Complete Fabric delete and read inventories.
 
 **Expected results.** Finalizers and ownership persist while unsettled, offboard waits for observed OFF, only the owned attachment disappears, then the host is released.
+
+**Partial evidence.** BMF Envtest checks shutdown before attachment deletion. The Kind BMF fixture simulates power-off and network cleanup and checks that assignment is retained until cleanup completes. [Envtest assertion](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller_test.go#L3051-L3112) · [Kind fixture](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/bare-metal-fulfillment-operator/test/integration/networking_test.go#L142-L183).
 
 #### TC-BN-15: Disabled networking skips provider jobs and power handoff
 
@@ -297,16 +301,18 @@ Current proposals main clarifies persisted lease timing and tenant versus admini
 
 - **Tier:** Component integration
 - **Owner:** [DEV]
-- **References:** [Design — test plan](design.md#test-plan)
+- **References:** [Design — provider networking disabled](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1437-bmaas-networking/design.md#L504-L510)
 - **Dependencies:** Real BMF, osac-operator and Kind Kubernetes, with scripted inventory, power and Fabric Manager responses. The host is a fixture.
-- **Gap:** The public fulfillment, operator and BMF suites inspected establish narrower behavior. The complete requirement at this tier is unverified.
+- **Gap:** The combined Kind provision and delete sequence for a fresh deployment with provider networking disabled remains unverified.
 
-**Preconditions.** Disable provider networking for a synthetic BMI with a valid image.
+**Preconditions.** Use a synthetic BMI with a valid image, provider networking disabled from the start, and no existing networking cleanup ownership.
 
 1. Provision and delete the fixture.
 2. Inspect events, jobs and power-call history.
 
-**Expected results.** OS provisioning succeeds, reports ProvisioningDisabled after provisioning, and no tenant attach, query, handoff or teardown power call occurs.
+**Expected results.** OS provisioning succeeds, reports ProvisioningDisabled after provisioning, and no tenant attach, lease query, handoff or networking offboard power call occurs.
+
+**Partial evidence.** The direct provision helper asserts the networking conditions use `ProvisioningDisabled`. A separate Envtest case confirms offboard power-off is still requested when the fixture already owns cleanup. [Provision assertion](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller_test.go#L2680-L2701) · [Owned-cleanup assertion](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller_test.go#L3138-L3157).
 
 #### TC-BN-16: An incomplete power observation fails at the Ready-based deadline
 
@@ -314,20 +320,22 @@ Current proposals main clarifies persisted lease timing and tenant versus admini
 |---|---|
 | high | automated |
 
-- **Tier:** Envtest
+- **Tier:** Unit
 - **Owner:** [DEV]
-- **References:** [Current design — Create](https://github.com/osac-project/enhancement-proposals/blob/55618504c773791f5363815a4300b71f1028b376/enhancements/OSAC-1437-bmaas-networking/design.md#create) and [PRD — NFR-2](https://github.com/osac-project/enhancement-proposals/blob/55618504c773791f5363815a4300b71f1028b376/enhancements/OSAC-1437-bmaas-networking/prd.md#4-requirements)
-- **Dependencies:** Real envtest Kubernetes API/etcd and in-process BMF reconciler. Fixture power or Fabric responses are supplied by doubles; no real host.
+- **References:** [Current design — Create](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1437-bmaas-networking/design.md#L122-L124)
+- **Dependencies:** The parent suite starts envtest Kubernetes API/etcd. The in-process handoff helper uses an in-memory BMI and a mock management client.
 - **Execution:** `bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller_test.go`
-- **Evidence:** `TestControllers / fails wrong-state observations at the Ready-based deadline` ([source](https://github.com/osac-project/osac/blob/46531b8c4da14b8e0f420b4de72ae350e80d3641/bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller_test.go#L2480)).
-- **Selector:** `go test ./internal/controller -run '^TestControllers$' -ginkgo.focus='fails\ wrong\-state\ observations\ at\ the\ Ready\-based\ deadline'` from `bare-metal-fulfillment-operator` in OSAC.
+- **Evidence:** `TestControllers / BareMetalInstance network handoff reboot (OSAC-1448) / reconcileNetworkHandoffPowerCycle / fails handoff when the deadline elapses while waiting for power-on` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller_test.go#L2576-L2605)).
+- **Selector:** `go test ./internal/controller -run '^TestControllers$' -ginkgo.focus='^BareMetalInstance network handoff reboot \(OSAC-1448\) reconcileNetworkHandoffPowerCycle fails handoff when the deadline elapses while waiting for power-on$'` from `bare-metal-fulfillment-operator` in OSAC.
 
-**Preconditions.** Use a test BMI whose persisted NetworkAttachmentsReady value is 16 minutes old and whose next requested target is ON.
+**Preconditions.** Use an in-memory BMI with `NetworkAttachmentsReady=True` set 16 minutes ago and the handoff at `PoweringOn`. The management double accepts ON and reports OFF.
 
-1. Return observed OFF from the management double and reconcile.
-2. Read the handoff condition and retry result.
+1. Call the handoff helper in-process.
+2. Inspect the requeue result, BMI condition and fake recorder.
 
-**Expected results.** The result does not requeue; condition reason is NetworkHandoffFailed and message mentions 15 minutes.
+**Expected results.** The helper returns no error and no requeue. The in-memory condition is False with reason `NetworkHandoffFailed` and the 15-minute diagnostic. The phase is Failed and the recorder receives a `NetworkHandoffFailed` warning.
+
+**Coverage limit.** The design’s persisted deadline across restart remains unverified by this spec.
 
 #### TC-BN-17: Confirmed ON succeeds even when the handoff timestamp is overdue
 
@@ -335,20 +343,22 @@ Current proposals main clarifies persisted lease timing and tenant versus admini
 |---|---|
 | high | automated |
 
-- **Tier:** Envtest
+- **Tier:** Unit
 - **Owner:** [DEV]
-- **References:** [Current design — Create](https://github.com/osac-project/enhancement-proposals/blob/55618504c773791f5363815a4300b71f1028b376/enhancements/OSAC-1437-bmaas-networking/design.md#create) and [PRD — NFR-2](https://github.com/osac-project/enhancement-proposals/blob/55618504c773791f5363815a4300b71f1028b376/enhancements/OSAC-1437-bmaas-networking/prd.md#4-requirements)
-- **Dependencies:** Real envtest Kubernetes API/etcd and in-process BMF reconciler. Fixture power or Fabric responses are supplied by doubles; no real host.
+- **References:** [Current design — Create](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1437-bmaas-networking/design.md#L122-L124)
+- **Dependencies:** The parent suite starts envtest Kubernetes API/etcd. The in-process handoff helper uses an in-memory BMI and a mock management client.
 - **Execution:** `bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller_test.go`
-- **Evidence:** `TestControllers / accepts a confirmed ON observation even after the 15-minute deadline` ([source](https://github.com/osac-project/osac/blob/46531b8c4da14b8e0f420b4de72ae350e80d3641/bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller_test.go#L2499)).
-- **Selector:** `go test ./internal/controller -run '^TestControllers$' -ginkgo.focus='accepts\ a\ confirmed\ ON\ observation\ even\ after\ the\ 15\-minute\ deadline'` from `bare-metal-fulfillment-operator` in OSAC.
+- **Evidence:** `TestControllers / BareMetalInstance network handoff reboot (OSAC-1448) / reconcileNetworkHandoffPowerCycle / accepts a confirmed ON observation even after the handoff deadline` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/bare-metal-fulfillment-operator/internal/controller/baremetalinstance_controller_test.go#L2649-L2666)).
+- **Selector:** `go test ./internal/controller -run '^TestControllers$' -ginkgo.focus='^BareMetalInstance network handoff reboot \(OSAC-1448\) reconcileNetworkHandoffPowerCycle accepts a confirmed ON observation even after the handoff deadline$'` from `bare-metal-fulfillment-operator` in OSAC.
 
-**Preconditions.** Use the same persisted deadline fixture and configure the double to report ON.
+**Preconditions.** Use an in-memory BMI with `NetworkAttachmentsReady=True` set 16 minutes ago and the handoff at `PoweringOn`. The management double reports ON.
 
-1. Reconcile handoff.
-2. Read readiness and reason.
+1. Call the handoff helper in-process.
+2. Inspect the result and the in-memory BMI condition.
 
-**Expected results.** Handoff is True with reason Succeeded.
+**Expected results.** The helper returns no error and a zero reconcile result. `NetworkHandoffComplete=True` has reason `Succeeded`.
+
+**Coverage limit.** The design’s persisted deadline across restart remains unverified by this spec.
 
 #### TC-BN-18: Overdue lease discovery warns administrators and still requeues
 
@@ -358,18 +368,20 @@ Current proposals main clarifies persisted lease timing and tenant versus admini
 
 - **Tier:** Envtest
 - **Owner:** [DEV]
-- **References:** [Current design — Create](https://github.com/osac-project/enhancement-proposals/blob/55618504c773791f5363815a4300b71f1028b376/enhancements/OSAC-1437-bmaas-networking/design.md#create) and [PRD — NFR-2](https://github.com/osac-project/enhancement-proposals/blob/55618504c773791f5363815a4300b71f1028b376/enhancements/OSAC-1437-bmaas-networking/prd.md#4-requirements)
-- **Dependencies:** Real envtest Kubernetes API/etcd and in-process BMF reconciler. Fixture power or Fabric responses are supplied by doubles; no real host.
+- **References:** [Current design — Create](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1437-bmaas-networking/design.md#L125-L128) and [PRD — NFR-2](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1437-bmaas-networking/prd.md#L181)
+- **Dependencies:** Real envtest Kubernetes API/etcd stores the NetworkAttachment and its synthetic lease-job status. The in-process BMF helper uses an in-memory BMI and a fake event recorder.
 - **Execution:** `bare-metal-fulfillment-operator/internal/controller/baremetalinstance_ip_discovery_test.go`
-- **Evidence:** `TestControllers / records LeaseNotFound after ten minutes and keeps querying` ([source](https://github.com/osac-project/osac/blob/46531b8c4da14b8e0f420b4de72ae350e80d3641/bare-metal-fulfillment-operator/internal/controller/baremetalinstance_ip_discovery_test.go#L203)).
-- **Selector:** `go test ./internal/controller -run '^TestControllers$' -ginkgo.focus='records\ LeaseNotFound\ after\ ten\ minutes\ and\ keeps\ querying'` from `bare-metal-fulfillment-operator` in OSAC.
+- **Evidence:** `TestControllers / BareMetalInstance IP Discovery / records LeaseNotFound after ten minutes and keeps querying` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/bare-metal-fulfillment-operator/internal/controller/baremetalinstance_ip_discovery_test.go#L192-L213)).
+- **Selector:** `go test ./internal/controller -run '^TestControllers$' -ginkgo.focus='^BareMetalInstance IP Discovery records LeaseNotFound after ten minutes and keeps querying$'` from `bare-metal-fulfillment-operator` in OSAC.
 
-**Preconditions.** Use a BMI whose NetworkHandoffComplete timestamp is 11 minutes old and a retrying lease job with an opaque test ID.
+**Preconditions.** Use an in-memory BMI whose `NetworkHandoffComplete=True` timestamp is 11 minutes old. Store and reread a NetworkAttachment with no lease and a retrying job with an opaque fixture ID.
 
 1. Reconcile IP discovery with a fake event recorder.
-2. Inspect the requeue, warning and saved condition.
+2. Inspect the requeue, recorder and in-memory BMI condition.
 
 **Expected results.** Requeue remains positive and the LeaseNotFound warning is emitted. LeasePending remains and its administrator message contains the warning marker and opaque test ID.
+
+**Coverage limit.** BMI status persistence and the design’s restart behavior remain unverified by this spec.
 
 #### TC-BN-19: An attached CaaS worker protects its Subnet
 

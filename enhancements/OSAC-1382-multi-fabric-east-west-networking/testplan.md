@@ -82,16 +82,18 @@ The current API carries one `virtual_network` reference and rejects changes to t
 
 - **Tier:** Component integration
 - **Owner:** [DEV]
-- **References:** [Design — unit tests](design.md#unit-tests)
+- **References:** [Design — FD-VAL-04](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1382-multi-fabric-east-west-networking/design.md#L678-L679)
 - **Dependencies:** Real PostgreSQL test container and in-process fulfillment service, DAO and server logic. Test doubles supply tenancy and attribution where needed; deployed gateway and providers are outside the boundary.
-- **Gap:** FabricDomain API and operator test suites on OSAC main do not establish this complete assertion at the selected tier.
+- **Gap:** The ordinary tenant-facing `PermissionDenied` response and the absence of a stored domain remain unverified.
 
 **Preconditions.** Seed two synthetic tenants with distinct VNs in one test database.
 
 1. Submit tenant A’s normal domain request referencing tenant B’s fixture network.
 2. Compare the result and stored objects.
 
-**Expected results.** PermissionDenied and no domain is created.
+**Expected results.** `PermissionDenied` and no domain is created.
+
+**Current server evidence.** The private-server test with administrator visibility asserts `InvalidArgument` and a not-found diagnostic. [Private-server assertion](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/fulfillment-service/internal/servers/private_fabric_domains_server_test.go#L590-L595).
 
 #### TC-FD-05: FabricDomain status converges with provider results
 
@@ -239,13 +241,15 @@ The current API carries one `virtual_network` reference and rejects changes to t
 
 - **Tier:** Component integration
 - **Owner:** [DEV]
-- **References:** [Design — VN teardown guard](design.md#integration-tests)
+- **References:** [Design — VN teardown guard](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1382-multi-fabric-east-west-networking/design.md#L699-L700)
 - **Dependencies:** Real PostgreSQL test container, in-process fulfillment server and DAOs. Fixture doubles supply tenancy and attribution. No deployed gateway or provider.
-- **Gap:** The public FabricDomain and VirtualNetwork server/operator suites inspected do not verify this complete delete sequence.
+- **Execution:** `fulfillment-service/internal/servers/private_fabric_domains_server_test.go`
+- **Evidence:** `TestServers / Private fabric domains server / VirtualNetwork lifecycle / blocks VN deletion until a referencing domain is archived / active domain, deleting domain` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/fulfillment-service/internal/servers/private_fabric_domains_server_test.go#L605-L630)).
+- **Selector:** `go test ./internal/servers -run '^TestServers$' -ginkgo.focus='^Private fabric domains server VirtualNetwork lifecycle blocks VN deletion until a referencing domain is archived (active domain|deleting domain)$'` from `fulfillment-service` in OSAC.
 
-**Preconditions.** Create a synthetic VN and an active FabricDomain referencing it.
+**Preconditions.** Seed a synthetic VN with a referencing FabricDomain that has a fixture cleanup finalizer. Run the table with the domain active and with deletion already requested.
 
-1. Request ordinary VN deletion while the domain exists.
-2. Remove the fixture domain, then request VN deletion again.
+1. Call the private VirtualNetwork server’s Delete while the reference is active or deleting.
+2. Complete domain archival in the database fixture and call Delete again.
 
-**Expected results.** The first operation leaves the VN protected while referenced. The second permits cleanup after the dependency is gone.
+**Expected results.** The first Delete returns `FailedPrecondition` with a FabricDomain diagnostic. The second returns no error after fixture archival. The fixture supplies domain cleanup; this case measures the server dependency guard.
