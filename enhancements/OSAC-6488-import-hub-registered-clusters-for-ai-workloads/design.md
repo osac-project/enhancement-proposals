@@ -4,7 +4,7 @@ authors:
   - eranco@redhat.com
   - yblum@redhat.com
 creation-date: 2026-10-19
-last-updated: 2026-11-26
+last-updated: 2026-11-30
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-6488
 prd:
@@ -18,11 +18,11 @@ superseded-by:
   - N/A
 ---
 
-# Register MaaS Hubs and Spokes as External Clusters
+# Register MaaS Hubs and Spokes as Workload Clusters
 
 Cloud Provider Admins register the Advanced Cluster Management (ACM) hubs
 and spoke clusters, already managed by those hubs, they use for MaaS.
-Fulfillment stores each `ExternalCluster` at tenant scope in the `shared`
+Fulfillment stores each `WorkloadCluster` at tenant scope in the `shared`
 tenant. This provides registration status and discovery for future
 placement. See the [PRD](prd.md) and
 [clarification log](clarifications.md).
@@ -32,7 +32,7 @@ placement. See the [PRD](prd.md) and
 ```mermaid
 flowchart LR
     Admin[Cloud Provider Admin] --> Fulfillment[Fulfillment]
-    Fulfillment --> SharedTenant[ExternalClusters in shared tenant]
+    Fulfillment --> SharedTenant[WorkloadClusters in shared tenant]
     Fulfillment -->|Read with each MaaS Hub's Secret| ACM[Registered MaaS Hub ACM API]
     ACM --> Spokes[ManagedClusters on that hub]
 ```
@@ -52,8 +52,8 @@ flowchart LR
 
 ## User interfaces
 
-`osac.private.v1.ExternalClusters` is a private Fulfillment service,
-following OSAC Hub. REST uses `/api/private/v1/external_clusters` on the
+`osac.private.v1.WorkloadClusters` is a private Fulfillment service,
+following OSAC Hub. REST uses `/api/private/v1/workload_clusters` on the
 internal gateway. The service and resource stay out of the public API.
 Cloud Provider Admins manage registrations through the private API, CLI,
 and admin UI. Fulfillment authorizes each call, and authenticated tenant
@@ -67,11 +67,11 @@ Create ignores supplied status, a masked Update targeting status returns
 
 | Interface | Contract |
 |---|---|
-| IC-1 · Create | `ExternalClusters.Create` or `POST` to the collection. Accepts valid registrations during an ACM outage. Invalid input returns `InvalidArgument`, name or ACM identity conflicts return `AlreadyExists`, and a failed persistence operation returns `Internal` without creating a partial record. |
-| IC-2 · Get and List | `ExternalClusters.Get` or `GET /{id}` returns one registration by ID. `ExternalClusters.List` or `GET` on the collection returns registrations in the `shared` tenant with CEL filtering and pagination. |
-| IC-3 · Update | `ExternalClusters.Update` or `PATCH /{id}` changes labels, MaaS namespace, or AI Grid spoke role. An unlinked spoke can select a MaaS Hub once. First assignment checks ACM identity uniqueness and uses the resource version to prevent races. A conflicting write returns `Aborted`. |
+| IC-1 · Create | `WorkloadClusters.Create` or `POST` to the collection. Accepts valid registrations during an ACM outage. Invalid input returns `InvalidArgument`, name or ACM identity conflicts return `AlreadyExists`, and a failed persistence operation returns `Internal` without creating a partial record. |
+| IC-2 · Get and List | `WorkloadClusters.Get` or `GET /{id}` returns one registration by ID. `WorkloadClusters.List` or `GET` on the collection returns registrations in the `shared` tenant with CEL filtering and pagination. |
+| IC-3 · Update | `WorkloadClusters.Update` or `PATCH /{id}` changes labels, MaaS namespace, or AI Grid spoke role. An unlinked spoke can select a MaaS Hub once. First assignment checks ACM identity uniqueness and uses the resource version to prevent races. A conflicting write returns `Aborted`. |
 | IC-4 · Delete | Disconnect is deferred. Fulfillment explicitly denies Delete, including for admins, with `PermissionDenied`. |
-| IC-5 · CLI | With `osac login --private`, the `create`, `get`, `describe`, and `edit` commands for `external-cluster` call the private service. |
+| IC-5 · CLI | With `osac login --private`, the `create`, `get`, `describe`, and `edit` commands for `workload-cluster` call the private service. |
 | IC-6 · Admin UI | Use the private service through the existing Connect proxy, forwarding the caller's identity as for External IP Pools. Offer type-specific fields and a MaaS Hub selector. Show `Available` in the list and both conditions with reasons and messages in details. |
 | IC-7 · Placement data | List can filter by MaaS spoke type, selected MaaS Hub, AI Grid role, and `Available=True`. An inference query selects inference and combined roles. It excludes unlinked spokes and hub-only records. List returns observation timestamps for the consumer to evaluate freshness. |
 
@@ -83,19 +83,19 @@ for uniqueness checks and observation.
 
 | Field | Contract |
 |---|---|
-| `metadata.name` | Required immutable DNS label, unique across all ExternalClusters in `shared` regardless of types, hub assignment, or availability. |
+| `metadata.name` | Required immutable DNS label, unique across all WorkloadClusters in `shared` regardless of types, hub assignment, or availability. |
 | `spec.source_hub` | Required immutable reference to an existing OSAC `Hub`. |
 | `spec.cluster_types` | Immutable, nonempty set of distinct supported types. This increment accepts `CLUSTER_TYPE_MAAS_HUB` and `CLUSTER_TYPE_MAAS_SPOKE`, including both on one record. |
 | `spec.secret` | Immutable reference to a typed kubeconfig Secret in the provider `system` scope. Required for any record with the MaaS Hub type. A spoke-only record can omit it, and observation uses the selected MaaS Hub's credential even if the spoke supplies its own. |
 | `spec.maas_hub_config.namespace` | Required with the MaaS Hub type. Names the provider's MaaS namespace and follows Kubernetes namespace syntax. |
 | `spec.maas_spoke_config.role` | Required with the MaaS spoke type. Valid values are `AI_GRID_ROLE_INFERENCE`, `AI_GRID_ROLE_INGRESS`, and `AI_GRID_ROLE_COMBINED`. |
-| `spec.maas_spoke_config.maas_hub` | Optional reference to an ExternalCluster with the MaaS Hub type. It cannot reference the record itself, and an assigned reference cannot change or be cleared. |
+| `spec.maas_spoke_config.maas_hub` | Optional reference to a WorkloadCluster with the MaaS Hub type. It cannot reference the record itself, and an assigned reference cannot change or be cleared. |
 | `spec.maas_spoke_config.managed_cluster_name` | Optional immutable ACM ManagedCluster name. If present it must be a nonempty valid Kubernetes name. If omitted, use `metadata.name`. |
 
 Each type's configuration is accepted only when that type is declared.
 A linked spoke reserves its effective ManagedCluster name within its
 selected MaaS Hub even when unavailable. Spokes on different MaaS Hubs
-can use the same ACM name with distinct ExternalCluster names. Fulfillment
+can use the same ACM name with distinct WorkloadCluster names. Fulfillment
 enforces both uniqueness rules in durable storage, including concurrent
 requests.
 [OSAC naming contract](https://github.com/osac-project/osac/blob/main/fulfillment-service/docs/API.md#uniqueness)
@@ -172,7 +172,7 @@ no age threshold.
 Reusing the OSAC Hub as the ACM hub would bind observation to one hub and
 require ACM on the OSAC Hub. Explicit MaaS Hub registration lets the
 provider choose independently and costs one watch and credential lifecycle
-per registered hub. A separate ExternalCluster resource keeps this
+per registered hub. A separate WorkloadCluster resource keeps this
 registration lifecycle outside the existing provisioning `Cluster` workflow.
 
 ## Verification

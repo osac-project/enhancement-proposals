@@ -163,23 +163,23 @@ observes the spoke through its selected MaaS Hub, which requires its own
 kubeconfig Secret. A registration that also declares the MaaS Hub type
 requires a Secret for that hub role. A CPA can specify the name of the
 spoke's ManagedCluster on the MaaS Hub. If omitted, OSAC uses the
-ExternalCluster name.
+WorkloadCluster name.
 
 This decision comes from local review feedback on OSAC-6488.
 
-### Decision (D10) — ExternalCluster names
+### Decision (D10) — WorkloadCluster names
 
-ExternalClusters live at tenant scope in the `shared` tenant. Their names
+WorkloadClusters live at tenant scope in the `shared` tenant. Their names
 are unique across all declared types and hub assignments. A linked spoke's
 effective ManagedCluster name is unique within its selected MaaS Hub. Spokes
 on different MaaS Hubs may refer to ManagedClusters with the same name using
-distinct ExternalCluster names.
+distinct WorkloadCluster names.
 
 This decision comes from local review feedback on OSAC-6488.
 
 ### Decision (D11) — Private API
 
-ExternalCluster registration uses Fulfillment's private API, following OSAC
+WorkloadCluster registration uses Fulfillment's private API, following OSAC
 Hub. Cloud Provider Admins use that API directly, through the private CLI, or
 through the admin UI's existing Connect proxy with their own identity.
 
@@ -191,3 +191,8 @@ placement and execution, placement consumer authorization and freshness
 checks, and tenant-level placement isolation. This decision supersedes D3's
 timing for workload use and places the Praxis scheduling described in D7
 in the follow-up.
+
+### Decision (D13) — WorkloadCluster resource name
+
+The OSAC-6488 follow-up discussion restores the `WorkloadCluster` resource
+name for MaaS Hub and spoke registrations.
