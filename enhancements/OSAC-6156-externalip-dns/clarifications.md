@@ -34,7 +34,7 @@ The requester chooses the VM’s OSAC name at creation. For automatic external a
 
 #### Impact
 
-Two tenants or projects can use the same resource name safely, including nested projects with the same leaf name. An automatic allocation and a reservation with the same readable label in one project also receive distinct FQDNs. The provider may serve these names from a shared zone or use separate zones. Design determines the rest of the name and documents the stable, unique spelling used when a VM name exceeds the DNS integration’s label limit.
+For both allocation modes, two tenants or projects can use the same resource name safely, including nested projects with the same leaf name. An automatic allocation and a reservation with the same readable label in one project also receive distinct FQDNs. The provider may serve these names from a shared zone or use separate zones. Design determines the name format and documents how OSAC shortens a valid VM or reservation name that exceeds the integration’s label limit. The resource keeps its original name. Choosing a separate DNS label would be a different feature. [User]
 
 #### Decision (D2)
 
@@ -98,7 +98,7 @@ The Feature owner confirmed the following reads in all three interfaces, subject
 
 #### Impact
 
-An administrator who starts investigating after an outage must still be able to find unfinished cleanup. A tenant user can distinguish a DNS service failure from an ownership conflict on an allocation they can view. An otherwise healthy VM and ExternalIP can be provisioned and used by address during either failure. Publication resumes after a transient DNS outage on the same allocation. Design and UX can select the exact screens, commands and API resources. [User]
+An administrator who starts investigating after an outage must still be able to find unfinished cleanup. A Tenant User can distinguish a DNS service failure from an ownership conflict on an allocation they can view. When another owner holds the proposed FQDN, the user sees that name and the reason publication failed. An otherwise healthy VM and ExternalIP can be provisioned and used by address during either failure. Publication resumes after a transient DNS outage on the same allocation. Design and UX can select the exact screens, commands and API resources. [User]
 
 #### Decision (D5)
 
@@ -125,6 +125,10 @@ Qualify at least one supported integration end to end with only ExternalIP namin
 ## Remaining Gaps
 
 Design owns the collision-safe name format and the supported way to publish and confirm an allocation’s record in the intended DNS zone or view. Engineering and QE own the deployment evidence for D6 and record which additional Operator providers they exercise. The test plan should cover VM-derived naming and cleanup on VM deletion, and tenant-wide changes in a shared zone that also serves another tenant and existing CaaS endpoints. Support guidance should distinguish authoritative publication, lookup from a client network, and reachability of an attached VM. [User]
+
+The Operator source reviewed November 30, 2026 distinguishes the DNS publisher from the resources it watches. Changing the publisher’s zone filter leaves old records behind. Deleting the publisher also provides no guarantee of DNS cleanup. Its Route 53 test instead withdraws a source Service and checks for deletion while the old publisher can still reach the zone. Evaluate that sequence for a detached allocation in the intended private Infoblox zone, including what confirms publication and cleanup for that allocation. [Operator zone API](https://github.com/openshift/external-dns-operator/blob/4ec515f3d7fbcc2bf91844907cc440a82e91362a/api/v1beta1/externaldns_types.go#L87-L103) · [Publisher reconciliation](https://github.com/openshift/external-dns-operator/blob/4ec515f3d7fbcc2bf91844907cc440a82e91362a/pkg/operator/controller/externaldns/controller.go#L146-L159) · [Route 53 source deletion test](https://github.com/openshift/external-dns-operator/blob/4ec515f3d7fbcc2bf91844907cc440a82e91362a/test/e2e_sharedvpc/shared_vpc_test.go#L103-L128)
+
+The design test plan should cover moving a tenant from zone A to B and back to A before cleanup finishes. The current record in A must survive delayed cleanup, and the obsolete record in B must disappear once access returns. If the integration can target two DNS views with the same suffix, also check that an admin can identify which destination still needs cleanup. [User]
 
 During design, evaluate whether a provider can reuse a compatible installation of the Red Hat OpenShift External DNS Operator. [October 29 existing-installation question](https://github.com/osac-project/enhancement-proposals/pull/445#discussion_r4418976537)
 
