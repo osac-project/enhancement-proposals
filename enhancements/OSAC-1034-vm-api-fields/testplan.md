@@ -19,9 +19,9 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** E2E
 - **Owner:** [QE]
 - **References:** [README.md, lines 59-104](https://github.com/osac-project/enhancement-proposals/blob/84a28b6b9865f71684304e9fd1e1665835807bfc/enhancements/OSAC-1034-vm-api-fields/README.md#L59-L104)
-- **Dependencies:** Real deployed fulfillment, hub API and controller; fixture template, instance type, network and synthetic user data; guest readiness omitted.
+- **Dependencies:** Deployed fulfillment, hub API, controller and a working VMaaS provisioning stack. After checking projection, the selector waits for Provisioned and for the ComputeInstance phase to reach Running. Use the fixture template, instance type, network and synthetic user data.
 - **Execution:** `tests/e2e/vmaas/sanity/test_compute_instance_cli_fields.py`
-- **Evidence:** `test_compute_instance_cli_explicit_fields` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/tests/e2e/vmaas/sanity/test_compute_instance_cli_fields.py#L29)).
+- **Evidence:** `test_compute_instance_cli_explicit_fields` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/tests/e2e/vmaas/sanity/test_compute_instance_cli_fields.py#L29-L92)).
 - **Selector:** `uv run pytest -n 0 tests/e2e/vmaas/sanity/test_compute_instance_cli_fields.py::test_compute_instance_cli_explicit_fields` from OSAC root. Source reviewed, test not run.
 
 **Preconditions.** Use the suite's default instance type, fixture template, a 20 GiB boot disk and synthetic user data.
@@ -60,7 +60,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Owner:** [DEV]
 - **References:** [README.md, lines 63-79](https://github.com/osac-project/enhancement-proposals/blob/84a28b6b9865f71684304e9fd1e1665835807bfc/enhancements/OSAC-1034-vm-api-fields/README.md#L63-L79)
 - **Dependencies:** In-process ComputeInstance validators with synthetic disks and run strategy; no provider.
-- **Gap:** The deployed explicit-field test covers positive projection. No exact local negative matrix for both legacy fields was verified in ComputeInstance tests.
+- **Gap:** Local validation independently asserts InvalidArgument at run_strategy for the unspecified enum and at boot_disk.size_gib for zero. The planned negative-size case and complete isolated matrix remain unverified.
 
 **Preconditions.** Use a valid fixture spec with a 20 GiB disk and Always.
 

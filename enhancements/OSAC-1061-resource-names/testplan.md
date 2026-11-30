@@ -59,7 +59,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** Unit
 - **Owner:** [DEV]
 - **References:** [design.md, lines 410-412](https://github.com/osac-project/enhancement-proposals/blob/84a28b6b9865f71684304e9fd1e1665835807bfc/enhancements/OSAC-1061-resource-names/design.md#L410-L412)
-- **Dependencies:** Local error conversion with a typed fixture error; database omitted.
+- **Dependencies:** In-process error conversion with a typed fixture error. The package Ginkgo hooks start PostgreSQL through Podman or Docker and initialize a database for each spec.
 - **Execution:** `fulfillment-service/internal/servers/dao_error_converter_test.go`
 - **Evidence:** `converts regular AlreadyExists to AlreadyExists code` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/fulfillment-service/internal/servers/dao_error_converter_test.go#L53)).
 - **Selector:** `ginkgo run --timeout 10m --focus='converts regular AlreadyExists to AlreadyExists code' internal/servers` from `fulfillment-service`. Source reviewed, test not run.

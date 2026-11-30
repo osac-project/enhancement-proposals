@@ -82,9 +82,9 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** Component integration
 - **Owner:** [DEV]
 - **References:** [README.md, lines 93-97](https://github.com/osac-project/enhancement-proposals/blob/84a28b6b9865f71684304e9fd1e1665835807bfc/enhancements/OSAC-24-tenant-onboarding/README.md#L93-L97)
-- **Dependencies:** Real deployed fulfillment, PostgreSQL and management hub Kubernetes; fixture tenant and namespace.
+- **Dependencies:** Deployed fulfillment, PostgreSQL, management hub Kubernetes and Keycloak for the fixture tenant to reach SYNCED.
 - **Execution:** `fulfillment-service/it/it_tenant_onboarding_test.go`
-- **Evidence:** `Removes Tenant CR and namespace from hub when tenant is deleted` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/fulfillment-service/it/it_tenant_onboarding_test.go#L91)).
+- **Evidence:** `Removes Tenant CR and namespace from hub when tenant is deleted` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/fulfillment-service/it/it_tenant_onboarding_test.go#L93-L143)).
 - **Selector:** Ginkgo focus `Removes Tenant CR and namespace from hub when tenant is deleted` in the deployed fulfillment suite from OSAC root. Source reviewed, test not run.
 
 **Preconditions.** Create the fixture tenant, wait for SYNCED and confirm its Tenant CR exists.

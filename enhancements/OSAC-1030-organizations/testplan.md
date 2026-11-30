@@ -40,17 +40,15 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** Component integration
 - **Owner:** [DEV]
 - **References:** [README.md, lines 245-258](https://github.com/osac-project/enhancement-proposals/blob/84a28b6b9865f71684304e9fd1e1665835807bfc/enhancements/OSAC-1030-organizations/README.md#L245-L258)
-- **Dependencies:** Real deployed fulfillment, PostgreSQL and Keycloak with separate fixture tenants; no resource provider.
-- **Execution:** `fulfillment-service/it/it_tenant_lifecycle_test.go`
-- **Evidence:** `Resources created by tenant-A are not visible to tenant-B` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/fulfillment-service/it/it_tenant_lifecycle_test.go#L1169)).
-- **Selector:** Ginkgo focus `Resources created by tenant-A are not visible to tenant-B` in the deployed fulfillment suite from OSAC root. Source reviewed, test not run.
+- **Dependencies:** Deployed fulfillment, PostgreSQL and Keycloak with separate synthetic tenants and ordinary user identities.
+- **Gap:** The ordinary-user JWT smoke test gives E2E evidence for List visibility. The component integration case for ordinary-user List and Get remains unverified.
 
-**Preconditions.** Use the integration suite's two isolated tenants and their ordinary user sessions.
+**Preconditions.** Use isolated fixture tenants with ordinary user identities and synthetic VirtualNetworks.
 
-1. Create a synthetic VirtualNetwork using the owning tenant's public API fixture.
-2. Compare the owning tenant Get with the other fixture tenant's List and Get results.
+1. Create a fixture VirtualNetwork within its owning tenant using the ordinary-user fixture.
+2. Confirm it appears in that tenant's normal read results.
 
-**Expected results.** The owning tenant Get returns the created ID, the other tenant's List omits it, and its Get returns NotFound.
+**Expected results.** The public VirtualNetwork List and Get APIs expose tenant-owned fixture resources only within the owning tenant.
 
 #### TC-ORG-03: Project visibility follows membership and inherited permissions
 
@@ -81,7 +79,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Owner:** [DEV]
 - **References:** [README.md, lines 618-622](https://github.com/osac-project/enhancement-proposals/blob/84a28b6b9865f71684304e9fd1e1665835807bfc/enhancements/OSAC-1030-organizations/README.md#L618-L622)
 - **Dependencies:** Real deployed fulfillment, PostgreSQL and Keycloak in an isolated cluster; fixture users and projects; no real IdP.
-- **Gap:** Canonical Tenant API onboarding tests cover project and tenant removal. The legacy Organizations/cascade and realm teardown contract is not verified and current tenancy uses Keycloak organizations.
+- **Gap:** Deployed Tenant API tests show that a ProjectMembership with a stale Keycloak user ID can be archived and its Project can then be archived. The legacy organization deletion dependency, cascade and realm teardown remain unverified. Current tenancy uses Keycloak organizations.
 
 **Preconditions.** Create a fixture tenant with a nested project and an identity-provider organization.
 

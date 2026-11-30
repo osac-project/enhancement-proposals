@@ -71,7 +71,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 
 **Expected results.** InvalidArgument carries one BadRequest violation at object.spec.target and the handler is not invoked.
 
-#### TC-REF-04: Name-only reference resolution fills in the ID
+#### TC-REF-04: Resolving a name-only local reference fills in the ID
 
 | Priority | Automation |
 |---|---|
@@ -82,15 +82,17 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **References:** [design.md, lines 1058-1064](https://github.com/osac-project/enhancement-proposals/blob/84a28b6b9865f71684304e9fd1e1665835807bfc/enhancements/OSAC-1330-type-safe-resource-references/design.md#L1058-L1064)
 - **Dependencies:** In-process interceptor with synthetic reference and stub lookup.
 - **Execution:** `fulfillment-service/internal/references/reference_validator_test.go`
-- **Evidence:** `Auto-populates id when resolved by name` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/fulfillment-service/internal/references/reference_validator_test.go#L1269)).
+- **Evidence:** `Auto-populates id when resolved by name` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/fulfillment-service/internal/references/reference_validator_test.go#L1269-L1309)).
 - **Selector:** Ginkgo focus `Auto-populates id when resolved by name` in `fulfillment-service/internal/references`. Source reviewed, test not run.
 
-**Preconditions.** Use the suite name-only full-reference fixture and matching lookup result.
+**Preconditions.** Use a synthetic local reference with only a name and a stub lookup returning ID `auto-id-123`.
 
-1. Pass the request through the interceptor.
-2. Inspect the object reaching the downstream handler.
+1. Pass the request through the in-process interceptor.
+2. Read the local reference ID on the request after the interceptor returns.
 
-**Expected results.** The reference contains the resolved ID and retains the correct name.
+**Expected results.** The call succeeds and the local reference ID equals `auto-id-123`.
+
+**Remaining coverage.** Full-reference resolution, preservation of the supplied name and inspection at handler entry remain unverified by this spec.
 
 #### TC-REF-05: Kind resolves both Subnet reference forms against PostgreSQL
 
@@ -132,7 +134,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 
 **Expected results.** One InvalidArgument response contains a single structured BadRequest with two field violations. The downstream handler is not invoked.
 
-#### TC-REF-07: ID-only reference resolution fills in the name
+#### TC-REF-07: Resolving an ID-only local reference fills in the name
 
 | Priority | Automation |
 |---|---|
@@ -143,15 +145,17 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **References:** [design.md, lines 1058-1064](https://github.com/osac-project/enhancement-proposals/blob/84a28b6b9865f71684304e9fd1e1665835807bfc/enhancements/OSAC-1330-type-safe-resource-references/design.md#L1058-L1064)
 - **Dependencies:** In-process interceptor and stub lookup; no database.
 - **Execution:** `fulfillment-service/internal/references/reference_validator_test.go`
-- **Evidence:** `Auto-populates name when resolved by id` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/fulfillment-service/internal/references/reference_validator_test.go#L1311)).
+- **Evidence:** `Auto-populates name when resolved by id` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/fulfillment-service/internal/references/reference_validator_test.go#L1311-L1351)).
 - **Selector:** Ginkgo focus `Auto-populates name when resolved by id` in `fulfillment-service/internal/references`. Source reviewed, test not run.
 
-**Preconditions.** Use the suite's ID-only reference fixture.
+**Preconditions.** Use a synthetic local reference with only an ID and a stub lookup returning name `auto-name-from-id`.
 
-1. Pass the request through the interceptor with a known matching result.
-2. Inspect the ID and name in the handler request.
+1. Pass the request through the in-process interceptor.
+2. Read the local reference name on the request after the interceptor returns.
 
-**Expected results.** Both the original ID and resolved name are present.
+**Expected results.** The call succeeds and the local reference name equals `auto-name-from-id`.
+
+**Remaining coverage.** Preservation of the supplied ID and inspection at handler entry remain unverified by this spec.
 
 #### TC-REF-08: A mismatched ID and name produce InvalidArgument
 

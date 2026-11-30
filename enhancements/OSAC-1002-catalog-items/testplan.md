@@ -80,7 +80,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** E2E
 - **Owner:** [QE]
 - **References:** [README.md, lines 625-630](https://github.com/osac-project/enhancement-proposals/blob/84a28b6b9865f71684304e9fd1e1665835807bfc/enhancements/OSAC-1002-catalog-items/README.md#L625-L630)
-- **Dependencies:** Real fulfillment, hub, AAP and CaaS provider fixtures; a published item and synthetic tenant.
+- **Dependencies:** Deployed fulfillment, hub, AAP and CaaS provider fixtures with a published item and synthetic tenant. The selector requires the Echo-backed metering collector for control-plane and worker usage checks.
 - **Execution:** `tests/e2e/caas/sanity/test_cluster_create.py`
 - **Evidence:** `test_cluster_create` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/tests/e2e/caas/sanity/test_cluster_create.py#L677)).
 - **Selector:** `uv run pytest -n 0 tests/e2e/caas/sanity/test_cluster_create.py::test_cluster_create` from OSAC root. Source reviewed, test not run.
