@@ -230,6 +230,7 @@ The design scopes StorageTier to the private API. The newer public read path has
 - **Tier:** Unit
 - **Owner:** [DEV]
 - **References:** [Event payload](https://github.com/osac-project/enhancement-proposals/blob/8065d527d9a113c00eb10dea3af95f3d5524ee72/enhancements/OSAC-1110-storage-tier/design.md#L490)
+- **Dependencies:** Planned in-process payload dispatcher with synthetic inputs and no running event service or database.
 - **Gap:** No matching StorageTier payload dispatch assertion was verified in fulfillment event/DAO unit sources.
 
 **Preconditions.** Use a StorageTier with unique fixture fields and a synthetic event payload.

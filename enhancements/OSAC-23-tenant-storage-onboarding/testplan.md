@@ -348,10 +348,10 @@ The design describes a shared Default fallback and a NamespaceReady gate. Curren
 
 - **Tier:** Envtest
 - **Owner:** [DEV]
-- **References:** [StorageClass discovery](https://github.com/osac-project/enhancement-proposals/blob/8065d527d9a113c00eb10dea3af95f3d5524ee72/enhancements/OSAC-23-tenant-storage-onboarding/design.md#L475)
+- **References:** [StorageClass discovery](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-23-tenant-storage-onboarding/design.md#L475)
 - **Dependencies:** Real envtest Kubernetes API and etcd. Calls the reconciler or helper in-process; fulfillment and provisioning clients are absent or fixture doubles.
 - **Execution:** `osac-operator/internal/controller/storage_controller_test.go`
-- **Evidence:** `TestControllers / Storage Controller / Tier resolution / should resolve only tenant-specific SCs (unlabeled Default SCs ignored)` ([source](https://github.com/osac-project/osac/blob/46531b8c4da14b8e0f420b4de72ae350e80d3641/osac-operator/internal/controller/storage_controller_test.go#L874)).
+- **Evidence:** `TestControllers / Storage Controller / Tier resolution / should resolve only tenant-specific SCs (unlabeled Default SCs ignored)` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/osac-operator/internal/controller/storage_controller_test.go#L874)).
 - **Selector:** `go test ./internal/controller -run '^TestControllers$' -ginkgo.focus='^Storage Controller Tier resolution should resolve only tenant-specific SCs \(unlabeled Default SCs ignored\)$'` from `osac-operator` in OSAC.
 
 **Preconditions.** Seed one eligible tenant-labelled default tier class and one class labelled Default for the same tier.
@@ -359,6 +359,8 @@ The design describes a shared Default fallback and a NamespaceReady gate. Curren
 1. Reconcile the tenant and read the resolved classes.
 
 **Expected results.** Only the tenant-labelled class resolves.
+
+**Design and implementation.** The design specifies a shared Default fallback when no tenant class matches. The current Default-only fixture leaves `status.storageClasses` unset. [Design fallback](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-23-tenant-storage-onboarding/design.md#L289-L297) · [Default-only assertion](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/osac-operator/internal/controller/storage_controller_test.go#L852-L872).
 
 #### TC-TO-17: A Stage 2 submission error leaves no job entry
 

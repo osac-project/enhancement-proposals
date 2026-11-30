@@ -62,8 +62,9 @@ Vendor provisioning failure is terminal in the current operator tests. A transie
 - **Tier:** Unit
 - **Owner:** [DEV]
 - **References:** [Hub Volume creation](https://github.com/osac-project/enhancement-proposals/blob/8065d527d9a113c00eb10dea3af95f3d5524ee72/enhancements/OSAC-2872-storage-control-plane/design.md#L1055)
+- **Dependencies:** In-process Fulfillment Volume task with a fake controller-runtime client and mocked hub cache. No running Kubernetes API or provider.
 - **Execution:** `fulfillment-service/internal/controllers/volume/volume_reconciler_function_test.go`
-- **Evidence:** `TestVolume / update / sets tenant and project annotations when creating the hub Volume` ([source](https://github.com/osac-project/osac/blob/46531b8c4da14b8e0f420b4de72ae350e80d3641/fulfillment-service/internal/controllers/volume/volume_reconciler_function_test.go#L479)).
+- **Evidence:** `TestVolume / update / sets tenant and project annotations when creating the hub Volume` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/fulfillment-service/internal/controllers/volume/volume_reconciler_function_test.go#L479)).
 - **Selector:** `go test ./internal/controllers/volume -run '^TestVolume$' -ginkgo.focus='^update sets tenant and project annotations when creating the hub Volume$'` from `fulfillment-service` in OSAC.
 
 **Preconditions.** Provide a CREATING volume in hub-1, test namespace, tenant-1 and project-1; use an in-memory Kubernetes client.
@@ -142,8 +143,9 @@ Vendor provisioning failure is terminal in the current operator tests. A transie
 - **Tier:** Unit
 - **Owner:** [DEV]
 - **References:** [CSI availability polling](https://github.com/osac-project/enhancement-proposals/blob/8065d527d9a113c00eb10dea3af95f3d5524ee72/enhancements/OSAC-2872-storage-control-plane/design.md#L1066)
+- **Dependencies:** In-process CSI controller and mock Fulfillment volume client. No running Fulfillment service or vendor controller.
 - **Execution:** `osac-csi-driver/pkg/driver/controller_test.go`
-- **Evidence:** `TestCreateVolume_PollsUntilAvailable` ([source](https://github.com/osac-project/osac/blob/46531b8c4da14b8e0f420b4de72ae350e80d3641/osac-csi-driver/pkg/driver/controller_test.go#L357)).
+- **Evidence:** `TestCreateVolume_PollsUntilAvailable` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/osac-csi-driver/pkg/driver/controller_test.go#L357)).
 - **Selector:** `go test ./pkg/driver -run '^TestCreateVolume_PollsUntilAvailable$'` from `osac-csi-driver` in OSAC.
 
 **Preconditions.** Use a mock Fulfillment client returning CREATING, then AVAILABLE on the third Get for vol-1.

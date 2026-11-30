@@ -500,6 +500,7 @@ Execution entries identify assertions inspected on OSAC main. The listed product
 - **Tier:** Unit
 - **Owner:** [DEV]
 - **References:** [Design — TC-CSI1–4](design.md#requirement-traceability)
+- **Dependencies:** Planned in-process CSI driver with a recording Fulfillment client double. No running Fulfillment service or vendor controller.
 - **Gap:** The CSI client tests assert metadata.name and other fields. No display_name assertion is present in the canonical CSI driver test sources.
 
 **Preconditions.** Use a synthetic CSI request carrying a known PVC name and a recording fulfillment client.
