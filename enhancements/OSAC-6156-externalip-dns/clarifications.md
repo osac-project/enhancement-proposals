@@ -102,7 +102,7 @@ An administrator who starts investigating after an outage must still be able to 
 
 #### Decision (D5)
 
-Deliver all three role-scoped reads in the UI, CLI and API. Preserve tenant-level domain discovery without an allocation and infrastructure-admin cleanup visibility after release.
+Deliver all three role-scoped reads in the UI, CLI and API. Preserve tenant-level domain discovery without an allocation and infrastructure-admin cleanup visibility after release. If OSAC learns that a previously published record is missing or points away from the allocated address in the selected zone, all three interfaces stop showing Published until OSAC reconfirms the allocation’s mapping. Design determines how the integration detects the change. [User]
 
 ---
 
