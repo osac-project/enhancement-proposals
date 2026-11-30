@@ -50,17 +50,13 @@ The initial target is Infoblox through the Red Hat OpenShift External DNS Operat
 
 The same naming, publication status, and cleanup requirements apply to every external DNS integration OSAC supports for ExternalIP records. [User]
 
-For 0.6, at least one supported integration must demonstrate the following outcomes with only ExternalIP naming enabled. [Clarify: R2.Q3]
-
-- A client outside the tenant VirtualNetwork resolves a published reservation to its allocated IPv4 address before attachment. The same lookup succeeds when the reservation is attached to a VM that has no DNS access.
-- Releasing an allocation deletes its managed record. Disabling naming deletes that tenant’s managed ExternalIP records and preserves its allocations and attachments.
-- After naming is disabled and re-enabled during a DNS outage, surviving allocations resolve under their original names. Delayed cleanup removes stale records still owned by released allocations and preserves any record now owned by a replacement, even when its name and address match.
+To qualify 0.6, at least one supported integration must demonstrate the allocation lifecycle described above with only ExternalIP naming enabled. Qualification covers lookup from outside the tenant VirtualNetwork both before attachment and while the attached VM lacks DNS access, plus cleanup on release and tenant disablement. If a DNS outage spans disablement and re-enablement, surviving allocations must resolve under their original names, and delayed cleanup must remove stale records while preserving a replacement’s record even if it has the same name and address. [Clarify: R2.Q3]
 
 ---
 
 ## Provenance
 
 Authored: revise @ prd 0.11.5 - 760cf64, workspace prd/OSAC-6158-externalip-dns @ cac80c4b1
-Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise
+Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
