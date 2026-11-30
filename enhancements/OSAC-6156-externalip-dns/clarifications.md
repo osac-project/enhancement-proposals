@@ -98,7 +98,7 @@ The Feature owner confirmed the following reads in all three interfaces, subject
 
 #### Impact
 
-An administrator who starts investigating after an outage must still be able to find unfinished cleanup. A Tenant User can distinguish a DNS service failure from an ownership conflict on an allocation they can view. When another owner holds the proposed FQDN, the user sees that name and the reason publication failed. An otherwise healthy VM and ExternalIP can be provisioned and used by address during either failure. Publication resumes after a transient DNS outage on the same allocation. Design and UX can select the exact screens, commands and API resources. [User]
+An administrator who starts investigating after an outage must still be able to find unfinished cleanup. A Tenant User can distinguish a DNS service failure from an ownership conflict on an allocation they can view. When another owner holds the proposed FQDN, the user sees that name and the reason publication failed. If the DNS administrator removes the conflicting record while naming remains enabled, OSAC publishes the existing allocation under the same FQDN once DNS is available. An otherwise healthy VM and ExternalIP can be provisioned and used by address during either failure. Publication resumes after a transient DNS outage on the same allocation. Design and UX can select the exact screens, commands and API resources. [User]
 
 #### Decision (D5)
 
