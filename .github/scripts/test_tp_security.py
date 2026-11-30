@@ -37,7 +37,9 @@ class TestPlanWorkflowSecurityTests(unittest.TestCase):
         ]
         self.assertEqual(len(producers), 1)
         producer_index, = producers
-        self.assertEqual(steps[producer_index]["run"], "python .github/scripts/tp_review.py")
+        producer = steps[producer_index]
+        self.assertEqual(producer["run"], "python .github/scripts/tp_review.py")
+        self.assertNotIn("if", producer)
         self.assertLess(producer_index, upload_index)
         self.assertEqual(upload["if"], "always()")
         self.assertIs(upload["continue-on-error"], True)
@@ -53,12 +55,14 @@ class TestPlanWorkflowSecurityTests(unittest.TestCase):
             "if-no-files-found": "ignore",
         })
 
-    def test_trace_upload_comments_cannot_override_effective_configuration(self):
+    def test_trace_workflow_rejects_ineffective_configuration(self):
         workflow = (REPO_ROOT / ".github/workflows/test-plan-review.yml").read_text()
         for original, replacement in (
             ("if: always()", "if: failure() # if: always()"),
             ("continue-on-error: true", "continue-on-error: false # continue-on-error: true"),
             ("retention-days: 90", "retention-days: 1 # retention-days: 90"),
+            ("- name: Run test plan review",
+             "- name: Run test plan review\n        if: ${{ false }}"),
         ):
             with self.subTest(original=original), patch.object(
                 Path, "read_text", return_value=workflow.replace(original, replacement),

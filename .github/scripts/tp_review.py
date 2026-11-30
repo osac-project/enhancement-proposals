@@ -308,6 +308,7 @@ def request_verdict(prompt_text, *, max_tokens, model, complete_fn=None,
 
 
 def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model):
+    """Run with exclusive use of work_dir, from the skip check through tracing."""
     with ReviewTrace(work_dir, skill_name, model) as telemetry:
         return _run_review(
             hooks, skill_name, ticket_key, ticket, work_dir,

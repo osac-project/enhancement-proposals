@@ -3,8 +3,10 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -401,6 +403,78 @@ class ReviewTelemetryTests(unittest.TestCase):
         root, = self.spans()
         self.assertEqual(attributes(root)["test_plan.outcome"], "skipped")
         self.assertEqual(attributes(root)["test_plan.attempt_count"], "0")
+        self.model.assert_not_called()
+
+    def test_active_review_rejects_cli_before_it_can_clear_the_work_dir(self):
+        self.work_dir = Path(self.temp.name) / "workdir-test-plan-score"
+        contender = Mock(wraps=self.hooks)
+        contender.apply_labels = Mock()
+
+        def publish(**kwargs):
+            trace_path = self.work_dir / "_run/claude-otel.jsonl"
+            attempt_record = trace_path.read_text()
+            rejection = None
+            try:
+                tp_review.main()
+            except RuntimeError as exc:
+                rejection = exc
+            self.assertEqual(trace_path.read_text().splitlines()[0], attempt_record.strip())
+            self.assertIsNotNone(rejection)
+            self.assertIn("already in use", str(rejection))
+
+        self.hooks.apply_labels.side_effect = publish
+        with chdir(self.temp.name), patch.dict(os.environ, {
+            "PR_NUMBER": "2", "PR_HEAD_SHA": "head", "MODE": "score",
+        }), patch.object(tp_review, "IN_CI", False), patch.object(
+            tp_review, "get_changed_files", return_value=[{
+                "filename": "enhancements/example/TestPlan.md", "status": "added",
+            }],
+        ), patch.object(tp_review, "fetch_pr_documents", return_value={}), patch.object(
+            tp_review, "TestPlanHooks", return_value=contender,
+        ):
+            self.run_review()
+
+        self.model.assert_called_once()
+        contender.check_already_scored.assert_not_called()
+        self.assertTrue((self.work_dir / "verdict.json").is_file())
+        attempt, root = self.spans()
+        self.assertEqual(attempt["parentSpanId"], root["spanId"])
+        self.assertEqual(attributes(root)["test_plan.outcome"], "success")
+
+    def test_skipped_review_owns_work_dir_until_trace_replace(self):
+        self.hooks.check_already_scored.return_value = "already scored"
+        original_replace = Path.replace
+        contenders = []
+
+        def replace(staged, target):
+            # The current record has been read and staged by this point.
+            contenders.append(subprocess.run(
+                [sys.executable, "-c", """
+import sys
+from tp_telemetry import ReviewTrace
+
+try:
+    with ReviewTrace(sys.argv[1], 'test-plan-score', 'claude-opus-4-6') as trace:
+        trace.root.outcome = 'skipped'
+except RuntimeError as exc:
+    sys.exit(str(exc))
+""", str(self.work_dir)],
+                cwd=Path(__file__).resolve().parent,
+                capture_output=True, text=True, timeout=10,
+            ))
+            return original_replace(staged, target)
+
+        with patch.object(Path, "replace", replace):
+            self.run_review()
+
+        contender, = contenders
+        self.assertEqual(contender.returncode, 1)
+        self.assertIn("already in use", contender.stderr)
+        self.run_review()
+        first, second = self.spans()
+        self.assertNotEqual(first["traceId"], second["traceId"])
+        for span in (first, second):
+            self.assertEqual(attributes(span)["test_plan.outcome"], "skipped")
         self.model.assert_not_called()
 
     def test_usage_and_identity_are_strictly_allowlisted(self):

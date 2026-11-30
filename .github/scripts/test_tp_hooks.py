@@ -446,10 +446,13 @@ class ApplyScoreTests(unittest.TestCase):
             "tp_hooks.subprocess.run", return_value=subprocess.CompletedProcess(
                 ["gh"], 1, stdout="", stderr="secret-error-sentinel",
             ),
-        ), patch("sys.stderr", warning):
+        ) as run, patch("sys.stderr", warning):
             self.assertIsNone(hooks.apply_labels(
                 "TP-42", {"verdict": "Unknown"}, "resolve", "/tmp",
             ))
+        run.assert_called_once()
+        command, = run.call_args.args
+        self.assertEqual(command[command.index("--add-label") + 1], "secret-label-sentinel")
         self.assertIs(hooks.publication_failed, True)
         self.assertEqual(warning.getvalue(),
                          "  [TP-42] WARNING: Score label publication failed (kind=scored)\n")

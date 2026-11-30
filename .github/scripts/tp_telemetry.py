@@ -5,10 +5,12 @@ and trace consumer. No request, response, environment or exception text is
 accepted. Each completed span is atomically persisted before returning.
 """
 
+import fcntl
 import json
 import tempfile
 import time
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -75,8 +77,18 @@ class _Span:
 
 
 class ReviewTrace:
+    """Own a work directory exclusively while recording a review on POSIX.
+
+    Enter before reading or clearing the directory and hold it through final
+    span persistence. A competing review fails immediately on entry. The parent
+    directory must be writable. Leave the sibling lock file in place so all
+    reviews lock the same inode.
+    """
+
     def __init__(self, work_dir, operation, model):
-        self.path = Path(work_dir) / "_run" / "claude-otel.jsonl"
+        self.work_dir = Path(work_dir)
+        self.path = self.work_dir / "_run" / "claude-otel.jsonl"
+        self._ownership = None
         self.operation = (
             operation if type(operation) is str and operation in OPERATIONS else "other"
         )
@@ -99,10 +111,27 @@ class ReviewTrace:
         return self.epoch_ns + time.monotonic_ns() - self.monotonic_ns
 
     def __enter__(self):
+        work_dir = self.work_dir.resolve()
+        work_dir.parent.mkdir(parents=True, exist_ok=True)
+        # Keep the lock beside the directory so cleanup leaves its inode intact.
+        lock_path = work_dir.with_name(f".{work_dir.name}.lock")
+        with ExitStack() as stack:
+            lock = stack.enter_context(lock_path.open("a"))
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise RuntimeError(
+                    f"Review work directory is already in use: {work_dir}"
+                ) from exc
+            self._ownership = stack.pop_all()
         return self
 
     def __exit__(self, exc_type, exc, traceback):
-        return self.root.__exit__(exc_type, exc, traceback)
+        with self._ownership:
+            try:
+                return self.root.__exit__(exc_type, exc, traceback)
+            finally:
+                self._ownership = None
 
     def attempt(self):
         self.attempts += 1
@@ -114,7 +143,8 @@ class ReviewTrace:
     def emit(self, span):
         try:
             if (
-                not (self.trace_id and self.root.span_id and span.span_id)
+                self._ownership is None
+                or not (self.trace_id and self.root.span_id and span.span_id)
                 or self.root.start_ns is None or span.start_ns is None
             ):
                 return
