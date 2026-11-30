@@ -19,7 +19,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** E2E
 - **Owner:** [QE]
 - **References:** [README.md, lines 118-139](https://github.com/osac-project/enhancement-proposals/blob/c7ac7ef9842f0960caac31ea7fe2323211ac016e/enhancements/OSAC-41-caas/README.md#L118-L139)
-- **Dependencies:** Real deployed fulfillment, AAP, HostedCluster controllers and BMaaS fixture provider; fixture CatalogItem and Secret references.
+- **Dependencies:** Deployed fulfillment, AAP, HostedCluster controllers and BMaaS fixture provider with a fixture CatalogItem and Secret references. The selector requires the Echo-backed metering collector for control-plane and worker usage checks.
 - **Execution:** `tests/e2e/caas/sanity/test_cluster_create.py`
 - **Evidence:** `test_cluster_create` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/tests/e2e/caas/sanity/test_cluster_create.py#L677)).
 - **Selector:** `uv run pytest -n 0 tests/e2e/caas/sanity/test_cluster_create.py::test_cluster_create` from OSAC root. Source reviewed, test not run.
@@ -40,7 +40,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** E2E
 - **Owner:** [QE]
 - **References:** [README.md, lines 118-119](https://github.com/osac-project/enhancement-proposals/blob/c7ac7ef9842f0960caac31ea7fe2323211ac016e/enhancements/OSAC-41-caas/README.md#L118-L119)
-- **Dependencies:** Real fulfillment, hub and worker controllers; synthetic fixture and test backend; full provisioning is not awaited.
+- **Dependencies:** Deployed fulfillment, hub and worker controllers with a synthetic fixture and test backend. The Echo-backed metering collector checks for absence of control-plane and worker heartbeats. The selector deletes the cluster before full provisioning.
 - **Execution:** `tests/e2e/caas/sanity/test_cluster_delete_feedback_light.py`
 - **Evidence:** `test_cluster_delete_reports_deleting_state_without_provisioning` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/tests/e2e/caas/sanity/test_cluster_delete_feedback_light.py#L33)).
 - **Selector:** `uv run pytest -n 0 tests/e2e/caas/sanity/test_cluster_delete_feedback_light.py::test_cluster_delete_reports_deleting_state_without_provisioning` from OSAC root. Source reviewed, test not run.
@@ -62,9 +62,9 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Owner:** [QE]
 - **References:** [enhancements/OSAC-1436-caas-networking/prd.md, lines 180-180](https://github.com/osac-project/enhancement-proposals/blob/c7ac7ef9842f0960caac31ea7fe2323211ac016e/enhancements/OSAC-1436-caas-networking/prd.md#L180-L180)
 - **Dependencies:** Real deployed fulfillment, operator and enabled fixture network provider; no cluster provisioning follows rejected Create.
-- **Execution:** `tests/e2e/caas/sanity/test_cluster_nat_gateway_gate.py`
-- **Evidence:** `test_cluster_create_requires_ready_nat_gateway` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/tests/e2e/caas/sanity/test_cluster_nat_gateway_gate.py#L37)).
-- **Selector:** `uv run pytest -n 0 tests/e2e/caas/sanity/test_cluster_nat_gateway_gate.py::test_cluster_create_requires_ready_nat_gateway` from OSAC root with provider networking enabled. Source reviewed, test not run.
+- **Execution:** `tests/e2e/caas/regression/test_cluster_nat_gateway_gate.py`
+- **Evidence:** `test_cluster_create_requires_ready_nat_gateway` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/tests/e2e/caas/regression/test_cluster_nat_gateway_gate.py#L37-L98)).
+- **Selector:** `uv run pytest -n 0 tests/e2e/caas/regression/test_cluster_nat_gateway_gate.py::test_cluster_create_requires_ready_nat_gateway` from OSAC root with provider networking enabled. Source reviewed, test not run.
 
 **Preconditions.** Use the suite's disposable network with a ready Subnet and SecurityGroup and no NATGateway.
 

@@ -52,7 +52,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 
 **Expected results.** Active and deprecated fixtures appear; obsolete and disabled fixtures are absent.
 
-#### TC-CV-03: A version's release image reaches ClusterOrder through the Kind handoff
+#### TC-CV-03: A CatalogItem default version's release image reaches ClusterOrder in Kind
 
 | Priority | Automation |
 |---|---|
@@ -61,15 +61,19 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** Component integration
 - **Owner:** [DEV]
 - **References:** [design.md, lines 384-386](https://github.com/osac-project/enhancement-proposals/blob/c7ac7ef9842f0960caac31ea7fe2323211ac016e/enhancements/OSAC-1269-cluster-version-api/design.md#L384-L386)
-- **Dependencies:** Real isolated Kind and fulfillment server, PostgreSQL and ClusterOrder projection controller; recording AAP double; Assisted Installer and guest provisioning omitted.
-- **Gap:** The deployed version-resource CRUD test does not reconcile a Cluster. The CaaS E2E journey checks the image at its own boundary. No exact focused Kind version-to-ClusterOrder test found in fulfillment integration tests.
+- **Dependencies:** Isolated Kind with deployed fulfillment, PostgreSQL, Keycloak and fulfillment ClusterOrder projection. The service-only phase disables the operator. Use a fixture network, published catalog item, template, ClusterVersions with fixture DiskImage references, and a shared worker instance type.
+- **Execution:** `fulfillment-service/it/it_cluster_catalog_items_test.go`
+- **Evidence:** `writes a catalog item's default version image to the ClusterOrder` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/fulfillment-service/it/it_cluster_catalog_items_test.go#L263-L303)).
+- **Selector:** Ginkgo focus `writes a catalog item's default version image to the ClusterOrder` in the deployed fulfillment service-only phase from `fulfillment-service`. The phase runs the `it` suite and accepts `FULFILLMENT_GINKGO_ARGS` in the [installer target](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/osac-installer/Makefile#L1290-L1299). Source reviewed, test not run.
 
-**Preconditions.** Create a ClusterVersion with fixture release image v4.18 and an eligible template.
+**Preconditions.** Use a published CatalogItem with editable default version 4.21.0 and a Template with a different default, 4.20.0.
 
-1. Create a Cluster referencing the version.
-2. Wait for the matching ClusterOrder and compare spec.releaseImage with the version record.
+1. Create a Cluster from the CatalogItem with no explicit version and read its stored version.
+2. Read the corresponding ClusterOrder and compare its template and release image with the fixtures.
 
-**Expected results.** The ClusterOrder uses exactly the fixture release image.
+**Expected results.** gRPC Get returns the CatalogItem's 4.21.0 version ID. The ClusterOrder has the fixture Template ID and the exact 4.21.0 multi-architecture release image from that version record.
+
+**Remaining coverage.** The direct explicit-version fixture with a recording AAP phase remains unverified. The downstream CaaS Kind suite checks HostedCluster and NodePool images at its own boundary.
 
 #### TC-CV-04: An active Cluster protects its selected version from deletion
 
@@ -144,7 +148,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Owner:** [DEV]
 - **References:** [design.md, lines 380-386](https://github.com/osac-project/enhancement-proposals/blob/c7ac7ef9842f0960caac31ea7fe2323211ac016e/enhancements/OSAC-1269-cluster-version-api/design.md#L380-L386)
 - **Dependencies:** Real fulfillment server and PostgreSQL; fixture templates and versions; provider omitted.
-- **Gap:** Canonical server default-swap coverage does not assert this template/default selection. Required fallback and release-image handoff remain unmapped.
+- **Gap:** The deployed catalog suite asserts the exact Template-default ID in the create response and checks for a nonempty version ID without a Template default. A separate private server spec verifies service-default resolution by name. Both persisted IDs in the same deployed fixture remain unverified.
 
 **Preconditions.** Create distinct active versions and mark one default. Configure a template default to the other version.
 
@@ -244,12 +248,12 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** Component integration
 - **Owner:** [DEV]
 - **References:** [design.md, lines 382-384](https://github.com/osac-project/enhancement-proposals/blob/c7ac7ef9842f0960caac31ea7fe2323211ac016e/enhancements/OSAC-1269-cluster-version-api/design.md#L382-L384)
-- **Dependencies:** Real deployed fulfillment, private gRPC and PostgreSQL in Kind. The version and DiskImage are fixture records, with provider provisioning omitted.
+- **Dependencies:** Deployed fulfillment, private gRPC and PostgreSQL in Kind. This version fixture supplies Version and Image only.
 - **Execution:** `fulfillment-service/it/it_private_cluster_versions_test.go`
 - **Evidence:** `Rejects update of immutable field spec.version` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/fulfillment-service/it/it_private_cluster_versions_test.go#L129)).
 - **Selector:** Ginkgo focus `Rejects update of immutable field spec.version` in the deployed fulfillment suite from OSAC root. Source reviewed, test not run.
 
-**Preconditions.** Create the private ClusterVersion fixture with the suite version and available DiskImage.
+**Preconditions.** Create the private ClusterVersion fixture with the generated suite version and a release image tagged with that version.
 
 1. Send Update with mask spec.version and a different version, 9.9.9.
 2. Inspect the returned gRPC status.

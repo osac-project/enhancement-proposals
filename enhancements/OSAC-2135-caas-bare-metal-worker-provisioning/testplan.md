@@ -50,7 +50,9 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 1. Read the persisted attempt start.
 2. Reconcile twice while the Create result remains interrupted.
 
-**Expected results.** The reservation remains singular and its original attempt time is unchanged.
+**Expected results.** Before the retries there is one persisted reservation with a recorded attempt time. After each of the two retries, the first persisted entry has the original attempt time.
+
+**Remaining coverage.** The worker count after either retry remains unverified. Cleanup recovery verifies one Create call in a separate fixture.
 
 #### TC-U-03: Scale-down lowers desired count while retaining the retiring reference
 
@@ -283,7 +285,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Owner:** [DEV]
 - **References:** [design.md, lines 943-946](https://github.com/osac-project/enhancement-proposals/blob/c7ac7ef9842f0960caac31ea7fe2323211ac016e/enhancements/OSAC-2135-caas-bare-metal-worker-provisioning/design.md#L943-L946)
 - **Dependencies:** Real envtest API and in-process worker controller; fake fulfillment image lookup and synthetic Secret; no assisted-service or host.
-- **Gap:** No verified test was found for the combined owner reference, absent clusterRef, selected image and owned pull-secret fields in worker Envtest sources.
+- **Gap:** The worker Envtest asserts an absent clusterRef, a ClusterOrder owner reference and the conventional pull-secret reference. The selected image and ownership of the referenced Secret object remain unverified together with those fields.
 
 **Preconditions.** Prepare a fixture ClusterOrder UID, selected image and synthetic pull-secret reference.
 
@@ -402,7 +404,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** E2E
 - **Owner:** [QE]
 - **References:** [design.md, lines 968-968](https://github.com/osac-project/enhancement-proposals/blob/c7ac7ef9842f0960caac31ea7fe2323211ac016e/enhancements/OSAC-2135-caas-bare-metal-worker-provisioning/design.md#L968-L968)
-- **Dependencies:** Real deployed fulfillment, hub and BMaaS test provider; tenant and host fixtures.
+- **Dependencies:** Deployed fulfillment, hub and BMaaS test provider with tenant and host fixtures. The selector requires the Echo-backed metering collector for control-plane and worker usage checks.
 - **Execution:** `tests/e2e/caas/sanity/test_cluster_create.py`
 - **Evidence:** `test_cluster_create` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/tests/e2e/caas/sanity/test_cluster_create.py#L677)).
 - **Selector:** `uv run pytest -n 0 tests/e2e/caas/sanity/test_cluster_create.py::test_cluster_create` from OSAC root. Source reviewed, test not run.

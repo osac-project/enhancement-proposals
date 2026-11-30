@@ -19,7 +19,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** Unit
 - **Owner:** [DEV]
 - **References:** [prd.md, lines 23-30](https://github.com/osac-project/enhancement-proposals/blob/c7ac7ef9842f0960caac31ea7fe2323211ac016e/enhancements/OSAC-3538-catalog-items-v2/prd.md#L23-L30)
-- **Dependencies:** In-process typed policy helper with synthetic strings; no server, database or provider.
+- **Dependencies:** In-process typed policy helper with synthetic strings. The package Ginkgo hooks start PostgreSQL through Podman or Docker and initialize a database for each spec.
 - **Execution:** `fulfillment-service/internal/servers/catalog_item_field_policies_test.go`
 - **Evidence:** `applies scalar precedence` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/fulfillment-service/internal/servers/catalog_item_field_policies_test.go#L86)).
 - **Selector:** `ginkgo run --timeout 10m --focus='applies scalar precedence' internal/servers` from `fulfillment-service`. Source reviewed, test not run.
@@ -59,7 +59,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** E2E
 - **Owner:** [QE]
 - **References:** [prd.md, lines 34-42](https://github.com/osac-project/enhancement-proposals/blob/c7ac7ef9842f0960caac31ea7fe2323211ac016e/enhancements/OSAC-3538-catalog-items-v2/prd.md#L34-L42)
-- **Dependencies:** Real deployed fulfillment and cluster controllers; synthetic published offering, template and test BMaaS provider.
+- **Dependencies:** Deployed fulfillment and cluster controllers with a synthetic published offering, template and test BMaaS provider. The selector requires the Echo-backed metering collector for control-plane and worker usage checks.
 - **Execution:** `tests/e2e/caas/sanity/test_cluster_create.py`
 - **Evidence:** `test_cluster_create` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/tests/e2e/caas/sanity/test_cluster_create.py#L677)).
 - **Selector:** `uv run pytest -n 0 tests/e2e/caas/sanity/test_cluster_create.py::test_cluster_create` from OSAC root. Source reviewed, test not run.
@@ -101,7 +101,7 @@ the named work owner. No individual assignee or follow-up ticket is recorded her
 - **Tier:** Unit
 - **Owner:** [DEV]
 - **References:** [prd.md, lines 23-30](https://github.com/osac-project/enhancement-proposals/blob/c7ac7ef9842f0960caac31ea7fe2323211ac016e/enhancements/OSAC-3538-catalog-items-v2/prd.md#L23-L30)
-- **Dependencies:** In-process typed policy functions and synthetic protobuf specs; no provider or database.
+- **Dependencies:** In-process typed policy functions and synthetic protobuf specs. The package Ginkgo hooks start PostgreSQL through Podman or Docker and initialize a database for each spec.
 - **Execution:** `fulfillment-service/internal/servers/catalog_item_field_policies_test.go`
 - **Evidence:** `applies editable defaults and preserves supplied values` ([source](https://github.com/osac-project/osac/blob/b778b3abffc55bad57edcd5e82d37b82a1280c90/fulfillment-service/internal/servers/catalog_item_field_policies_test.go#L249)).
 - **Selector:** `ginkgo run --timeout 10m --focus='applies editable defaults and preserves supplied values' internal/servers` from `fulfillment-service`. Source reviewed, test not run.
