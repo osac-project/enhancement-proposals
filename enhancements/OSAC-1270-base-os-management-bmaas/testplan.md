@@ -330,17 +330,19 @@ Image URL projection and the guest’s boot identity have separate cases. The li
 
 - **Tier:** Unit
 - **Owner:** [DEV]
-- **References:** [Design — DiskImage server and reconciler paths](design.md#unit-tests)
+- **References:** [Design — DiskImage lookup failure](https://github.com/osac-project/enhancement-proposals/blob/c6ab3a79b1021bb370d3eb3a9e272d3f453fd45d/enhancements/OSAC-1270-base-os-management-bmaas/design.md#L330)
 - **Dependencies:** In-process mutation helper and mocked DiskImages client. No running hub or registry.
 - **Execution:** `fulfillment-service/internal/controllers/baremetalinstance/baremetalinstance_reconciler_function_test.go`
-- **Evidence:** `TestBareMetalInstance / should return a wrapped error when disk_image resolution fails` ([source](https://github.com/osac-project/osac/blob/46531b8c4da14b8e0f420b4de72ae350e80d3641/fulfillment-service/internal/controllers/baremetalinstance/baremetalinstance_reconciler_function_test.go#L738)).
-- **Selector:** `go test ./internal/controllers/baremetalinstance -run '^TestBareMetalInstance$' -ginkgo.focus='should return a wrapped error when disk_image resolution fails'` from `fulfillment-service` in OSAC.
+- **Evidence:** `TestBareMetalInstance / mutateBMI / should return a wrapped error when disk_image resolution fails` ([source](https://github.com/osac-project/osac/blob/bbb95f1ecad34223992d1edda2aaab80a28a356e/fulfillment-service/internal/controllers/baremetalinstance/baremetalinstance_reconciler_function_test.go#L748-L778)).
+- **Selector:** `go test ./internal/controllers/baremetalinstance -run '^TestBareMetalInstance$' -ginkgo.focus='^mutateBMI should return a wrapped error when disk_image resolution fails$'` from `fulfillment-service` in OSAC.
 
-**Preconditions.** Use a fixture BMI referring to an image that the mock image service cannot resolve.
+**Preconditions.** Use a fixture BMI referencing `missing-disk-image`. The mock DiskImages lookup returns a synthetic error.
 
 1. Invoke the BMI mutation helper and inspect the error.
 
-**Expected results.** The returned error preserves the image lookup failure.
+**Expected results.** The mutation returns an error whose text contains `failed to resolve disk image` and `missing-disk-image`.
+
+**Coverage limit.** The test leaves the identity of the underlying lookup error unverified.
 
 #### TC-BOS-17: Deployed image default is materialized on the resulting CR
 
