@@ -95,7 +95,7 @@ The Feature owner confirmed the following reads in all three interfaces, subject
 | Persona | Information available in the UI, CLI and API |
 |---|---|
 | Tenant User | On an allocation they can view, its assigned FQDN and publication status, including while detached or awaiting publication. In the UI, this belongs with External IPs. |
-| Tenant Admin | On the tenant, its assigned DNS domain, including when the tenant holds zero ExternalIPs. |
+| Tenant Admin | Whether ExternalIP naming is enabled for their tenant and which DNS domain is assigned, even while naming is off or the tenant has no ExternalIPs. The Cloud Provider Admin controls both settings. |
 | Cloud Infrastructure Admin | Failed publications and the tenant, zone, and FQDN of each pending or failed cleanup, including former zones and allocations that have left inventory. |
 
 #### Impact
@@ -104,7 +104,7 @@ An administrator who starts investigating after an outage must still be able to 
 
 #### Decision (D5)
 
-Deliver all three role-scoped reads in the UI, CLI and API. Preserve tenant-level domain discovery without an allocation and infrastructure-admin cleanup visibility after release. OSAC relies on the DNS integration to confirm the allocation’s name and address in the selected zone. If OSAC learns a published record is missing or points elsewhere, all three interfaces stop showing Published until the integration confirms the correct address again. As long as naming is enabled and the allocation exists, OSAC continues to request its assigned name. The integration handles restoration according to its normal behavior and must respect records owned by others. [User]
+Deliver all three role-scoped reads in the UI, CLI and API. Tenant Admins can read the naming setting and assigned domain before the first allocation. Infrastructure admins can investigate cleanup after release. OSAC relies on the DNS integration to confirm the allocation’s name and address in the selected zone. If OSAC learns a published record is missing or points elsewhere, all three interfaces stop showing Published until the integration confirms the correct address again. As long as naming is enabled and the allocation exists, OSAC continues to request its assigned name. The integration handles restoration according to its normal behavior and must respect records owned by others. [User]
 
 ---
 
@@ -135,6 +135,10 @@ The Operator source reviewed November 30, 2026 distinguishes the DNS publisher f
 The Red Hat Operator code checked November 30, 2026 reports publisher health on the ExternalDNS resource. Design must identify what confirms an individual allocation’s record in the intended Infoblox view. In that lab, leave naming enabled and the allocation in place, then have a DNS administrator delete its published record directly in Infoblox. Record what the integration reports for that name, what OSAC shows, and whether the integration restores the record. [Operator status implementation](https://github.com/openshift/external-dns-operator/blob/08fff3ff8811989c67f2380d254fca1223d099bf/pkg/operator/controller/externaldns/status.go#L33-L63) · [Design handoff](https://redhat.atlassian.net/browse/OSAC-6159?focusedCommentId=19828231)
 
 The design test plan should cover moving a tenant from zone A to B and back to A before cleanup finishes. The current record in A must survive delayed cleanup, and the obsolete record in B must disappear once access returns. If the integration can target two DNS views with the same suffix, also check that an admin can identify which destination still needs cleanup. [User]
+
+Also test a zone change while naming is off. Start with a published allocation in A, disable naming, select a different suffix in B, and reserve a second address. Verify that neither name is published in B while naming is off. After re-enabling, look up both names in B and verify that each resolves to its allocated address. Verify that OSAC removes the obsolete record in A once access permits. [User]
+
+In the operating guidance for changing suffixes, explain what happens if another owner already holds the proposed name in the new zone. OSAC reports the conflict and preserves that owner's record. Cleanup can retire the old name before the new one is usable, so admins planning a move should allow for a gap in DNS resolution. [User]
 
 During design, evaluate whether a provider can reuse a compatible installation of the Red Hat OpenShift External DNS Operator. [October 29 existing-installation question](https://github.com/osac-project/enhancement-proposals/pull/445#discussion_r4418976537)
 

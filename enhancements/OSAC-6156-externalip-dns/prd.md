@@ -32,7 +32,7 @@ In OSAC 0.6, one provider-controlled setting per tenant enables naming for exist
 
 ### Tenant Admin
 
-- As a Tenant Admin, I want to find my tenant’s assigned DNS domain in the UI, CLI, and API so that I can tell colleagues which domain their network needs to resolve, even before we allocate our first address. [Clarify: R2.Q2]
+- As a Tenant Admin, I want to see in the UI, CLI, and API whether ExternalIP naming is enabled for my tenant and which DNS domain the provider has assigned. Before our first allocation, I can tell colleagues whether to expect a DNS name and which domain their network needs to resolve. [Clarify: R2.Q2] [User]
 
 ### Cloud Provider Admin
 
@@ -54,6 +54,6 @@ OSAC needs a DNS service where it can publish and remove records in the zone the
 ## Provenance
 
 Authored: revise @ prd 0.11.5 - 760cf64, workspace prd/OSAC-6158-externalip-dns @ cac80c4b1
-Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, revise
+Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
