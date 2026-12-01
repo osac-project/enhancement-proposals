@@ -2,7 +2,7 @@
 
 ## Status
 
-Two rounds of questions and answers from the November 30, 2026 discussion are recorded below. They establish six decisions for the 0.6 PRD. Open product gaps: zero. Clarification exit criteria are met. The release still requires evidence from a deployed integration. [PRD task](https://redhat.atlassian.net/browse/OSAC-6158) · [Feature rewritten November 25](https://redhat.atlassian.net/browse/OSAC-6156)
+The November 30, 2026 discussion established six decisions for the 0.6 PRD. The December 1 revision to D2 records the agreed same-project conflict rule. Open product gaps: zero. Clarification exit criteria are met. The release still requires evidence from a deployed integration. [PRD task](https://redhat.atlassian.net/browse/OSAC-6158) · [Feature rewritten November 25](https://redhat.atlassian.net/browse/OSAC-6156)
 
 ## Round 1 — What receives a DNS name?
 
@@ -16,7 +16,7 @@ The Feature owner chose one ExternalIP DNS setting per tenant. The Cloud Provide
 
 #### Impact
 
-A tenant can have a VM-created ExternalIP and a separate reservation awaiting attachment. With naming enabled, both receive names. The VM networking contract permits one active ExternalIP attachment per VM. [VM networking design](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1435-vmaas-networking/design.md#externalipattachment-target-compute_instance)
+A tenant can have a VM-created ExternalIP and a separate reservation awaiting attachment. With naming enabled, both are eligible for publication. The VM networking contract permits one active ExternalIP attachment per VM. [VM networking design](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1435-vmaas-networking/design.md#externalipattachment-target-compute_instance)
 
 #### Decision (D1)
 
@@ -30,15 +30,15 @@ What can a tenant rely on when creating a VM named `build-07` with automatic ext
 
 #### Answer
 
-The requester chooses the VM’s OSAC name at creation. For automatic external access, OSAC uses that name as the default first label of the allocation’s DNS name. For a reservation named `payments`, the readable part of the allocation’s DNS name comes from `payments`. In both cases OSAC assigns a fully qualified domain name (FQDN) under the provider’s chosen suffix and exposes it for users and automation to read. [OSAC resource naming decision](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1061-resource-names/design.md#auto-generate-names-when-not-provided)
+The requester chooses the VM’s OSAC name at creation. For automatic external access, OSAC uses that name as the default first label of the allocation’s DNS name. For a reservation named `payments`, the readable part of the allocation’s DNS name comes from `payments`. In both cases OSAC derives a fully qualified domain name (FQDN) under the provider’s chosen suffix. Users and automation can read that name and its publication status. [OSAC resource naming decision](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1061-resource-names/design.md#auto-generate-names-when-not-provided)
 
 #### Impact
 
-For both allocation modes, two tenants or projects can use the same resource name safely, including nested projects with the same leaf name. An automatic allocation and a reservation with the same readable label in one project also receive distinct FQDNs. The provider may serve these names from a shared zone or use separate zones. Design determines the name format and documents how OSAC shortens a valid VM or reservation name that exceeds the integration’s label limit. The resource keeps its original name. Choosing a separate DNS label would be a different feature. [User]
+For both allocation modes, the same resource name in different tenants or projects produces distinct FQDNs, including in nested projects such as `engineering/dev` and `finance/dev`. The provider may serve these names from a shared zone or use separate zones. Design determines the name format and documents how OSAC shortens a valid VM or reservation name that exceeds the integration’s label limit. The resource keeps its original name. Choosing a separate DNS label would be a different feature. [User]
 
 #### Decision (D2)
 
-The ExternalIP allocation owns its managed name. While the selected suffix stays the same, its FQDN stays stable throughout the allocation’s life. A deliberate suffix change assigns a new FQDN as described in D4. In both cases the name remains readable, derived from the appropriate resource, unique across allocations and discoverable after assignment. [User]
+The allocation that first claims an FQDN keeps it while its suffix stays the same. A deliberate suffix change uses the new domain as described in D4. If a VM-created allocation and an independent reservation in the same project would use the same FQDN, OSAC reports a publication conflict on the second allocation. It remains usable by IP and shows the proposed FQDN. OSAC publishes for that allocation only when the name becomes available, using the same FQDN. The December 1, 2026 decision supersedes the November 30 decision to give these two allocations distinct FQDNs. [User]
 
 ---
 
@@ -80,7 +80,7 @@ Release triggers deletion of the allocation’s record. OSAC retains unfinished 
 
 For 0.6, the provider’s IP pool policy determines when a released address can be reassigned, including to another tenant. Operator guidance will explain that traffic using the retired name can reach the next holder while authoritative DNS cleanup is pending or a resolver still has a cached answer. [User]
 
-Disabling naming starts removal of that tenant’s managed ExternalIP records and preserves its addresses and attachments. The admin can change the selected zone or suffix while naming is off. Publication resumes only when naming is enabled again and uses the current selection for every eligible allocation, including those acquired while naming was off. Surviving allocations regain their original FQDNs if the suffix is the same and receive new FQDNs if it changed. [User]
+Disabling naming starts removal of that tenant’s managed ExternalIP records and preserves its addresses and attachments. The admin can change the selected zone or suffix while naming is off. Publication resumes only when naming is enabled again and uses the current selection for every eligible allocation, including those acquired while naming was off. Surviving allocations that held a name regain their original FQDNs if the suffix is the same. If the suffix changes, OSAC derives new FQDNs under the ownership and conflict rules in D2. [User]
 
 The November 30 scope decision covers changing a tenant’s assigned DNS zone or suffix while retaining its allocations and attachments. With naming enabled, OSAC publishes the new names and removes the obsolete records it owns, including when both suffixes use the same zone. The admin can see publication status and outstanding cleanup. Either operation may finish first, and lookups may be interrupted. Whether naming is on or off, OSAC rejects a change to its own DNS settings if it would discard the only configured way to remove records it still owns. It identifies the affected zone and records. If the DNS provider revokes access directly, unfinished cleanup stays visible and OSAC retries when access returns. [Earlier cleanup safeguard](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d10) [User]
 
@@ -102,7 +102,7 @@ The Feature owner confirmed the following reads in all three interfaces, subject
 
 #### Impact
 
-An administrator who starts investigating after an outage must still be able to find unfinished cleanup. A Tenant User can distinguish a DNS service failure from an ownership conflict on an allocation they can view. When another owner holds the proposed FQDN, the allocation shows Failed with the assigned name and the reason. If the DNS administrator removes the conflicting record while naming remains enabled, OSAC publishes the DNS record under the allocation’s assigned FQDN once DNS is available. An otherwise healthy VM and ExternalIP can be provisioned and used by address during either failure. Publication resumes after a transient DNS outage on the same allocation. Design and UX can select the exact screens, commands and API resources. [User]
+An administrator who starts investigating after an outage must still be able to find unfinished cleanup. A Tenant User can distinguish a DNS service failure from an ownership conflict on an allocation they can view. When another owner holds the proposed FQDN, the allocation shows Failed with the proposed FQDN and the reason. The conflict clears when the FQDN becomes available, for example after the owning allocation releases its claim and cleanup finishes, or after a DNS administrator removes a conflicting corporate record. If the waiting allocation still exists and naming remains enabled, OSAC publishes its address under that FQDN once DNS is available. An otherwise healthy VM and ExternalIP can be provisioned and used by address during either failure. Publication resumes after a transient DNS outage on the same allocation. Design and UX can select the exact screens, commands and API resources. [User]
 
 #### Decision (D5)
 
@@ -124,13 +124,15 @@ The November 25 correction names Infoblox as the requested backend. Red Hat’s 
 
 #### Decision (D6)
 
-Qualify at least one supported integration end to end with only ExternalIP naming enabled. From outside the tenant VirtualNetwork, verify lookup before attachment and while the attached VM lacks DNS access. Verify deletion on release and tenant disablement. After disablement and re-enablement under the same suffix during an outage, surviving allocations must resolve under their original names. Cleanup must remove records still owned by released allocations and preserve a replacement’s record even if it has the same name and address. Record the private-zone Infoblox results and any gaps even if another integration qualifies the release. [Clarify: R2.Q1] [User]
+Qualify at least one supported integration end to end with only ExternalIP naming enabled. From outside the tenant VirtualNetwork, verify lookup before attachment and while the attached VM lacks DNS access. Verify deletion on release and tenant disablement. After disablement and re-enablement under the same suffix during an outage, surviving allocations that held names must resolve under their original names. Cleanup must remove records still owned by released allocations and preserve a replacement’s record even if it has the same name and address. Record the private-zone Infoblox results and any gaps even if another integration qualifies the release. [Clarify: R2.Q1] [User]
 
 On the qualifying integration, change the tenant’s assigned domain with both zones available. Verify that the allocation and its VM attachment stay in place, a permitted outside client resolves the new name to the same address, and OSAC removes its obsolete record from the former zone. Unrelated records in that zone must survive. [Clarify: R2.Q1] [User]
 
 ## Remaining Gaps
 
-The design covers the collision-safe name format and how the initial Operator/Infoblox integration publishes and confirms an allocation’s record in the intended zone or view. Its test plan covers the release scenarios in D6. Engineering and QE own the deployment evidence and record which additional Operator providers they exercise. The test plan should also cover VM-derived naming and cleanup on VM deletion, and tenant-wide changes in a shared zone that also serves another tenant and existing CaaS endpoints. Support guidance should distinguish authoritative publication, lookup from a client network, and reachability of an attached VM. [Design task OSAC-6159](https://redhat.atlassian.net/browse/OSAC-6159) [User]
+The design covers how the name format distinguishes tenants and projects and how the initial Operator/Infoblox integration publishes and confirms an allocation’s record in the intended zone or view. Its test plan covers the release scenarios in D6. Engineering and QE own the deployment evidence and record which additional Operator providers they exercise. The test plan should also cover VM-derived naming and cleanup on VM deletion, and tenant-wide changes in a shared zone that also serves another tenant and existing CaaS endpoints. Support guidance should distinguish authoritative publication, lookup from a client network, and reachability of an attached VM. [Design task OSAC-6159](https://redhat.atlassian.net/browse/OSAC-6159) [User]
+
+In one project, request automatic external access for a VM named `build-07` and reserve a separate address named `build-07`. Exercise both orders for claiming the same FQDN. Verify that the first allocation retains the name and the other shows the conflict and remains usable by IP. In one run, release the waiting allocation and verify the owner’s record survives. In another, release the owner and verify that the same FQDN resolves to the waiting allocation’s address after cleanup and publication. [User]
 
 Enable naming for a tenant that already has a VM-created ExternalIP, an unattached reservation named `payments`, and the `default-nat` address created during onboarding. Verify that only the VM-created address and the reservation receive managed DNS records. [Tenant networking defaults](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1433-default-networking/design.md#L160) [User]
 
