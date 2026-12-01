@@ -2,7 +2,7 @@
 
 ## Status
 
-- Rounds completed: 6
+- Rounds completed: 7
 - Open product-requirement gaps: 0
 - Exit criteria met: Yes
 
@@ -492,6 +492,9 @@ feature.
 
 #### Decision (D14)
 
+> **Partially superseded by D23:** `Preferred` may select ordinary UEFI when
+> the provider is known to be `Unsupported` before provisioning.
+
 `preferred` requests Secure Boot without a confirmation guarantee. `required`
 is admitted only when the provider can fail closed on enablement and
 confirmation errors. OSAC never retries either mode with Secure Boot disabled.
@@ -612,6 +615,9 @@ in progress. The exposed requested behavior records the creation-time decision.
 
 #### Decision (D18)
 
+> **Superseded by D22:** Fulfillment stores policy; BMFO stores the provider
+> request decision separately.
+
 Declaration values are evaluated at BareMetalInstance creation. The stored
 requested behavior—`disabled`, `enabled_preferred`, or `enabled_required`—drives
 provider admission and execution. Declaration updates do not alter existing
@@ -637,6 +643,8 @@ FR-6 exposes the creation-time requested behavior rather than a second
 provisioning-status mechanism.
 
 #### Decision (D19)
+
+> **Superseded by D24:** public status is an optional boolean request decision.
 
 The API and CLI expose the stored three-state requested behavior. It is not
 observed firmware state, and no separate verification status is added.
@@ -677,6 +685,107 @@ security state for virtual machines are covered separately by OSAC-7205.
 
 Automatic declaration detection and VM Secure Boot are out of scope. The
 declaration model remains source-agnostic for future detection mechanisms.
+
+---
+
+## Round 7 — Policy and provider decision
+
+### R7.Q1: Which layer owns each Secure Boot value?
+
+**Question:** Should Fulfillment project a provider request or a policy for BMFO
+to resolve?
+
+#### Answer
+
+The gRPC spec keeps the `required`, `preferred`, or `disabled` intention.
+Fulfillment resolves declarations once and stores the resulting policy. BMFO
+combines that policy with provider capability once before allocation and stores
+the resulting provider request.
+
+#### Impact
+
+BMFO uses `Disabled`, `Preferred`, and `Required`; the former
+`EnabledPreferred` and `EnabledRequired` names are retired.
+
+#### Decision (D22, revised)
+
+Fulfillment stores the declaration-resolved policy and projects it through
+BMFO `spec.secureBoot`. Before allocation, BMFO resolves provider capability and
+persists the request in optional boolean `status.secureBootRequested`.
+Provisioning uses that persisted request.
+
+---
+
+### R7.Q2: What does `preferred` do for an unsupported provider?
+
+**Question:** Should `preferred` fail or continue with ordinary UEFI when the
+provider cannot request Secure Boot?
+
+#### Answer
+
+`preferred` is best effort. `Unsupported` selects ordinary UEFI before
+provisioning. An explicit error after selecting Secure Boot fails provisioning
+without a disabled retry. The selected type declaration is the hardware input;
+no host-specific probe or later capability re-resolution is added.
+
+#### Impact
+
+This supersedes D14 only for fallback selected before provisioning.
+`required` remains fail closed.
+
+#### Decision (D23, revised)
+
+`Preferred` resolves false for `Unsupported` and true for `RequestOnly` or
+`FailClosed`. `Required` proceeds only for `FailClosed`; other capabilities
+fail before allocation. The decision is fixed while the BMFO CR and its status
+exist; a recreated missing CR resolves again before allocation. Provider errors
+after a true request do not fall back.
+
+---
+
+### R7.Q3: What does the boolean status mean?
+
+**Question:** Does the boolean report observed firmware state?
+
+#### Answer
+
+No. It reports the resolved request decision that provisioning uses if it
+proceeds. A true preferred decision does not prove that a request-only provider
+enabled Secure Boot.
+
+#### Impact
+
+This replaces D19's three-state public status without adding attestation.
+
+#### Decision (D24, revised)
+
+BMFO `status.secureBootRequested` and Fulfillment
+`status.secure_boot_requested` are optional booleans. BMFO persists the resolved
+request before allocation and uses it for provider mapping; Fulfillment exposes
+the same value. It is not observed firmware state, confirmation, or attestation.
+
+---
+
+### R7.Q4: How are legacy BMFO CRs handled?
+
+**Question:** Should an absent BMFO `spec.secureBoot` be defaulted or
+backfilled?
+
+#### Answer
+
+No. Absence preserves ordinary UEFI behavior. Existing CRs are not defaulted,
+mutated, backfilled, migrated, or reprovisioned. New requests project an
+explicit policy.
+
+#### Impact
+
+Legacy resources remain behaviorally unchanged and distinguishable from new
+explicit `Disabled` requests.
+
+#### Decision (D25)
+
+Absent BMFO policy and decision fields execute as ordinary UEFI without status
+backfill. Fulfillment leaves policy absent for legacy BMIs.
 
 ---
 

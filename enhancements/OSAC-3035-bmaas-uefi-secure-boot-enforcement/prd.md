@@ -4,7 +4,7 @@
 |---|---|
 | Author(s) | Matthieu Bernardin |
 | Jira | [OSAC-3035](https://redhat.atlassian.net/browse/OSAC-3035) |
-| Date | 2026-11-04 |
+| Date | 2026-12-01 |
 
 ## Problem Statement
 
@@ -42,17 +42,19 @@ bare-metal workers.
   `preferred`, or `disabled`. `preferred` is the default.
   [Clarify: R1.Q5, R2.Q1, R6.Q1]
 
-| Tenant intention | Hardware and image declarations | Requested behavior |
+| Tenant intention | Hardware and image declarations | Provisioning policy |
 |---|---|---|
-| `required` | Hardware declared supported and image declared compatible | Enable Secure Boot, required |
+| `required` | Hardware declared supported and image declared compatible | `required` |
 | `required` | Hardware declared unsupported, image declared incompatible, or either declaration missing | Reject before host allocation |
-| `preferred` | Hardware declared supported and image declared compatible | Enable Secure Boot, preferred |
-| `preferred` | Hardware declared unsupported, image declared incompatible, or either declaration missing | Request UEFI without the Secure Boot option |
-| `disabled` | Any | Request UEFI without the Secure Boot option |
+| `preferred` | Hardware declared supported and image declared compatible | `preferred` |
+| `preferred` | Hardware declared unsupported, image declared incompatible, or either declaration missing | `disabled` |
+| `disabled` | Any | `disabled` |
 
 The declarations are evaluated when the BareMetalInstance is created, and the
-resolved requested behavior is stored on the instance. Later declaration
-updates affect only new instances. [Clarify: R6.Q2]
+resolved policy is stored on the instance. Later declaration updates affect
+only new instances. Before allocation, OSAC resolves provider capability,
+stores the provider request, and uses that decision for provisioning. Later
+capability changes affect only unresolved instances. [Clarify: R6.Q2, R7.Q1]
 
 - **FR-4 — Actionable create-time validation:** Before host allocation,
   `required` is rejected if the selected BareMetalInstanceType
@@ -60,31 +62,34 @@ updates affect only new instances. [Clarify: R6.Q2]
   incompatibility, or either declaration is missing. The error identifies each
   blocking declaration and who can correct it. [Clarify: R4.Q1, R4.Q2]
 - **FR-5 — Workload consistency:** The same intention resolution, validation,
-  requested-behavior visibility, provider admission, and failure behavior
+  request-decision visibility, provider decision, and failure behavior
   apply to tenant-created BMaaS instances and CaaS worker BareMetalInstances.
-  [Clarify: R3.Q4, R6.Q4]
-- **FR-6 — Requested behavior visibility:** Tenant Admins and Tenant Users can
-  inspect through the CLI and API whether OSAC resolved the request to
-  disabled, enabled without a guarantee, or enabled with fail-closed
-  enforcement. This value is not observed firmware state.
-  [Clarify: R2.Q2, R6.Q3]
+  [Clarify: R3.Q4, R6.Q4, R7.Q1]
+- **FR-6 — Request-decision visibility:** Tenant Admins and Tenant Users can
+  inspect through the CLI and API whether OSAC resolved the provider request to
+  Secure Boot. This optional value is used for provisioning, not observed
+  firmware state, confirmation, or attestation. A positive `preferred` decision
+  does not guarantee enablement by a request-only provider.
+  [Clarify: R2.Q2, R6.Q3, R7.Q3]
 - **FR-7 — Pre-boot enforcement:** A `required` request proceeds only through a
   provider that can confirm Secure Boot before the first boot attempt from the
-  selected DiskImage and fail provisioning otherwise. A `preferred` request
-  proceeds without that guarantee. A provider that cannot issue a Secure Boot
-  request fails either enabled mode with a visible provisioning error that
-  identifies Secure Boot as the reason. Failed requests are not retried as
-  disabled. [Clarify: R5.Q1, R5.Q2, R5.Q4, R6.Q4]
+  selected DiskImage and fail provisioning otherwise. For `preferred`, a
+  provider that cannot issue the request selects ordinary UEFI before
+  provisioning. An explicit provider error after selecting Secure Boot fails
+  without a disabled retry. [Clarify: R5.Q1, R5.Q2, R5.Q4, R6.Q4, R7.Q2]
 - **NFR-1 — Backward compatibility:** Existing BareMetalInstanceTypes and
   DiskImages without declarations retain their existing no-Secure-Boot boot
-  behavior after upgrade until their owners add declarations; no existing boot
-  behavior changes automatically. [Clarify: R3.Q1, R3.Q2]
+  behavior after upgrade until their owners add declarations. Existing
+  instances without Secure Boot policy remain ordinary UEFI and are not
+  defaulted, backfilled, migrated, or reprovisioned.
+  [Clarify: R3.Q1, R3.Q2, R7.Q4]
 - **NFR-2 — Backend consistency:** Users receive the same defaults,
   validation, requested behavior, and failure handling across all supported
   BMaaS management implementations. [Clarify: R2.Q2]
-- **NFR-3 — Requested behavior integrity:** The requested behavior exposed
-  through the API and CLI is the value resolved at instance creation and does
-  not change when a source declaration is later updated. [Clarify: R6.Q2]
+- **NFR-3 — Decision integrity:** The stored policy and provider request do not
+  change when a declaration or provider capability is later updated.
+  Provisioning uses the persisted request.
+  [Clarify: R6.Q2, R7.Q1, R7.Q2, R7.Q3]
 - **Verification scope:** The current deployed `preferred` success and
   `required` admission outcomes must be demonstrated end to end. Provider-owned
   fail-closed confirmation remains qualification evidence for providers that
@@ -128,8 +133,8 @@ updates affect only new instances. [Clarify: R6.Q2]
   Secure Boot so that I can choose the appropriate protection for each
   bare-metal workload.
 - As a Tenant Admin or Tenant User, I want to see whether OSAC will omit Secure
-  Boot, request it without a guarantee, or require it so that the assurance is
-  unambiguous.
+  Boot or ask the provisioner for it without mistaking that request for
+  observed firmware state.
 - As a Tenant Admin or Tenant User, when I require Secure Boot, I want my tenant
   OS to start only after it is confirmed so that provisioning cannot silently
   downgrade my request.
@@ -151,8 +156,8 @@ updates affect only new instances. [Clarify: R6.Q2]
 ## Provenance
 
 Authored: draft @ prd 0.11.5 - 7b2b8de, workspace feat/OSAC-3035-UEFI-Secure-Boot @ a3ec34fbf
-Final: revise @ prd 0.11.5 - 760cf64, workspace feat/OSAC-3035-UEFI-Secure-Boot @ a3ec34fbf (306 behind origin/main)
+Final: respond @ prd 0.11.5 - 760cf64, workspace feat/OSAC-3035-UEFI-Secure-Boot @ a3ec34fbf (350 behind origin/main)
 
-> Context changed between draft and revise.
+> Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"a3ec34fbf","source_repo_branch":"feat/OSAC-3035-UEFI-Secure-Boot","commits_behind_main":306,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","respond","respond","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"a3ec34fbf","source_repo_branch":"feat/OSAC-3035-UEFI-Secure-Boot","commits_behind_main":350,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","respond","respond","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
