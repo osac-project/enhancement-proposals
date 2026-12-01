@@ -16,11 +16,11 @@ The Feature owner chose one ExternalIP DNS setting per tenant. The Cloud Provide
 
 #### Impact
 
-With tenant naming enabled, both a VM-created ExternalIP and a separately reserved ExternalIP are eligible for DNS publication. The reservation can be published before its first attachment.
+With tenant naming enabled, automatic ExternalIPs for VMs and standalone bare-metal instances and independently reserved ExternalIPs are eligible for DNS publication. A reservation can be published before its first attachment. CaaS keeps its existing cluster API and application names. [Bare-metal automatic external access](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1437-bmaas-networking/design.md#automatic-external-access)
 
 #### Decision (D1)
 
-One tenant-level setting covers existing and new eligible ExternalIP allocations in both modes. Only OSAC writes their managed DNS records. Tenant-controlled DNS aliases and arbitrary record writes are outside the 0.6 scope.
+One tenant-level setting covers existing and new eligible ExternalIP allocations in both modes. On December 1, 2026, the Feature owner confirmed that automatic naming includes standalone BMaaS alongside VMaaS. Only OSAC writes their managed DNS records. Tenant-controlled DNS aliases and arbitrary record writes are outside the 0.6 scope.
 
 ---
 
@@ -30,15 +30,15 @@ What can a tenant rely on when creating a VM named `build-07` with automatic ext
 
 #### Answer
 
-The requester chooses the VM’s OSAC name at creation. For automatic external access, OSAC uses that name as the default first label of the allocation’s DNS name. For a reservation named `payments`, the readable part of the allocation’s DNS name comes from `payments`. In both cases OSAC derives a fully qualified domain name (FQDN) under the provider’s chosen suffix. Users and automation can read that name and its publication status. [OSAC resource naming decision](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1061-resource-names/design.md#auto-generate-names-when-not-provided)
+The requester chooses the OSAC name of the VM or standalone bare-metal instance at creation. For automatic external access, OSAC uses that name as the default first label of the allocation’s DNS name. For a reservation named `payments`, the readable part of the allocation’s DNS name comes from `payments`. In both cases OSAC derives a fully qualified domain name (FQDN) under the provider’s chosen suffix. Users and automation can read that name and its publication status. [OSAC resource naming decision](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1061-resource-names/design.md#auto-generate-names-when-not-provided)
 
 #### Impact
 
-For both allocation modes, the same resource name in different tenants or projects produces distinct FQDNs, including in nested projects such as `engineering/dev` and `finance/dev`. The provider may serve these names from a shared zone or use separate zones. Design determines the name format and documents how OSAC shortens a valid VM or reservation name that exceeds the integration’s label limit. The resource keeps its original name. Choosing a separate DNS label would be a different feature. [User]
+For both allocation modes, the same resource name in different tenants or projects produces distinct FQDNs, including in nested projects such as `engineering/dev` and `finance/dev`. The provider may serve these names from a shared zone or use separate zones. Design determines the name format and documents how OSAC shortens a valid instance or reservation name that exceeds the integration’s label limit. The resource keeps its original name. Choosing a separate DNS label would be a different feature. [User]
 
 #### Decision (D2)
 
-By default, the part OSAC generates to distinguish tenants and projects does not include their literal names. The chosen resource name and the provider’s DNS suffix remain visible in the zone. The allocation that first claims an FQDN keeps it while its suffix stays the same. A deliberate suffix change uses the new domain as described in D4. If a VM-created allocation and an independent reservation in the same project would use the same FQDN, OSAC reports a publication conflict on the second allocation. It remains usable by IP and shows the proposed FQDN. OSAC publishes for that allocation only when the name becomes available, using the same FQDN. The December 1, 2026 decision supersedes the November 30 decision to give these two allocations distinct FQDNs. [User]
+By default, the part OSAC generates to distinguish tenants and projects does not include their literal names. The chosen resource name and the provider’s DNS suffix remain visible in the zone. The allocation that first claims an FQDN keeps it while its suffix stays the same. A deliberate suffix change uses the new domain as described in D4. If two eligible allocations in the same project would use the same FQDN, OSAC reports a publication conflict on the second allocation. It remains usable by IP and shows the proposed FQDN. OSAC publishes for that allocation only when the name becomes available, using the same FQDN. The December 1, 2026 decision supersedes the November 30 decision to give these two allocations distinct FQDNs. [User]
 
 ---
 
@@ -72,7 +72,7 @@ If a tenant has both privately routed and internet-routable ExternalIPs, OSAC pu
 
 #### Impact
 
-Publication can finish before the first attachment. Once published, the reservation’s FQDN and IPv4 answer stay the same when the tenant detaches it from VM A and later attaches it to VM B. A VM-created allocation is released with its VM. OSAC resource permissions govern who can view the allocation in the UI, CLI, and API. [Allocation and attachment design](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1433-unified-networking/design.md#automatic-external-access)
+Publication can finish before the first attachment. Once published, the reservation’s FQDN and IPv4 answer stay the same when the tenant detaches it from VM A and later attaches it to VM B. Deleting a VM or standalone bare-metal instance releases its automatic allocation. OSAC resource permissions govern who can view the allocation in the UI, CLI, and API. [Allocation and attachment design](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1433-unified-networking/design.md#automatic-external-access)
 
 #### Decision (D4)
 
@@ -127,9 +127,10 @@ The November 25 correction names Infoblox as the requested backend. Red Hat’s 
 Qualify at least one supported integration end to end in a private DNS zone with only ExternalIP naming enabled. Run the outside lookups from a permitted client on the corporate network or a lab network with equivalent access to the private zone. The qualifying integration must demonstrate each of the following outcomes. [Clarify: R2.Q1] [User]
 
 - Before its first attachment, resolve an independent reservation’s name to its address from outside the tenant VirtualNetwork. Create a VM with automatic external access and resolve its VM-derived name to its allocated address from the same client. Verify that both allocations show Published while the reservation is still unattached. For each, the DNS integration must confirm that the record OSAC manages for that allocation points to its address in the selected zone or view, as required by [D5](#decision-d5). Delete the VM. Verify that OSAC removes the automatic allocation’s record from authoritative DNS and that the reservation’s name still resolves there to its original address. Attach the reservation to a VM that lacks DNS access and repeat the outside lookup.
+- Create a standalone bare-metal instance with automatic external access. Verify that its allocation shows Published and that the same outside client resolves the instance-derived name to the allocated address. Delete the instance and verify that its authoritative DNS record is removed and the independent reservation’s record survives.
 - Start with a DNS record under another owner’s control at the proposed FQDN, pointing to the exact address of the allocation. When OSAC attempts publication in that zone or view, verify that the allocation shows an ownership conflict even though a lookup returns the expected address. Release the allocation and verify that the other owner’s record survives cleanup.
 - Verify authoritative deletion of OSAC-managed records on release and tenant disablement. After disablement and re-enablement under the same suffix during an outage, surviving allocations that held names must resolve under their original names. Cleanup must remove records still owned by released allocations and preserve a replacement’s record even if it has the same name and address.
-- Change the tenant’s assigned domain with both zones available. Verify that the allocation and its VM attachment stay in place, a permitted outside client resolves the new name to the same address, and OSAC removes its obsolete record from the former zone. Unrelated records in that zone must survive.
+- Change the tenant’s assigned domain with both zones available. Verify that the allocation and its attachment stay in place, a permitted outside client resolves the new name to the same address, and OSAC removes its obsolete record from the former zone. Unrelated records in that zone must survive.
 
 Evaluate the workflow in the intended private Infoblox zone and record the results and any gaps even if another integration qualifies the release. [User]
 
