@@ -16,7 +16,7 @@ The Feature owner chose one ExternalIP DNS setting per tenant. The Cloud Provide
 
 #### Impact
 
-A tenant can have a VM-created ExternalIP and a separate reservation awaiting attachment. With naming enabled, both are eligible for publication. The VM networking contract permits one active ExternalIP attachment per VM. [VM networking design](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1435-vmaas-networking/design.md#externalipattachment-target-compute_instance)
+With tenant naming enabled, both a VM-created ExternalIP and a separately reserved ExternalIP are eligible for DNS publication. The reservation can be published before its first attachment.
 
 #### Decision (D1)
 
@@ -124,9 +124,9 @@ The November 25 correction names Infoblox as the requested backend. Red Hat’s 
 
 #### Decision (D6)
 
-Qualify at least one supported integration end to end with only ExternalIP naming enabled. The qualifying integration must demonstrate each of the following outcomes. [Clarify: R2.Q1] [User]
+Qualify at least one supported integration end to end in a private DNS zone with only ExternalIP naming enabled. Run the outside lookups from a permitted client on the corporate network or a lab network with equivalent access to the private zone. The qualifying integration must demonstrate each of the following outcomes. [Clarify: R2.Q1] [User]
 
-- From a permitted client outside the tenant VirtualNetwork, resolve an independent reservation’s name to its address before its first attachment. Create a VM with automatic external access and resolve its VM-derived name to its allocated address from the same client. Delete the VM. Verify that OSAC removes the automatic allocation’s record from authoritative DNS and that the reservation’s name still resolves there to its original address. Attach the reservation to a VM that lacks DNS access and repeat the outside lookup.
+- Before its first attachment, resolve an independent reservation’s name to its address from outside the tenant VirtualNetwork. Create a VM with automatic external access and resolve its VM-derived name to its allocated address from the same client. Verify that both allocations show Published while the reservation is still unattached. For each, the DNS integration must confirm that the record OSAC manages for that allocation points to its address in the selected zone or view, as required by [D5](#decision-d5). Delete the VM. Verify that OSAC removes the automatic allocation’s record from authoritative DNS and that the reservation’s name still resolves there to its original address. Attach the reservation to a VM that lacks DNS access and repeat the outside lookup.
 - Start with a DNS record under another owner’s control at the proposed FQDN, pointing to the exact address of the allocation. When OSAC attempts publication in that zone or view, verify that the allocation shows an ownership conflict even though a lookup returns the expected address. Release the allocation and verify that the other owner’s record survives cleanup.
 - Verify authoritative deletion of OSAC-managed records on release and tenant disablement. After disablement and re-enablement under the same suffix during an outage, surviving allocations that held names must resolve under their original names. Cleanup must remove records still owned by released allocations and preserve a replacement’s record even if it has the same name and address.
 - Change the tenant’s assigned domain with both zones available. Verify that the allocation and its VM attachment stay in place, a permitted outside client resolves the new name to the same address, and OSAC removes its obsolete record from the former zone. Unrelated records in that zone must survive.
