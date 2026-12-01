@@ -122,6 +122,15 @@ in `PATCH /v2/org/{org}/nico/machine/{machineId}/power`. It sends `On` or
 `ForceOff` and sets `acknowledgeAttachedInstance: true` after verifying
 ownership.
 
+For observed power, BMF uses the provider org and the Machine's
+`controllerMachineId` and `siteId` in
+`GET /v2/org/{org}/nico/tray/{controllerMachineId}/power?siteId={siteId}`.
+Flow links compute trays to Core Machines by host BMC MAC and uses the Core
+Machine ID as the Tray component ID. BMF confirms settled power from `On` or
+`Off` in `actual.state`. It polls through `PoweringOn` and `PoweringOff`.
+An unavailable or unknown hardware observation leaves power unconfirmed,
+including after the Machine power write returns `202 Accepted`.
+
 ### 4.1.1 Networking with OSAC provisioning disabled
 
 Install OSAC with `global.networking.provisioningEnabled=false`. At each site
@@ -280,8 +289,8 @@ and write or clear claim labels. BMF and AAP use it to read Machines, and AAP
 uses it to create Instances by `machineId`. BMF applies the pool selector within
 the authorized sites.
 
-`PROVIDER_ADMIN` lets BMF request Machine power on and off and use the
-provider's power-state API (§8.3). The NICo role is scoped to the provider org.
+`PROVIDER_ADMIN` lets BMF request Machine power on and off and read observed
+power through the Tray API (§4.1). The NICo role is scoped to the provider org.
 BMF limits its power operations to Machines in the configured pool with an
 allocation owned by the requesting BMI.
 
@@ -290,6 +299,18 @@ allocation owned by the requesting BMI.
 Other backends can consume HTTP URL sources using the same DiskImage fields.
 The NICo provisioning path uses a resolved VPC ID. A future networking
 integration can supply that ID directly.
+
+## 4.9 Risks and Mitigations
+
+**NICo release-candidate dependency.** The live Tray power GET is available in
+`v2.5.0-rc.1`. The current stable release, `v2.4.0`, supports Tray power writes
+only. Deployments on stable NICo depend on an upstream release that exposes
+the read (§7). If the read is unavailable, AAP can install the OS while BMF
+reports the BMI as `Failed` and skips start and stop commands.
+
+Document the compatible NICo versions and Flow requirements in the backend
+setup guide. Run TC-POWER-01 against the NICo version targeted by the
+integration.
 
 # 5. Alternatives Considered
 
@@ -314,28 +335,32 @@ support the added image inputs before NICo offerings are enabled.
 Installer values and schema expose the settings in §4.2. The consuming Enclave
 plugin and Wizard must pick up, render, and validate those settings.
 
+BMF requires a NICo version that exposes the live Tray power GET. The endpoint
+is available in `v2.5.0-rc.1`, a release candidate. The `v2.3.5` and `v2.4.0`
+Tray power endpoints support writes only. Each site in the Machine pool must
+have Flow enabled (`capabilities.flow`) and its Machines linked to compute
+trays with a backend that provides live hardware observations. The NICo
+reference REST installer deploys Flow.
+
 Administrator guides cover the required org-scoped roles and
 `targetedInstanceCreation` grant (§4.7), network setup (§4.1.1), image sources,
-boot prerequisites, and recovery.
+boot prerequisites, NICo version and Flow prerequisites, and recovery.
 The test plan separates component checks from real-provider evidence.
 
 # 8. Open Questions
 
-## 8.3 How does BMF confirm Machine power changes?
-
-- **Owner:** NICo and BMaaS maintainers.
-- **Impact:** Machine power PATCH returns `202 Accepted`. Qualify a provider
-  API that reports observed on/off state on the supported NICo release.
-  NICo `v2.5.0-rc.1` exposes a live Tray power read on sites with Flow enabled.
-  Verify that BMF can map the Machine to its Tray and that the Machine stays
-  off while its Instance remains assigned, until the next power-on request.
+None.
 
 # 9. References
 
 - [NICo infra-controller repository](https://github.com/dsx-ai-factory/infra-controller)
 - [NICo organization roles in Keycloak](https://github.com/dsx-ai-factory/infra-controller/blob/v2.3.5/docs/configuration/tenant-management-keycloak.md#how-nico-derives-orgs-and-roles)
 - [NICo Machine power control](https://github.com/dsx-ai-factory/infra-controller/blob/v2.3.5/rest-api/openapi/spec.yaml#L11972-L12027)
-- [NICo live Tray power endpoint](https://github.com/dsx-ai-factory/infra-controller/blob/v2.5.0-rc.1/rest-api/api/pkg/api/handler/traypowerstate.go#L37-L104)
+- [NICo live Tray power endpoint](https://github.com/dsx-ai-factory/infra-controller/blob/v2.5.0-rc.1/rest-api/openapi/spec.yaml#L17557-L17571)
+- [NICo v2.3.5 Tray power endpoint](https://github.com/dsx-ai-factory/infra-controller/blob/v2.3.5/rest-api/openapi/spec.yaml#L15936-L15957)
+- [NICo v2.4.0 Tray power endpoint](https://github.com/dsx-ai-factory/infra-controller/blob/v2.4.0/rest-api/openapi/spec.yaml#L16325-L16346)
+- [NICo Flow Machine and Tray linking](https://github.com/dsx-ai-factory/infra-controller/blob/v2.5.0-rc.1/rest-api/flow/internal/scheduler/jobs/inventorysync/actual_sync_machine.go#L301-L350)
+- [NICo Flow reference installation](https://github.com/dsx-ai-factory/infra-controller/blob/v2.3.5/docs/manuals/upgrade.md#L373)
 - [BMaaS behavior when provider networking is disabled](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1437-bmaas-networking/design.md#provider-networking-disabled)
 - [OSAC-managed NICo networking (OSAC-7351)](https://redhat.atlassian.net/browse/OSAC-7351)
 - [Test plan](testplan.md)
@@ -349,4 +374,4 @@ Final: revise @ design 0.15.0 - 760cf64, workspace main @ 678b9bb94
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"678b9bb94","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"678b9bb94","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
