@@ -7,7 +7,7 @@
 
 ## Problem Statement
 
-A colleague on the corporate VPN needs a DNS name to reach a VM without tracking its IP address. Today, a Tenant User can request external access when creating a VM or reserve an ExternalIP separately, but someone must maintain the DNS record by hand. If the record survives release, the name can point to the next holder of the address.
+A colleague on the corporate VPN needs a DNS name to reach a VM without tracking its IP address. Today, a Tenant User can request external access when creating a VM or reserve an ExternalIP separately, but someone must maintain the DNS record by hand. If nobody removes the DNS record when the address is released, colleagues using the old name can reach whoever receives the address next.
 
 ## In Scope
 
@@ -45,7 +45,7 @@ In OSAC 0.6, one provider-controlled setting per tenant enables naming for exist
 
 - As a Cloud Infrastructure Admin, I want to connect OSAC to the provider’s DNS service so that OSAC can publish and remove ExternalIP names in the zones we authorize.[^setup]
 - As a Cloud Infrastructure Admin, I want to find failed publications and see the tenant, zone, and FQDN for pending or failed cleanup in the UI, CLI, and API so that I can investigate a stale record even after the allocation leaves inventory or after a change to the tenant’s domain. If a change to OSAC’s DNS settings would prevent cleanup of records it still owns, OSAC rejects the change and identifies the affected records.[^visibility][^cleanup]
-- As a Cloud Infrastructure Admin, I want OSAC to remove released allocations’ records from authoritative DNS so that new queries there stop returning the released addresses. Cleanup starts on release, including when deleting a VM or standalone bare-metal instance releases its automatic allocation. OSAC retries when DNS access returns and preserves a replacement’s record even if it reuses the name and address. The provider’s IP pool policy governs address reuse. If an address is reassigned while cleanup is pending or while a resolver still has a cached answer, clients using the retired name can reach the next holder.[^cleanup]
+- As a Cloud Infrastructure Admin, I want OSAC to remove released allocations’ records from authoritative DNS so that new queries there stop returning the released addresses. Cleanup starts on release, including when deleting a VM or standalone bare-metal instance releases its automatic allocation. OSAC retries when DNS access returns and preserves a replacement’s record even if it reuses the name and address. If the address is reassigned, clients using the retired name can reach the next holder while cleanup is pending or until a cached DNS answer expires.[^cleanup]
 
 ## Dependencies
 
@@ -64,7 +64,7 @@ OSAC needs a DNS service where it can publish and remove records in the zone the
 
 ## Provenance
 
-Authored: revise @ prd 0.11.5 - 760cf64, workspace prd/OSAC-6158-externalip-dns @ cac80c4b1
-Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, revise, revise, revise, revise, respond, respond, respond, respond, revise, revise, revise
+Authored: respond @ prd 0.11.5 - 760cf64, workspace prd/OSAC-6158-externalip-dns @ cac80c4b1
+Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, revise, revise, revise, revise, respond, respond, respond, respond, revise, revise, revise, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
