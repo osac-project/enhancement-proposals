@@ -20,9 +20,9 @@ contracts.
 |---|--------|------------|--------|
 | 1 | The owner is an inline oneof of `*LocalReference` arms (the repo's polymorphic-reference pattern, ExternalIPAttachment), not a `VolumeOwner {type, reference}` wrapper. Only the `compute_instance` arm ships; additional owner kinds are added as oneof arms by their own stories. The owner is assigned by the system at creation and immutable afterward — the adoption sentence is removed until the standalone-volume story (OSAC-7318) implements it. | §4.2 owner shape, §4.8, IC-1 | Architect review (rgolangh); single-arm per storage-team review (akshaynadkarni) |
 | 2 | Placement data leaves the volume record entirely. The DataVolume name is the volume's own identity, referenced by the CI side from the `Volumes.Create` response — the CI controller computes no storage names. The VM namespace is resolved by the operator's Volume controller through a shared read-only helper (extracted from the CI controller, OSAC-8480), cached once on the Volume CR status before any storage is created. The record carries `disk_key` (which of the owner's disks) and `supplied_hub` (fallback for owner kinds whose hub cannot be calculated). | §4.1 target-location resolution, §4.1 component responsibilities, §4.2 `VolumeTarget`, IC-3 | Storage-team architecture discussion; VMaaS team input on namespace derivation |
-| 3 | The disk image reference is resolved at the volume Create boundary to its canonical form (id or name, tenant-scoped), through the same shared resolver the ComputeInstance flow uses. The stored reference always carries the resolved identifier. | §4.3 (new contract), IC-3 | Review (ygalblum): resolution belongs at the boundary that owns the data |
+| 3 | The disk image reference is resolved at the volume Create boundary to its canonical form (id or name, tenant-scoped), through the same shared resolver the ComputeInstance flow uses. The stored reference carries the resolved identifier when a disk image is set. | §4.3 (new contract), IC-3 | Review (ygalblum): resolution belongs at the boundary that owns the data |
 | 4 | The private `Volumes.Create` is create-or-fail: a duplicate name returns `AlreadyExists` uniformly for every caller. Crash recovery is client-side — the CI controller adopts via deterministic name + owner query + spec comparison (OSAC-8047's scope). Server-side idempotency is no longer a Volume API contract; OSAC-8035 is closed. The "exactly one stored volume" invariant is preserved by the unique name-per-tenant constraint plus the client-side adopt. | §4.3 idempotency, §4.6 crash safety, IC-8 | Implementation review (separate session) |
-| 5 | Out-of-band Volume CR loss (deleted directly from the hub) is out of scope — the same contract class as direct database manipulation. Recovery is automatic while the owner exists (the reconciler recreates the CR and the Volume controller re-resolves the namespace); after the owner is gone, recovery is an operational action. | §4.6 (new note), §4.1 | Storage-team decision |
+| 5 | Out-of-band Volume CR loss (deleted directly from the hub) is out of scope — the same contract class as direct database manipulation. Recovery is automatic while the owner's NetworkAttachment is still available — the reconciler recreates the CR and the Volume controller re-resolves the namespace. After the attachment is gone (whether through owner deletion or the teardown window, where the attachment is deleted before the owner record), recovery is an operational action. | §4.6 (new note), §4.1 | Storage-team decision |
 | 6 | The originally rejected "Volume controller derives placement from the CI" alternative (§6) is partially revived in modified form: the operator resolves the namespace once via a read-only shared helper and caches it on the Volume CR. This differs from the rejected variant in that the cache makes the deletion path self-sufficient (no per-reconcile foreign reads, no dependency on the CI surviving teardown). | §6 note | Storage-team architecture discussion |
 
 # 1. Overview
@@ -266,10 +266,12 @@ intact by swapping only the DataVolume writer.
 Out of scope (Amendment 1): out-of-band Volume CR loss — deleted
 directly from the hub by an operator — is outside the system's
 contract, the same class as deleting a record row from the database
-directly. Recovery is automatic while the owner exists (the reconciler
-recreates the CR from the record and the Volume controller re-resolves
-the namespace from the still-live NetworkAttachment); after the owner
-is gone, the namespace cannot be re-derived and recovery is an
+directly. Recovery is automatic while the owner's NetworkAttachment
+is still available — the reconciler recreates the CR from the record
+and the Volume controller re-resolves the namespace. Once the
+attachment is gone (through owner deletion, or the teardown window
+where the CI controller deletes the attachment before the owner record
+is removed), the namespace cannot be re-derived and recovery is an
 operational action, not an automated mechanism.
 
 ### State mapping [PRD: REQ-4]
@@ -875,7 +877,7 @@ CR (private-registry pull credentials are OSAC-7339's work).
 | AAP job fails after DVs created | VM not created; volumes remain `AVAILABLE`; CI reports the job failure and the job retry path re-runs (existing engine semantics) | Volumes are not deleted — they belong to the CI, which still exists |
 | DataVolume deletion blocked by PVC-in-use during CI teardown | The Volume controller deletes the DV with foreground propagation; the DV stays Terminating while Kubernetes PVC protection holds its PVC (the consuming virt-launcher pod still mounts the disk); the CI deprovision job halts the VM, terminating the pod, which releases the PVC — this may precede VM-object deletion — and the DV then completes | Volume CR finalizer holds deletion until the DV and its PVC are gone; volume shows `DELETING` for the duration |
 | Target cluster unreachable | Volume controller requeues; volume stays `CREATING`/`DELETING` with message | Existing hub-unreachability handling applies (hub decommission path unchanged) |
-| Orphaned DataVolume (Volume CR deleted out-of-band) | While the owner exists: the reconciler recreates the CR, the Volume controller re-resolves the namespace (the NetworkAttachment is alive) and re-creates or adopts the DV by name — automatic recovery. After the owner is gone: out of scope per Amendment 1 — operational recovery, not automated | Automatic while the owner exists; manual after |
+| Orphaned DataVolume (Volume CR deleted out-of-band) | While the NetworkAttachment is still available (normal operation): the reconciler recreates the CR, the Volume controller re-resolves the namespace and re-creates or adopts the DV by name — automatic recovery. After the attachment is gone (owner deleted, or the teardown window where the CI controller deletes the attachment before the owner record): out of scope per Amendment 1 — operational recovery, not automated | Automatic while the attachment is available; manual after |
 | ComputeInstance CR recreated out-of-band (lost and rebuilt with a new generated `vm-*` name) | The DataVolume name is derived from the volume's identity, not the CR name, so storage is unaffected; the CI controller's Create retry hits `AlreadyExists` and the client-side adopt resolves the record | Surfaced on the CI if the spec differs on adopt — never silent duplicate storage. A truly stable volume→storage name mapping is OSAC-7318's, deliberately out of scope |
 
 ### Crash safety (replaces the registration claim machine)
@@ -904,11 +906,12 @@ matter how many times the operator calls [User]:
   `disk_image` is the canonical resolved form (carrying tenant,
   project, and shared fields the raw request may not have), so a
   literal comparison would report a mismatch for a perfect retry.
-  The identifier is always present in the comparison input: the
-  ComputeInstance's `spec.disk_image` is resolved to its canonical
-  form at ComputeInstance creation, so the CI controller's Create
-  retry carries the resolved identifier and the comparison reads it
-  directly. Concurrent identical requests are
+  For boot disks, the identifier is always present in the comparison
+  input: the ComputeInstance's `spec.disk_image` is resolved to its
+  canonical form at ComputeInstance creation, so the CI controller's
+  Create retry carries the resolved identifier and the comparison
+  reads it directly. For blank disks (no `disk_image` on either
+  side), the comparison treats both-absent as a match. Concurrent identical requests are
   arbitrated by the unique name-per-tenant constraint (the loser
   adopts). The "exactly one stored volume" invariant is preserved —
   by the constraint plus the client-side adopt rather than
