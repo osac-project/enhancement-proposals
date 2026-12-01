@@ -38,7 +38,7 @@ For both allocation modes, the same resource name in different tenants or projec
 
 #### Decision (D2)
 
-The allocation that first claims an FQDN keeps it while its suffix stays the same. A deliberate suffix change uses the new domain as described in D4. If a VM-created allocation and an independent reservation in the same project would use the same FQDN, OSAC reports a publication conflict on the second allocation. It remains usable by IP and shows the proposed FQDN. OSAC publishes for that allocation only when the name becomes available, using the same FQDN. The December 1, 2026 decision supersedes the November 30 decision to give these two allocations distinct FQDNs. [User]
+By default, the part OSAC generates to distinguish tenants and projects does not include their literal names. The chosen resource name and the provider’s DNS suffix remain visible in the zone. The allocation that first claims an FQDN keeps it while its suffix stays the same. A deliberate suffix change uses the new domain as described in D4. If a VM-created allocation and an independent reservation in the same project would use the same FQDN, OSAC reports a publication conflict on the second allocation. It remains usable by IP and shows the proposed FQDN. OSAC publishes for that allocation only when the name becomes available, using the same FQDN. The December 1, 2026 decision supersedes the November 30 decision to give these two allocations distinct FQDNs. [User]
 
 ---
 
@@ -52,7 +52,7 @@ Both names must coexist. The ExternalIP name resolves to the allocation’s IPv4
 
 #### Impact
 
-For example, the provider might publish the allocation as `build-07.dev.north.access.corp.example` and a future internal VM name as `build-07.dev.north.vm.corp.example`. Both share the corporate suffix `corp.example`. Here `dev` illustrates a project and `north` a tenant. The provider may also use separate zones. The internal VM naming feature owns the internal name format, its relationship to the guest hostname, publication, and guest resolver settings. [Internal VM naming Feature](https://redhat.atlassian.net/browse/OSAC-8255)
+For example, `build-07.r7q.access.corp.example` and `build-07.r7q.vm.corp.example` share the corporate suffix `corp.example` and identify different addresses. The illustrative `r7q` does not disclose a tenant or project name. The provider may also use separate zones. The internal VM naming feature owns the internal name format, its relationship to the guest hostname, publication, and guest resolver settings. [Internal VM naming Feature](https://redhat.atlassian.net/browse/OSAC-8255)
 
 #### Decision (D3)
 
@@ -78,7 +78,7 @@ Publication can finish before the first attachment. Once published, the reservat
 
 Release triggers deletion of the allocation’s record. OSAC retains unfinished cleanup, retries when access returns, and preserves records owned by others, including replacements. [Feature acceptance criteria](https://redhat.atlassian.net/browse/OSAC-6156) · [November 25 recovery scenario](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d8)
 
-The provider’s IP pool policy determines when a released address can be reassigned, including to another tenant. For 0.6, the feature accepts the risk that traffic using the retired name can reach the next holder while authoritative DNS cleanup is pending or a resolver still has a cached answer. Operator guidance will show infrastructure admins where to find pending cleanup and explain why clients can keep using a cached answer after the authoritative record is gone. [User]
+The provider’s IP pool policy determines when a released address can be reassigned, including to another tenant. For 0.6, the feature accepts the risk that traffic using the retired name can reach the next holder while authoritative DNS cleanup is pending or a resolver still has a cached answer. During a DNS outage, even a fresh query can return the retired address until authoritative cleanup succeeds. After that, resolvers can still serve a cached answer until it expires. Operator guidance will explain both windows and show infrastructure admins where to find pending cleanup. [User]
 
 Disabling naming starts removal of that tenant’s managed ExternalIP records and preserves its addresses and attachments. The admin can change the selected zone or suffix while naming is off. Publication resumes only when naming is enabled again and uses the current selection for every eligible allocation, including those acquired while naming was off. Surviving allocations that held a name regain their original FQDNs if the suffix is the same. If the suffix changes, OSAC derives new FQDNs under the ownership and conflict rules in D2. [User]
 
@@ -116,7 +116,7 @@ Does 0.6 have to wait for a proven Operator/Infoblox path? What can OSAC say abo
 
 #### Answer
 
-Infoblox through Red Hat’s OpenShift External DNS Operator is the initial target. OSAC follows the DNS provider support Red Hat documents for the specific Operator version OSAC supports. OSAC evaluates the ExternalIP workflow in the intended private Infoblox zone, documents which behaviors passed and any gaps, and reports any additional providers it exercises. Another supported integration can qualify 0.6. [User]
+The Cloud Infrastructure Admin sets up access to the provider’s DNS service for ExternalIP records. Infoblox through Red Hat’s OpenShift External DNS Operator is the initial target. OSAC follows the DNS provider support Red Hat documents for the specific Operator version OSAC supports. OSAC evaluates the ExternalIP workflow in the intended private Infoblox zone, documents which behaviors passed and any gaps, and reports any additional providers it exercises. Another supported integration can qualify 0.6. [User]
 
 #### Impact
 
@@ -155,6 +155,6 @@ In the operating guidance for changing suffixes, explain what happens if another
 
 In the private Infoblox lab, start with a tenant that has two allocations. Before changing its domain, have a DNS administrator create a record at one allocation’s proposed name in the new zone, pointing to its correct address. Change the domain. Verify that the other allocation publishes, while the first shows an ownership conflict even though an outside lookup returns the expected address. As a Tenant User, check the conflict in the UI, CLI, and API. Each should identify the affected FQDN and explain the conflict without exposing another tenant’s identity or private provider diagnostics. Release the first allocation and verify that the administrator’s record survives cleanup. [Tenant-facing networking errors](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1433-unified-networking/design.md#L250) [User]
 
-During design, evaluate whether a provider can reuse a compatible installation of the Red Hat OpenShift External DNS Operator. [October 29 existing-installation question](https://github.com/osac-project/enhancement-proposals/pull/445#discussion_r4418976537)
+Evaluate whether an existing cluster DNS configuration or compatible Operator installation can serve both cluster and ExternalIP names, including where zones or permissions differ. [October 29 existing-installation question](https://github.com/osac-project/enhancement-proposals/pull/445#discussion_r4418976537)
 
 Review DNS publication and cleanup with the CaaS maintainers. Document what the ExternalIP integration can reuse and how it will preserve ownership and cleanup of existing cluster API and application endpoint records. CaaS endpoint migration remains separate. [October 29 convergence question and follow-up](https://github.com/osac-project/enhancement-proposals/pull/445#discussion_r4419048325) · [CaaS endpoint DNS design](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1436-caas-networking/design.md#endpoint-feedback-and-dns)
