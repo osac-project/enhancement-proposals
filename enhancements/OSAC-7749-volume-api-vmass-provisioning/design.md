@@ -680,6 +680,12 @@ type VolumeSpec struct {
     // DiskImage references the DiskImage catalog object.
     // Absent for blank disks.
     DiskImage *DiskImageReference `json:"diskImage,omitempty"`
+    // DiskKey is which of the owner's disks this volume is ("boot",
+    // "disk-1", ...), projected from the record. The Volume controller
+    // uses it with the owner arm to derive the DataVolume name
+    // (`ci-<owner-id>-<disk-key>`).
+    // +kubebuilder:validation:MinLength=1
+    DiskKey string `json:"diskKey,omitempty"`
 }
 
 // ComputeInstanceLocalReference follows the OSAC localReference
@@ -866,7 +872,7 @@ CR (private-registry pull credentials are OSAC-7339's work).
 | AAP job fails after DVs created | VM not created; volumes remain `AVAILABLE`; CI reports the job failure and the job retry path re-runs (existing engine semantics) | Volumes are not deleted — they belong to the CI, which still exists |
 | DataVolume deletion blocked by PVC-in-use during CI teardown | The Volume controller deletes the DV with foreground propagation; the DV stays Terminating while Kubernetes PVC protection holds its PVC (the consuming virt-launcher pod still mounts the disk); the CI deprovision job halts the VM, terminating the pod, which releases the PVC — this may precede VM-object deletion — and the DV then completes | Volume CR finalizer holds deletion until the DV and its PVC are gone; volume shows `DELETING` for the duration |
 | Target cluster unreachable | Volume controller requeues; volume stays `CREATING`/`DELETING` with message | Existing hub-unreachability handling applies (hub decommission path unchanged) |
-| Orphaned DataVolume (Volume CR deleted out-of-band) | On re-reconcile the controller re-creates the DV with the same name; CDI continues or re-imports | Idempotent by name + annotation |
+| Orphaned DataVolume (Volume CR deleted out-of-band) | While the owner exists: the reconciler recreates the CR, the Volume controller re-resolves the namespace (the NetworkAttachment is alive) and re-creates or adopts the DV by name — automatic recovery. After the owner is gone: out of scope per Amendment 1 — operational recovery, not automated | Automatic while the owner exists; manual after |
 | ComputeInstance CR recreated out-of-band (lost and rebuilt with a new generated `vm-*` name) | The DataVolume name is derived from the volume's identity, not the CR name, so storage is unaffected; the CI controller's Create retry hits `AlreadyExists` and the client-side adopt resolves the record | Surfaced on the CI if the spec differs on adopt — never silent duplicate storage. A truly stable volume→storage name mapping is OSAC-7318's, deliberately out of scope |
 
 ### Crash safety (replaces the registration claim machine)
@@ -889,7 +895,13 @@ matter how many times the operator calls [User]:
   receives `AlreadyExists`, lists volumes by owner, matches the
   deterministic name (`ci-<ci-id>-<disk-key>` — the resume token),
   compares the spec, and adopts on match; a spec mismatch fails the
-  CI naming the conflicting field. Concurrent identical requests are
+  CI naming the conflicting field. The comparison keys on the
+  immutable identifying fields — storage tier, size, access mode,
+  and `disk_image.id` — not literal full-spec equality: the stored
+  `disk_image` is the canonical resolved form (carrying tenant,
+  project, and shared fields the raw request may not have), so a
+  literal comparison would report a mismatch for a perfect retry.
+  Concurrent identical requests are
   arbitrated by the unique name-per-tenant constraint (the loser
   adopts). The "exactly one stored volume" invariant is preserved —
   by the constraint plus the client-side adopt rather than
