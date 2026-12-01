@@ -53,12 +53,12 @@ end-to-end tests.
 
 An administrator-prepared NICo environment includes one tenant allocated to
 OSAC, a labeled Machine pool dedicated to BMF, and credentials for the installer.
-The shared credential has `TENANT_ADMIN` in that NICo organization, and a
-NICo `PROVIDER_ADMIN` has granted `targetedInstanceCreation` on the tenant
-account for each Machine pool site as described in design §4.7. The
-administrator prepares the Flat VPC and HostInband networking described in
-design §4.1.1. Two OSAC tenants exist. The candidate installer, private API,
-and AAP project are available.
+The shared OAuth client has `TENANT_ADMIN` in the NICo tenant org and
+`PROVIDER_ADMIN` in the org that owns the Machines. The tenant account has
+`targetedInstanceCreation` for each Machine pool site as described in design
+§4.7. The administrator prepares the Flat VPC and HostInband networking
+described in design §4.1.1. Two OSAC tenants exist. The candidate installer,
+private API, and AAP project are available.
 
 #### TC-SETUP-01: Configure shared NICo API access and Machine pool
 
@@ -68,7 +68,7 @@ and AAP project are available.
 
 **Steps:** 1. Install with the settings in design §4.2 in a namespace without a NICo credential Secret. → 2. Submit requests for both OSAC tenants and inspect BMF selection and the provisioning job target.
 
-**Expected:** Helm creates the NICo credential Secret. BMF reads the Secret, and AAP uses the same credentials through its protected credential configuration. Both requests use the configured NICo org and the same API identity. BMF selects within the configured pool and the requested hardware type. Provisioning uses the VPC found at each selected Machine's site. Public API responses and diagnostics omit credential values.
+**Expected:** Helm creates the NICo credential Secret. BMF reads the Secret, and AAP uses the same credentials through its protected credential configuration. Both provisioning requests use the configured NICo tenant org and the same API identity. BMF selects within the configured pool and the requested hardware type. Provisioning uses the VPC found at each selected Machine's site. Public API responses and diagnostics omit credential values.
 
 #### TC-SETUP-02: Configure NICo through the Enclave Wizard
 
@@ -172,7 +172,7 @@ and hardware type. The tenant has access and provider capacity is available.
 
 **Steps:** 1. Return Instance status `Provisioning` and read the AAP job and BMI status. → 2. Return `Ready` with no guest callback and read the result. → 3. Repeat with `Error` and with `Provisioning` persisting until the job times out.
 
-**Expected:** The tenant sees provisioning in progress while AAP waits for `Ready`. At `Ready` the job succeeds and OSAC reports `PROVISIONED=True`. `Error` and timeout fail the job and surface through the existing provisioning retry and failure conditions.
+**Expected:** The tenant sees provisioning in progress while AAP waits for `Ready`. At `Ready` the job succeeds and OSAC reports `PROVISIONED=True`. `Error` and timeout fail the job and surface through the existing provisioning retry and failure conditions with provider-neutral reasons and messages (§4.5).
 
 ### PRD / Cloud Provider Admin: existing access controls
 
@@ -260,23 +260,23 @@ cannot redirect the lookup.
 
 ##### Preconditions
 
-A NICo-backed BMI is provisioned, with saved allocation ownership and management
-credentials delivered to BMF. The component fixture rejects AAP launches during
-the power phase and records direct provider calls. Real-provider execution depends
-on the API and permission mapping in design §8.3.
+A NICo-backed BMI is provisioned with saved allocation ownership. BMF has the
+shared credential with both roles from design §4.7. The component fixture uses
+distinct tenant and provider org names, rejects AAP launches during the power
+phase, and records direct provider calls. Real-provider power-state verification
+depends on design §8.3.
 
 ##### Steps
 
-1. Request power off, power on, and restart through the existing BMI controls.
-2. Observe provider power state and restart completion through BMF's management interface and the existing BMI status.
-3. Inspect provider requests and AAP job records for the power phase.
-4. In the component fixture, associate the Machine with an Instance carrying a different BMI UID and repeat a power request.
+1. Request power off, power on, and reboot through the existing BMI controls. Observe the provider state and BMI status.
+2. Inspect the provider requests, the Instance association, and AAP job records for those operations.
+3. In the component fixture, associate the Machine with an Instance carrying a different BMI UID and repeat a power request.
 
 ##### Expected Results
 
-- BMF authenticates directly using the configured Secret and invokes the management API. Where that operation requires an Instance ID, BMF resolves it from the saved Machine ID and verifies the BMI UID. It requires no Instance ID in BMI status or AAP job output.
-- Power-off and power-on completion reflect the provider's observed states; restart completion reflects the provider result. Allocation readiness alone does not supply a power-state result.
-- The NICo allocation and its OSAC owner remain unchanged, and no AAP job is launched for these operations.
+- BMF uses the configured credential and verifies the claim and Instance's BMI UID. Reboot uses the tenant Instance endpoint with `triggerReboot: true`, and BMF observes the Instance return to `Ready`.
+- BMF sends `ForceOff` and `On` with `acknowledgeAttachedInstance: true` to the owning provider org's Machine endpoint and reports the observed power states. The real-provider test checks that the Machine stays off while its Instance remains assigned, until the tenant requests power on.
+- The same Instance and BMI UID are present after the power operations. BMF handles the operations without launching AAP jobs.
 - An Instance with another BMI UID receives no power operation.
 
 ### User direction / Direct BMF inventory client
@@ -321,14 +321,14 @@ Paths are relative to the repository root unless a working directory is given.
 | Fulfillment-to-BMF projection and status | HARDWARE-01, IMAGE-01, PROGRESS-01, ISOLATION-01, NETWORKING-01; IC-2..4, IC-6 | Unit / [DEV] | Extend `fulfillment-service/internal/controllers/baremetalinstance/baremetalinstance_reconciler_function_test.go`; from that component: `go test ./internal/controllers/baremetalinstance`. Requires the Go test dependencies. | Real reconciliation logic; controlled Kubernetes/provider clients. Verify that projection preserves the private NICo type selector, the selected DiskImage URL and digest, and trusted OSAC ownership. Deployed handoff is also required in the QE journey below. |
 | BMF claims, direct client routing, OSAC ownership, finalizers and status | LIFECYCLE-01, PROGRESS-01, ISOLATION-01, OWNERSHIP-01, NETWORKING-01, POWER-01, INVENTORY-01; IC-4, IC-6, IC-8, IC-9 | Unit + Envtest / [DEV] | Proposed NICo cases in `bare-metal-fulfillment-operator/internal/controller/`; from that component: `make test`. Requires envtest binaries. | Real API server/etcd and BMF reconciliation; NICo and AAP are doubles. Verify persisted Machine identity/claim, owner-checked power lookup after restart, direct inventory and power calls, and that `UnassignHost` follows AAP deprovisioning success. Disabled networking skips attachment MAC recording, NetworkAttachment creation and networking offboard power-off; its conditions report `ProvisioningDisabled` and attachment status stays empty. No Instance ID status/output, Fulfillment/PostgreSQL or guest OS. |
 | NICo inventory client selection, assignment, ownership and release | HARDWARE-01, ISOLATION-01, OWNERSHIP-01, INVENTORY-01; IC-2, IC-5, IC-9 | Unit / [DEV] | Extend `bare-metal-fulfillment-operator/internal/inventory/` with proposed `nico_test.go`, following existing inventory tests. From that component: `go test ./internal/inventory`. | Real client and local HTTP transport against a stateful provider double; verify that the Machine query uses the selected type UUID and that pool labels and availability constrain selection. Verify serialized metadata claims, repeat assignment, and release of only the matching BMI claim. Assignment and release affect Machine metadata only. No AAP, live NICo or hardware. |
-| NICo management client authentication, power calls and completion parsing | SETUP-01, ISOLATION-01, POWER-01; IC-5, IC-8 | Unit / [DEV] | Extend `bare-metal-fulfillment-operator/internal/management/` with proposed `nico_test.go`, following existing management tests. From that component: `go test ./internal/management`. NICo endpoint fixtures depend on design §8.3. | Real client and local HTTP transport against a provider double; no AAP, live NICo or hardware. Exercise power-state reads, power changes and restart completion with Secret-supplied credentials, resolving the Machine association and checking the BMI UID wherever an Instance ID is required. |
+| NICo management client authentication, power calls and completion parsing | SETUP-01, ISOLATION-01, POWER-01; IC-5, IC-8 | Unit / [DEV] | Extend `bare-metal-fulfillment-operator/internal/management/` with proposed `nico_test.go`, following existing management tests. From that component: `go test ./internal/management`. Observed power-state fixtures depend on design §8.3. | Real client and local HTTP transport against a provider double. Verify tenant-org reboot, provider-org power reads and changes, and claim and BMI UID checks with the configured credential. |
 | BMF installed CRDs, configuration and controller wiring | SETUP-01, LIFECYCLE-01, ISOLATION-01, OWNERSHIP-01, NETWORKING-01, POWER-01, INVENTORY-01; IC-4..6, IC-8, IC-9 | Component integration / [DEV] | Extend `bare-metal-fulfillment-operator/test/integration/` with proposed NICo cases. From the component: `make integration-tests` after deploying the candidate operator/CRDs to a dedicated Kind cluster. | Real deployed BMF, Secret mounts and Kubernetes persistence; inventory/management API doubles and recorded AAP jobs. Verify BMF retains the Machine claim until the AAP deprovisioning job succeeds. Verify the installed networking flag produces skipped conditions, empty attachment status and no networking offboard power-off. Fixtures must be added; no live AAP, NICo or hardware. |
 | Shared AAP OS provisioning inputs, credential selection and result consumption | SETUP-01, IMAGE-01, LIFECYCLE-01, PROGRESS-01, OWNERSHIP-01; IC-6 | Unit / [DEV] | Extend `osac-operator/pkg/aap/client_test.go` and `pkg/provisioning/aap_provider_test.go`; from `osac-operator/`: `go test ./pkg/aap ./pkg/provisioning`. Requires Go dependencies. | Shared launch code against test clients; verify the job receives BMF's claimed Machine ID and resolved image URL/digest, then reports the OS provisioning result without requiring a NICo Instance ID in its output. No live AAP or NICo. |
 | NICo OS definition preparation, provisioning, and deprovisioning | SETUP-01, IMAGE-01, LIFECYCLE-01, PROGRESS-01, ISOLATION-01, OWNERSHIP-01, NETWORKING-01, NETWORKING-02; IC-3, IC-4, IC-5, IC-6, IC-10 | Unit + component integration / [DEV] | Proposed `osac-aap/tests/unit/test_nico_bmaas.py` and `tests/integration/targets/nico_bmaas/`; extend existing `uv run pytest tests/unit` and `make test` entry points from `osac-aap/`. Requires Ansible dependencies and Kind for the component target. | Real Ansible execution and a provider double; verify the site-scoped template lookup, one OS definition per BMI across retries, and Instance creation on the supplied Machine after site sync. Verify VPC lookup by Machine site and exact name. Verify the Flat request and that other modes fail the job before Instance creation. SSH keys and user data belong to the Instance. The create job succeeds on Instance `Ready` and fails on `Error` or timeout. The delete job uses the Machine association and BMI UID to delete only the owned Instance and waits for Machine availability, leaving the claim for BMF. It removes the BMI's definition after Instance deletion or when provisioning stopped before Instance creation. No live AAP server, NICo or physical installation. Register the target before claiming execution readiness. |
-| Actual NICo inventory, power, OS-definition, native networking and guest semantics | HARDWARE-01, IMAGE-01, LIFECYCLE-01, ISOLATION-01, NETWORKING-01, NETWORKING-02 (Flat row), POWER-01, INVENTORY-01; IC-2..6, IC-8..10 | Contract / real-provider integration / [DEV] | Proposed provider qualification harness; **command unresolved**. Requires supported NICo, eligible hardware, a site exposing the qcow-image template, boot facilities, a Flat VPC and HostInband networking, plus VPC read, OS-definition, inventory and management permissions and approved guest access. | Must run real NICo for BMF claims/release/power, AAP OS-definition preparation, physical installation, and Instance deletion on the claimed Machine. Verify the guest applies the supplied SSH key and user data. Verify that the allocated Machine has the configured NICo Instance Type UUID. Verify that AAP finds the named Flat VPC, NICo resolves the host interfaces through HostInband, and the guest is accessible through the provider test path. Verify that deletion preserves the VPC and HostInband network. Doubles do not qualify. Generic provider-boundary follow-up: [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843). NICo-specific execution ownership remains unresolved. |
-| Installer values/schema, Machine pool, shared NICo tenant and Secret-backed API access | SETUP-01, NETWORKING-01, POWER-01, INVENTORY-01; IC-5, IC-8, IC-9 | Helm contract + component integration / [DEV] | Extend `osac-installer` chart checks and deployed install coverage. Existing static entry point: `make -C osac-installer helm-validate`. NICo deployed setup assertion/runner is **proposed; command unresolved**. | Render/schema checks verify that the chart renders the credential Secret from the supplied values. Deployed coverage must prove the pool selector reaches BMF and both BMF clients and AAP use the supplied credentials in the same NICo tenant. Preserve explicit `global.networking.provisioningEnabled=false`. |
+| Actual NICo inventory, power, OS-definition, native networking and guest semantics | HARDWARE-01, IMAGE-01, LIFECYCLE-01, ISOLATION-01, NETWORKING-01, NETWORKING-02 (Flat row), POWER-01, INVENTORY-01; IC-2..6, IC-8..10 | Contract / real-provider integration / [DEV] | Proposed provider qualification harness; **command unresolved**. Requires supported NICo, eligible hardware, a site exposing the qcow-image template, boot facilities, a Flat VPC and HostInband networking, plus the required roles and per-site grant in design §4.7 and approved guest access. | Must run real NICo for BMF claims/release/power, AAP OS-definition preparation, physical installation, and Instance deletion on the claimed Machine. Verify the guest applies the supplied SSH key and user data. Verify that the allocated Machine has the configured NICo Instance Type UUID. Verify that AAP finds the named Flat VPC, NICo resolves the host interfaces through HostInband, and the guest is accessible through the provider test path. Verify that deletion preserves the VPC and HostInband network. Doubles do not qualify. Generic provider-boundary follow-up: [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843). NICo-specific execution ownership remains unresolved. |
+| Installer values/schema, Machine pool, shared NICo tenant and Secret-backed API access | SETUP-01, NETWORKING-01, POWER-01, INVENTORY-01; IC-5, IC-8, IC-9 | Helm contract + component integration / [DEV] | Extend `osac-installer` chart checks and deployed install coverage. Existing static entry point: `make -C osac-installer helm-validate`. NICo deployed setup assertion/runner is **proposed; command unresolved**. | Render/schema checks verify that the chart renders the credential Secret from the supplied values. Deployed coverage must prove the pool selector reaches BMF and the BMF clients and AAP use the shared credential for their respective NICo API calls. Preserve explicit `global.networking.provisioningEnabled=false`. |
 | Enclave schema uptake and Wizard behavior | SETUP-02; IC-5 | Integration verification / [DEV, Enclave] | Candidate installer schema, consuming plugin version and running Wizard. **Automated runner unresolved; manual steps above.** | Use the actual plugin/schema/Wizard to verify the NICo connection settings, credentials, pool selector, and explicit networking disablement reach the installer. Chart rendering alone does not prove UI behavior. No dedicated execution ticket assigned. |
-| Complete tenant catalog-to-host journey | LIFECYCLE-01 with HARDWARE-01, IMAGE-01, ISOLATION-01, NETWORKING-01, POWER-01, INVENTORY-01 assertions; IC-2..6, IC-8..10 except Wizard behavior | E2E / [QE] | Proposed `tests/e2e/bmaas/nico/test_nico_lifecycle.py`, reusing public API/CLI helpers. Once added: proposed `uv run pytest -n 0 tests/e2e/bmaas/nico/test_nico_lifecycle.py` from root. Requires the compatible OSAC stack, AAP, real NICo/hardware, prepared image artifacts, boot facilities, the named Flat VPC and HostInband networking, two OSAC tenants sharing one NICo tenant/API access, OS-definition creation and inventory/management permissions, and approved guest access. | Real Fulfillment/PostgreSQL, operators, AAP and NICo; no synthetic completion. Verify the claim precedes the OS job, AAP creates the matching OS definition and Instance, and later deletes the Instance before BMF clears the claim. Verify direct inventory and power calls and physical OS, power, and release outcomes. Exercise the Flat VPC path in NETWORKING-01 and verify that deletion preserves the VPC and HostInband network. NICo fixtures and runner remain unresolved. |
+| Complete tenant catalog-to-host journey | LIFECYCLE-01 with HARDWARE-01, IMAGE-01, ISOLATION-01, NETWORKING-01, POWER-01, INVENTORY-01 assertions; IC-2..6, IC-8..10 except Wizard behavior | E2E / [QE] | Proposed `tests/e2e/bmaas/nico/test_nico_lifecycle.py`, reusing public API/CLI helpers. Once added: proposed `uv run pytest -n 0 tests/e2e/bmaas/nico/test_nico_lifecycle.py` from root. Requires the compatible OSAC stack, AAP, real NICo/hardware, prepared image artifacts, boot facilities, the named Flat VPC and HostInband networking, two OSAC tenants sharing one NICo tenant/API access, the roles and per-site grant in design §4.7, and approved guest access. | Real Fulfillment/PostgreSQL, operators, AAP and NICo; no synthetic completion. Verify the claim precedes the OS job, AAP creates the matching OS definition and Instance, and later deletes the Instance before BMF clears the claim. Verify direct inventory and power calls and physical OS, power, and release outcomes. Exercise the Flat VPC path in NETWORKING-01 and verify that deletion preserves the VPC and HostInband network. NICo fixtures and runner remain unresolved. |
 
 Case names in the matrix abbreviate the `TC-` prefix. Environment preparation and
 commands must follow the component suite guides linked by
@@ -352,8 +352,8 @@ need resolution. No specific implementation task is assigned to these gaps.
 ### Interface Change Coverage Gaps
 
 Every IC has a planned case. Execution gaps are recorded in the matrix and do
-not count as passing coverage. Design §8.3 must be resolved before finalizing
-power-management assertions.
+not count as passing coverage. Design §8.3 tracks real-provider qualification of
+observed power state and sustained power off while the Instance is assigned.
 
 ## Summary
 

@@ -97,19 +97,30 @@ rather than excluding unrelated NICo consumers.
 3. AAP verifies the claim and prepares the NICo Operating System based on the
    selected DiskImage content (details in §4.1.3). It creates the Instance on
    the claimed Machine with the BMI UID label, SSH keys, and user data.
-4. Subsequent power-state reads, on/off changes, and restart requests use BMF's
-   direct NICo management client. The supported operations are open in §8.3.
+4. BMF uses its NICo management client to read Machine power state and handle
+   power on, power off, and reboot. The configured identity must have both
+   roles described in §4.7.
 5. On deletion, BMF runs the AAP deprovisioning job. AAP deletes the owned
    Instance and waits for NICo to finish sanitizing the Machine and make it
    available.
 6. After the job succeeds, `UnassignHost` clears the BMI's claim on the Machine.
 
-For power operations and deprovisioning that need an Instance ID, BMF and AAP
-read the Machine's `instanceId` and verify the Instance's BMI UID.
-
 AAP polls `GET /v2/org/{org}/nico/instance/{instanceId}` and completes the
 provisioning job when the Instance's `status` is `Ready`. This criterion applies
 across NICo network modes.
+
+For power operations and deprovisioning, BMF and AAP read the Machine's
+`instanceId` and verify the Instance's BMI UID. BMF also checks the Machine's
+pool labels and claim before a power operation.
+
+BMF requests a reboot with `triggerReboot: true` on the tenant's Instance
+`PATCH` endpoint and polls the Instance for `Ready`.
+
+For an explicit power on or off request, BMF looks up the Machine with
+`includeRelation=InfrastructureProvider` and uses `infrastructureProvider.org`
+in `PATCH /v2/org/{org}/nico/machine/{machineId}/power`. It sends `On` or
+`ForceOff` and sets `acknowledgeAttachedInstance: true` after verifying
+ownership.
 
 ### 4.1.1 Networking with OSAC provisioning disabled
 
@@ -202,7 +213,8 @@ bmf:
 ```
 
 The `org` value selects the NICo tenant. The `osac` chart creates the credential
-Secret from the install values.
+Secret from the install values. Assign the OAuth client `TENANT_ADMIN` in that
+tenant org and `PROVIDER_ADMIN` in the org that owns the Machines (§4.7).
 
 ## 4.3 API Changes
 
@@ -231,6 +243,9 @@ tenant requests, public responses, CR status, and logs. BMF rejects changes to
 another BMI's claim or allocation. Tenant inputs cannot override the
 installation pool selector or resolved image URL and digest.
 
+Tenant-facing condition reasons and messages use provider-neutral language.
+Operator logs carry provider-specific diagnostics for this integration.
+
 This NICo integration defers the network isolation to a later effort. The NICo
 backend for bare metal provisioning should not be considered production-ready until
 network isolation is implemented.
@@ -248,8 +263,12 @@ completes. The deletion finalizer remains until release is observed.
 ## 4.7 RBAC / Tenancy
 
 The Cloud Infrastructure Admin allocates one NICo tenant to OSAC. BMF and AAP
-share an identity with the `TENANT_ADMIN` role in that NICo organization. The
-identity provider assigns the role. OSAC enforces access for its tenants.
+share one OAuth client identity. It requires `TENANT_ADMIN` in the NICo tenant
+org and `PROVIDER_ADMIN` in each Machine's owning provider org. With Keycloak,
+assign the org-qualified roles to the client's service account so that both
+appear in its access token, for example `osac:TENANT_ADMIN` and
+`infra:PROVIDER_ADMIN`. NICo checks the role for the org in each request URL.
+OSAC enforces access for its own tenants.
 
 `TENANT_ADMIN` lets AAP read the tenant's VPC and published iPXE templates,
 create, read, and delete tenant-owned Operating System definitions, and read
@@ -261,9 +280,10 @@ and write or clear claim labels. BMF and AAP use it to read Machines, and AAP
 uses it to create Instances by `machineId`. BMF applies the pool selector within
 the authorized sites.
 
-NICo's Machine power endpoint requires the owning provider's `PROVIDER_ADMIN`
-role for power on and off. The choice of APIs for those operations and
-power-state reads is open in §8.3.
+`PROVIDER_ADMIN` lets BMF request Machine power on and off and use the
+provider's power-state API (§8.3). The NICo role is scoped to the provider org.
+BMF limits its power operations to Machines in the configured pool with an
+allocation owned by the requesting BMI.
 
 ## 4.8 Extensibility / Future-Proofing
 
@@ -275,6 +295,7 @@ integration can supply that ID directly.
 
 | Alternative | Trade-off |
 |-------------|-----------|
+| Grant OSAC `TENANT_ADMIN` with `targetedInstanceCreation` only | Limits the OSAC credential to tenant access. NICo supports provisioning and Instance reboot with this access. It denies direct Machine power on and off. Tenant APIs expose Instance lifecycle status, so OSAC cannot verify the Machine's actual power state. BMF reads power state after AAP provisioning and currently marks the BMI `Failed` on power read or write errors, so a permission denial can look like an infrastructure failure. |
 | Fully stub BMF inventory APIs and allocate through AAP | Fits a NICo pool shared with other consumers: NICo allocates hosts for OSAC through its normal flow, without a dedicated OSAC pool. It bypasses BMF's claim lifecycle and moves selection and identity recovery into provisioning. |
 | Allocate with an iPXE holding script before final OS provisioning | Separates NICo allocation from final installation, but adds a maintained boot script and another boot. The complete staged flow also needs provider validation. |
 | Provision from BMF and use AAP only to monitor | Gives BMF control of NICo Instance creation, but requires image and boot inputs in the inventory request and moves installation initiation out of the AAP job. |
@@ -293,22 +314,28 @@ support the added image inputs before NICo offerings are enabled.
 Installer values and schema expose the settings in §4.2. The consuming Enclave
 plugin and Wizard must pick up, render, and validate those settings.
 
-Administrator guides cover NICo permissions (§4.7), network setup (§4.1.1),
-image sources, boot prerequisites, and recovery.
+Administrator guides cover the required org-scoped roles and
+`targetedInstanceCreation` grant (§4.7), network setup (§4.1.1), image sources,
+boot prerequisites, and recovery.
 The test plan separates component checks from real-provider evidence.
 
 # 8. Open Questions
 
-## 8.3 Which NICo APIs implement BMF power controls?
+## 8.3 How does BMF confirm Machine power changes?
 
 - **Owner:** NICo and BMaaS maintainers.
-- **Impact:** confirms power-state reads, power on/off, and restart completion
-  for the supported NICo release. These provider capabilities need verification
-  before support is claimed.
+- **Impact:** Machine power PATCH returns `202 Accepted`. Qualify a provider
+  API that reports observed on/off state on the supported NICo release.
+  NICo `v2.5.0-rc.1` exposes a live Tray power read on sites with Flow enabled.
+  Verify that BMF can map the Machine to its Tray and that the Machine stays
+  off while its Instance remains assigned, until the next power-on request.
 
 # 9. References
 
 - [NICo infra-controller repository](https://github.com/dsx-ai-factory/infra-controller)
+- [NICo organization roles in Keycloak](https://github.com/dsx-ai-factory/infra-controller/blob/v2.3.5/docs/configuration/tenant-management-keycloak.md#how-nico-derives-orgs-and-roles)
+- [NICo Machine power control](https://github.com/dsx-ai-factory/infra-controller/blob/v2.3.5/rest-api/openapi/spec.yaml#L11972-L12027)
+- [NICo live Tray power endpoint](https://github.com/dsx-ai-factory/infra-controller/blob/v2.5.0-rc.1/rest-api/api/pkg/api/handler/traypowerstate.go#L37-L104)
 - [BMaaS behavior when provider networking is disabled](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1437-bmaas-networking/design.md#provider-networking-disabled)
 - [OSAC-managed NICo networking (OSAC-7351)](https://redhat.atlassian.net/browse/OSAC-7351)
 - [Test plan](testplan.md)
@@ -322,4 +349,4 @@ Final: revise @ design 0.15.0 - 760cf64, workspace main @ 678b9bb94
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"678b9bb94","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"678b9bb94","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
