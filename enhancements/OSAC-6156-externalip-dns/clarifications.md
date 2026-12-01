@@ -76,7 +76,9 @@ Publication can finish before the first attachment. Once published, the reservat
 
 #### Decision (D4)
 
-Release triggers deletion of the allocation’s record. The provider’s IP pool policy governs when the address can be reused, including while authoritative DNS cleanup is pending. OSAC retains unfinished cleanup, retries when access returns, and preserves records owned by others, including replacements. Recursive resolvers may still hold earlier answers after authoritative cleanup completes. [Feature acceptance criteria](https://redhat.atlassian.net/browse/OSAC-6156) · [November 25 recovery scenario](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d8)
+Release triggers deletion of the allocation’s record. OSAC retains unfinished cleanup, retries when access returns, and preserves records owned by others, including replacements. [Feature acceptance criteria](https://redhat.atlassian.net/browse/OSAC-6156) · [November 25 recovery scenario](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d8)
+
+For 0.6, the provider’s IP pool policy determines when a released address can be reassigned, including to another tenant. Operator guidance will explain that traffic using the retired name can reach the next holder while authoritative DNS cleanup is pending or a resolver still has a cached answer. [User]
 
 Disabling naming starts removal of that tenant’s managed ExternalIP records and preserves its addresses and attachments. The admin can change the selected zone or suffix while naming is off. Publication resumes only when naming is enabled again and uses the current selection for every eligible allocation, including those acquired while naming was off. Surviving allocations regain their original FQDNs if the suffix is the same and receive new FQDNs if it changed. [User]
 
