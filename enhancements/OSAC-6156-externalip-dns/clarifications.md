@@ -30,7 +30,7 @@ What can a tenant rely on when creating a VM named `build-07` with automatic ext
 
 #### Answer
 
-The requester chooses the OSAC name of the VM or standalone bare-metal instance at creation. For automatic external access, OSAC uses that name as the default first label of the allocation’s DNS name. For a reservation named `payments`, the readable part of the allocation’s DNS name comes from `payments`. In both cases OSAC derives a fully qualified domain name (FQDN) under the provider’s chosen suffix. Users and automation can read that name and its publication status. [OSAC resource naming decision](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1061-resource-names/design.md#auto-generate-names-when-not-provided)
+The requester chooses the OSAC name of the VM or standalone bare-metal instance at creation. For automatic external access, OSAC uses that name as the default first label of the allocation’s DNS name. For a reservation named `payments`, the readable part of the allocation’s DNS name comes from `payments`. In both cases OSAC derives a fully qualified domain name (FQDN) under the provider’s chosen suffix. Users and automation can read that name and its publication status. [OSAC resource naming decision](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1061-resource-names/design.md#proposal)
 
 #### Impact
 
@@ -120,7 +120,7 @@ OSAC publishes and removes ExternalIP records in the DNS service the provider us
 
 #### Decision (D6)
 
-With only ExternalIP naming enabled, at least one supported integration must demonstrate the allocation lifecycle end to end in a private zone. A permitted client outside the tenant VirtualNetwork can resolve an independent reservation before its first attachment. The same client can resolve automatic allocations for both VMs and standalone bare-metal instances. OSAC shows publication status for each allocation and removes its records on release while preserving records owned by others. [User]
+With only ExternalIP naming enabled, at least one supported integration must demonstrate the allocation lifecycle end to end in a private zone. A permitted client outside the tenant VirtualNetwork can resolve an independent reservation before its first attachment. The same client can resolve automatic allocations for both VMs and standalone bare-metal instances. The independent reservation, automatic VM allocation, and automatic standalone bare-metal allocation must each reach **Published** as defined in [D5](#decision-d5). On release, OSAC removes the allocation’s records while preserving records owned by others. [User]
 
 ## Remaining Gaps
 
