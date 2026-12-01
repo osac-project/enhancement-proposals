@@ -3,7 +3,7 @@ title: bmaas-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-07-08
-last-updated: 2026-11-22
+last-updated: 2026-12-01
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1437
 see-also:
@@ -158,7 +158,7 @@ Provisioning bare-metal servers requires manual switch configuration outside the
 
 #### Automatic Resource Cleanup
 
-- **FR-11:** Deleting a server removes its automatically created inbound routes and external addresses. If provider cleanup fails, deletion stays pending with an actionable diagnostic and the resources stay owned for retry. The tenant removes manually created routes first; shared tenant defaults remain.
+- **FR-11:** Deleting a server removes its automatically created inbound routes and external addresses. If provider cleanup fails, deletion stays pending with a visible failure reason and message while the resources remain owned for retry. The tenant removes manually created routes first; shared tenant defaults remain.
 
 #### Network Attachment Deletion
 
@@ -186,7 +186,7 @@ Beyond the [Unified PRD](/enhancements/OSAC-1433-unified-networking/prd.md): FR-
 - [ ] A Tenant User can create a server with `--external-ip-attachment` and no network selection; OSAC uses the tenant defaults and provides inbound access once the server and address are ready
 - [ ] The server's sole network attachment provides its primary route, and its tenant address is visible after connectivity is established
 - [ ] Available physical interfaces are discoverable; unavailable or system-only interfaces are rejected with a clear error
-- [ ] With provider networking enabled, deletion keeps the host unavailable for reuse until required network and ExternalIP cleanup succeeds; a cleanup failure leaves deletion pending with a visible diagnostic
+- [ ] With provider networking enabled, deletion keeps the host unavailable for reuse until required network and ExternalIP cleanup succeeds; if cleanup fails, administrators can see a stable failure reason and message while deletion remains pending
 - [ ] Automatic ExternalIPs and ExternalIPAttachments are visible and are removed when their server is deleted
 - [ ] An ExternalIPAttachment can target a bare-metal server and sends inbound traffic to its primary tenant address
 - [ ] When the Fabric Manager implements physical SecurityGroup enforcement, policy failures leave the server non-ready; when it documents a physical no-op, the server can become Ready with worker-port traffic understood to be unfiltered and no claim of policy enforcement
@@ -243,9 +243,8 @@ Beyond the [Unified PRD](/enhancements/OSAC-1433-unified-networking/prd.md): FR-
 
 ## Provenance
 
-Authored: respond @ prd 0.11.5 - 87d14ea, workspace main @ 74c7c4fb3
-Phases: respond, respond, respond, respond, respond
+Authored: revise @ prd 0.11.5 - 760cf64, workspace docs/OSAC-7620-context @ cb8e5da9d
 
 > This document's phase history does not include an initial /draft — structure was not verified against the template from origin.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"87d14ea","source_repo":"74c7c4fb3","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":true} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"docs/OSAC-7620-context","commits_behind_main":0,"commits_ahead_main":10,"main_ref":"main","phases":["revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":true} -->
