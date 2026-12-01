@@ -3,7 +3,7 @@ title: nico-bmaas-integration
 authors:
   - ncarboni@redhat.com
 creation-date: 2026-11-20
-last-updated: 2026-11-24
+last-updated: 2026-12-01
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7195
   - https://redhat.atlassian.net/browse/OSAC-7895
@@ -96,8 +96,7 @@ rather than excluding unrelated NICo consumers.
    and saves the Machine ID in `spec.externalHostID` before launching AAP.
 3. AAP verifies the claim and prepares the NICo Operating System based on the
    selected DiskImage content (details in §4.1.3). It creates the Instance on
-   the claimed Machine with the BMI UID label, SSH keys, and user data, and
-   returns the installation result.
+   the claimed Machine with the BMI UID label, SSH keys, and user data.
 4. Subsequent power-state reads, on/off changes, and restart requests use BMF's
    direct NICo management client. The supported operations are open in §8.3.
 5. On deletion, BMF runs the AAP deprovisioning job. AAP deletes the owned
@@ -108,8 +107,9 @@ rather than excluding unrelated NICo consumers.
 For power operations and deprovisioning that need an Instance ID, BMF and AAP
 read the Machine's `instanceId` and verify the Instance's BMI UID.
 
-OSAC reports `RUNNING` after installation and boot completion. The supported
-NICo release's completion signal needs confirmation as described in §8.1.
+AAP polls `GET /v2/org/{org}/nico/instance/{instanceId}` and completes the
+provisioning job when the Instance's `status` is `Ready`. This criterion applies
+across NICo network modes.
 
 ### 4.1.1 Networking with OSAC provisioning disabled
 
@@ -237,6 +237,9 @@ network isolation is implemented.
 
 ## 4.6 Failure Handling and Recovery
 
+A NICo Instance status of `Error` or a timeout waiting for `Ready` fails the
+provisioning job.
+
 Retries use the saved Machine ID and claim to resume work on an existing
 Instance, even after a pool selector change. BMF retains ownership after an
 installation failure so deletion can release the host even if provisioning never
@@ -296,12 +299,6 @@ The test plan separates component checks from real-provider evidence.
 
 # 8. Open Questions
 
-## 8.1 Which NICo signal proves installed-OS boot completion?
-
-- **Owner:** NICo and BMaaS maintainers.
-- **Impact:** fixes the provider observation gate for public `RUNNING`; allocation
-  readiness alone is insufficient.
-
 ## 8.3 Which NICo APIs implement BMF power controls?
 
 - **Owner:** NICo and BMaaS maintainers.
@@ -321,8 +318,8 @@ The test plan separates component checks from real-provider evidence.
 ## Provenance
 
 Authored: draft @ design 0.15.0 - 7653641, workspace main @ fb227b4fd
-Final: revise @ design 0.15.0 - 760cf64, workspace main @ 22cb2778c
+Final: revise @ design 0.15.0 - 760cf64, workspace main @ 678b9bb94
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"22cb2778c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"678b9bb94","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
