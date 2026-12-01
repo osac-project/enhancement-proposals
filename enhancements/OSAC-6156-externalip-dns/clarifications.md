@@ -120,7 +120,7 @@ OSAC publishes and removes ExternalIP records in the DNS service the provider us
 
 #### Decision (D6)
 
-With only ExternalIP naming enabled, at least one supported integration must demonstrate the allocation lifecycle end to end in a private zone. A permitted client outside the tenant VirtualNetwork can resolve an independent reservation before its first attachment. The same client can resolve automatic allocations for both VMs and standalone bare-metal instances. The independent reservation, automatic VM allocation, and automatic standalone bare-metal allocation must each reach **Published** as defined in [D5](#decision-d5). On release, OSAC removes the allocation’s records while preserving records owned by others. [User]
+With only ExternalIP naming enabled, at least one supported integration must demonstrate the allocation lifecycle end to end in a private zone. During release qualification, once publication has converged, a permitted client outside the tenant VirtualNetwork must resolve each name to that allocation’s own IPv4 address. This check covers an independent reservation before its first attachment and automatic allocations for VMs and standalone bare-metal instances. The independent reservation, automatic VM allocation, and automatic standalone bare-metal allocation must each reach **Published** as defined in [D5](#decision-d5). On release, OSAC removes the allocation’s records while preserving records owned by others. [User]
 
 ## Remaining Gaps
 
