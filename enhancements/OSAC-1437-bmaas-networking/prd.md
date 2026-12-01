@@ -186,7 +186,7 @@ Beyond the [Unified PRD](/enhancements/OSAC-1433-unified-networking/prd.md): FR-
 - [ ] A Tenant User can create a server with `--external-ip-attachment` and no network selection; OSAC uses the tenant defaults and provides inbound access once the server and address are ready
 - [ ] The server's sole network attachment provides its primary route, and its tenant address is visible after connectivity is established
 - [ ] Available physical interfaces are discoverable; unavailable or system-only interfaces are rejected with a clear error
-- [ ] With provider networking enabled, deletion keeps the host unavailable for reuse until required network and ExternalIP cleanup succeeds; if cleanup fails, administrators can see a stable failure reason and message while deletion remains pending
+- [ ] With provider networking enabled, deletion keeps the host unavailable for reuse until required network and ExternalIP cleanup succeeds; a cleanup failure leaves deletion pending with a visible failure reason and message
 - [ ] Automatic ExternalIPs and ExternalIPAttachments are visible and are removed when their server is deleted
 - [ ] An ExternalIPAttachment can target a bare-metal server and sends inbound traffic to its primary tenant address
 - [ ] When the Fabric Manager implements physical SecurityGroup enforcement, policy failures leave the server non-ready; when it documents a physical no-op, the server can become Ready with worker-port traffic understood to be unfiltered and no claim of policy enforcement
