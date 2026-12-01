@@ -12,9 +12,13 @@ Tenant Users and Tenant Admins can view a VM's overall state, but VM summaries d
 
 ## In Scope
 
-- VM summaries distinguish a VM’s lifecycle state from its configuration status. They show when configuration work is in progress and when it needs attention. A successful change is acknowledged but is no longer shown as outstanding. [Clarify: R1.Q1, R2.Q3]
-- VM summaries and VM details communicate configuration status using these intended meanings: waiting to start, in progress, retry scheduled after a failed attempt, failed with no further retry planned, and complete. A configuration change may report only some of these statuses. Show only the statuses it reports; do not infer others. When a configuration change reports that a prerequisite is blocking it, show its status as waiting and explain the reason in plain language. When multiple configuration operations run in parallel, VM details identify each one. [Clarify: R1.Q2, R4.Q2]
-- Users can retrieve status for current or most recent configuration operations through collection and individual-VM outputs in the API and CLI. When multiple operations run in parallel, these outputs expose each operation's status and latest outcome, including when a change has been applied. CLI table and `describe` output show a concise summary; JSON and YAML include the full status. The information identifies each operation, its status, a safe, plain-language explanation, and relevant timestamps. Existing access controls continue to apply. This does not change which VMs a user can access. [Clarify: R5.Q1]
+- API
+  - VM list and get responses expose current configuration operations and the most recent configuration result. When operations run in parallel, report each operation separately. Include the operation, its status and latest outcome (including whether the change was applied), a safe explanation in plain language, and relevant timestamps. Existing VM access controls are unchanged. [Clarify: R2.Q2, R5.Q1, R6.Q1]
+  - Distinguish waiting to start, applying, retry scheduled after a failed attempt, failed with no further retry planned, and complete. Report only states supported by the available data; don’t infer missing states. If a reported prerequisite blocks an operation, show it as waiting and explain why. Document any unsupported distinctions during design. [Clarify: R1.Q2, R3.Q3]
+- CLI: Show a concise summary in table and describe output. Include the full operation status in JSON and YAML output. [Clarify: R5.Q1]
+- UI
+  - VM list: Show configuration status separately from lifecycle state so users can scan for work in progress or VMs that need attention. Show when the requested configuration is applied without marking it as outstanding. Show elapsed time only while actively applying. For applied or final failure states, show the date and time of the transition. Don’t show a lifecycle timer. [Clarify: R1.Q1, R1.Q3, R2.Q1, R2.Q3, R3.Q1]
+  - VM Details: Show each current operation, including parallel operations, with its status and a safe explanation. Show the most recent configuration result, not a full history. Leave the timing display in Details to design. [Clarify: R4.Q3, R6.Q1]
 
 ## Out of Scope
 
