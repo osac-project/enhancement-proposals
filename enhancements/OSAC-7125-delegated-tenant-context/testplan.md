@@ -100,8 +100,12 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 |---|---|---|
 | IC-5 | critical | automated |
 
-**Steps:** Start with no grants in A. Make the design’s two ordinary `RoleBindings.Create` calls: one `accountUse` binding for P, SA-A and Blue (vm-a), and one VM List-only binding for SA-A. Give a second admin a separate use grant for SA-A and Blue. As each admin, List and Get vm-a. Delete P’s use binding by its returned `object.id`; repeat List with both unchanged logins.
-**Expected:** Both admins initially list only vm-a; neither can Get it. After deletion P’s next A List is PermissionDenied/403, the other admin still lists vm-a and P still lists vm-b in B. Restoring P’s use grant restores only Blue.
+**Steps:**
+1. Start with no grants in A. Use the design’s two ordinary `RoleBindings.Create` calls to grant P use of SA-A in Blue (vm-a) and grant SA-A VM List only. Give a second admin a separate use grant for SA-A in Blue. As each admin, list VMs in A and try to Get vm-a.
+2. Delete P’s use binding by its returned `object.id`. With the same logins, list A as each admin, then list B as P.
+3. Recreate P’s use binding for SA-A in Blue. With P’s original login, list A again.
+
+**Expected:** Initially both admins list only vm-a; neither can Get it. After revocation, P’s A List returns PermissionDenied/403, the other admin still lists vm-a, and P still lists vm-b in B. After restoration, P’s A List returns only vm-a, not vm-hidden.
 
 #### TC-FR2-04: Permission to use an account does not confer grant authority
 
@@ -222,7 +226,7 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 |---|---|
 | Tenant Admin A | Both A reads labeled “Cloud Provider Admin”; neither identifies the individual or exposes the account ID. |
 | Tenant Admin B | B’s denied VM Get with the same generic label; no individual identity. |
-| Authorized provider auditor | Each completion identifies the actual human, tenant, resolved account ID, method and outcome. The two A reads identify different humans using the same SA-A. The B denial identifies P and SA-B. Each request ID correlates with its own tenant entry. |
+| Authorized provider auditor | Each completion identifies the human, method and outcome. For verified targets, it also identifies the tenant and resolved account: the two A reads show different humans using SA-A, and the B denial shows P using SA-B. Only these verified-target records share a request ID with a tenant entry. The unverified-target attempt has a provider record only, with no verified target or effective account. |
 
 Neither tenant can read the other’s entry or recover either actor’s identity by request ID, actor filter or result count, even for the admin whose actor tenant is A. No tenant entry is created from the unverified selector.
 
