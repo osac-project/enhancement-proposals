@@ -48,7 +48,7 @@ In OSAC 0.6, one provider-controlled setting per tenant enables naming for exist
 
 ## Dependencies
 
-OSAC needs a DNS service where it can publish and remove records in the zone the Cloud Provider Admin selects. The initial deployment needs a private zone that colleagues can resolve from the corporate network. The same naming, publication status, and cleanup requirements apply to every supported external DNS integration. [Integration target and release evidence](clarifications.md#r2q3--integration-and-release-evidence)
+OSAC needs a DNS service where it can publish and remove records in the zone the Cloud Provider Admin selects. The initial deployment needs a private zone that colleagues can resolve from the corporate network. The same naming, publication status, and cleanup requirements apply to every supported external DNS integration. [Private-zone release qualification](clarifications.md#r2q3--integration-and-release-evidence)
 
 [^scope]: [Tenant enablement](clarifications.md#decision-d1) and [release scope](clarifications.md#decision-d6).
 [^setup]: [DNS integration and provider setup](clarifications.md#r2q3--integration-and-release-evidence).
@@ -64,6 +64,6 @@ OSAC needs a DNS service where it can publish and remove records in the zone the
 ## Provenance
 
 Authored: respond @ prd 0.11.5 - 760cf64, workspace prd/OSAC-6158-externalip-dns @ cac80c4b1
-Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, revise, revise, revise, revise, respond, respond, respond
+Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, revise, revise, revise, revise, respond, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.5","ai_workflows":"760cf64","source_repo":"cac80c4b1","source_repo_branch":"prd/OSAC-6158-externalip-dns","commits_behind_main":0,"commits_ahead_main":222,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
