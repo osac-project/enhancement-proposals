@@ -94,7 +94,7 @@ The Feature owner confirmed the following reads in all three interfaces, subject
 
 | Persona | Information available in the UI, CLI and API |
 |---|---|
-| Tenant User | On an allocation they can view, its assigned FQDN and publication status, including while detached or awaiting publication. In the UI, this belongs with External IPs. |
+| Tenant User | On each allocation they can view, whether naming is disabled for their tenant. With naming enabled, they can see the assigned FQDN and its publication status even when the allocation is detached. In the UI, this belongs with External IPs. |
 | Tenant Admin | Whether ExternalIP naming is enabled for their tenant and which DNS domain is assigned, even while naming is off or the tenant has no ExternalIPs. The Cloud Provider Admin controls both settings. |
 | Cloud Infrastructure Admin | Failed publications and the tenant, zone, and FQDN of each pending or failed cleanup, including former zones and allocations that have left inventory. |
 
@@ -139,6 +139,8 @@ As a resilience exercise, try a domain change while the former zone is unavailab
 Also test a zone change while naming is off. Start with a published allocation in A, disable naming, select a different suffix in B, and reserve a second address. Verify that neither name is published in B while naming is off. After re-enabling, look up both names in B and verify that each resolves to its allocated address. Verify that OSAC removes the obsolete record in A once access permits. [User]
 
 In the operating guidance for changing suffixes, explain what happens if another owner already holds the proposed name in the new zone. OSAC reports the conflict and preserves that owner's record. Cleanup can retire the old name before the new one is usable, so admins planning a move should allow for a gap in DNS resolution. [User]
+
+In the private Infoblox lab, start with a tenant that has two allocations. Before changing its domain, have a DNS administrator create a record at one allocation’s proposed name in the new zone, pointing to its correct address. Change the domain. Verify that the other allocation publishes, while the first shows an ownership conflict even though an outside lookup returns the expected address. Release the first allocation and verify that the administrator’s record survives cleanup. [User]
 
 During design, evaluate whether a provider can reuse a compatible installation of the Red Hat OpenShift External DNS Operator. [October 29 existing-installation question](https://github.com/osac-project/enhancement-proposals/pull/445#discussion_r4418976537)
 
