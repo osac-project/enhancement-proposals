@@ -7,6 +7,24 @@
 | PRD         | [prd.md](prd.md)                                            |
 | Date        | 2026-11-17                                                  |
 
+# Amendment 1 — implementation-driven revisions (2026-12-01)
+
+The first implementation story of this feature ([OSAC-8034](https://redhat.atlassian.net/browse/OSAC-8034), [osac#2591](https://github.com/osac-project/osac/pull/2591)) went
+through architect and storage-team review. Six decisions from that review
+amend this design. Each affected section is edited in place below; this
+preamble records what changed and why. The Jira stories (OSAC-8034,
+OSAC-8040, OSAC-8047, OSAC-8480, epic OSAC-8029) already reflect these
+contracts.
+
+| # | Change | Supersedes | Driver |
+|---|--------|------------|--------|
+| 1 | The owner is an inline oneof of `*LocalReference` arms (the repo's polymorphic-reference pattern, ExternalIPAttachment), not a `VolumeOwner {type, reference}` wrapper. Only the `compute_instance` arm ships; additional owner kinds are added as oneof arms by their own stories. The owner is assigned by the system at creation and immutable afterward — the adoption sentence is removed until the standalone-volume story (OSAC-7318) implements it. | §4.2 owner shape, §4.8, IC-1 | Architect review (rgolangh); single-arm per storage-team review (akshaynadkarni) |
+| 2 | Placement data leaves the volume record entirely. The DataVolume name is the volume's own identity, referenced by the CI side from the `Volumes.Create` response — the CI controller computes no storage names. The VM namespace is resolved by the operator's Volume controller through a shared read-only helper (extracted from the CI controller, OSAC-8480), cached once on the Volume CR status before any storage is created. The record carries `disk_key` (which of the owner's disks) and `supplied_hub` (fallback for owner kinds whose hub cannot be calculated). | §4.1 target-location resolution, §4.1 component responsibilities, §4.2 `VolumeTarget`, IC-3 | Storage-team architecture discussion; VMaaS team input on namespace derivation |
+| 3 | The disk image reference is resolved at the volume Create boundary to its canonical form (id or name, tenant-scoped), through the same shared resolver the ComputeInstance flow uses. The stored reference always carries the resolved identifier. | §4.3 (new contract), IC-3 | Review (ygalblum): resolution belongs at the boundary that owns the data |
+| 4 | The private `Volumes.Create` is create-or-fail: a duplicate name returns `AlreadyExists` uniformly for every caller. Crash recovery is client-side — the CI controller adopts via deterministic name + owner query + spec comparison (OSAC-8047's scope). Server-side idempotency is no longer a Volume API contract; OSAC-8035 is closed. The "exactly one stored volume" invariant is preserved by the unique name-per-tenant constraint plus the client-side adopt. | §4.3 idempotency, §4.6 crash safety, IC-8 | Implementation review (separate session) |
+| 5 | Out-of-band Volume CR loss (deleted directly from the hub) is out of scope — the same contract class as direct database manipulation. Recovery is an operational action. | §4.6 (new note) | Storage-team decision |
+| 6 | The originally rejected "Volume controller derives placement from the CI" alternative (§6) is partially revived in modified form: the operator resolves the namespace once via a read-only shared helper and caches it on the Volume CR. This differs from the rejected variant in that the cache makes the deletion path self-sufficient (no per-reconcile foreign reads, no dependency on the CI surviving teardown). | §6 note | Storage-team architecture discussion |
+
 # 1. Overview
 
 This design moves VMaaS ComputeInstance disk provisioning into the Volume
@@ -17,9 +35,9 @@ correlated only by an ID annotation, and the Volume record's own
 vendor-provisioning leg fails for these volumes (OSAC-7670). The design
 collapses the two paths into one: the operator's ComputeInstance
 controller — which knows the instance's placement — creates volumes
-through the private Volume API with complete information (owner,
-disk_image, target); the Volume CR is self-contained from birth; and the operator's
-Volume controller provisions the DataVolume at the recorded target, with
+through the private Volume API with the owner, disk image, and disk
+key; the operator's Volume controller resolves the placement and
+provisions the DataVolume, with
 a lifecycle and failure reasons derived from the DataVolume, and
 cascade-deleted with the instance. See [PRD](prd.md) for detailed
 requirements.
@@ -115,12 +133,12 @@ sequenceDiagram
     TU->>F: Create ComputeInstance (disks, disk image)
     F->>H: CI reconciler creates ComputeInstance CR<br/>(no volume calls)
     CI->>H: reads CI CR: resolve VM namespace,<br/>tier→StorageClass (+ JIT)
-    CI->>F: calls the private Volume API:<br/>Volumes.Create per disk (owner, disk_image,<br/>target, spec) — idempotent,<br/>records persist, start PENDING
+    CI->>F: calls the private Volume API:<br/>Volumes.Create per disk (owner, disk_image,<br/>disk_key, spec) — create-or-fail,<br/>records persist, start PENDING
     CI->>F: writes status.volumes<br/>on the CI (projection)
     F->>H: volume reconciler creates Volume CRs<br/>on the CI's hub (complete from birth)
     VC->>H: picks up Volume CR:<br/>CR phase → Progressing
     FB->>F: Volumes.Update — fulfillment state<br/>PENDING → CREATING
-    VC->>T: create DataVolumes at spec.target<br/>(create-or-adopt)
+    VC->>T: create DataVolumes named after the volume,<br/>in the resolved namespace (create-or-adopt)
     VC->>H: Volume CR status: DataVolumeProvisioned
     CI->>AAP: launch provision job (VM only)
     AAP->>T: VirtualMachine references existing DataVolumes
@@ -179,8 +197,9 @@ Component responsibilities:
   resolves the StorageClass from the tier; resolves the DiskImage
   via `DiskImages.Get` on the operator's existing fulfillment gRPC
   connection to get the registry URL. The controller creates the
-  DataVolume named by `spec.target` in `spec.target`'s namespace on
-  the operator's configured remote cluster — the same single target
+  DataVolume named after the volume, in the namespace resolved via
+  the shared read-only helper and cached on the CR status
+  (Amendment 1), on the operator's configured remote cluster — the same single target
   cluster the VM itself is placed on, so the volume follows the VM's
   placement (multi-cluster resolution is the §4.8 extension path)
   (create-or-adopt), maps DataVolume status to
@@ -200,33 +219,41 @@ Component responsibilities:
   its source of truth (Volume CR phase/conditions) now also reflects
   DataVolume state.
 
-### Target-location resolution [PRD: REQ-3]
+### Target-location resolution [PRD: REQ-3] (Amendment 1)
 
-"The same location as the owning ComputeInstance" resolves in the
-Create call itself — the component that knows the placement passes it
-in, and it is stored once:
+"The same location as the owning ComputeInstance" resolves as a split
+by fact, with no placement data on the volume record:
 
-- **Hub:** the fulfillment volume reconciler inherits `status.hub` from
-  the owning ComputeInstance record (replacing random hub selection for
-  owned volumes), so the Volume CR is co-located with the CI CR.
-- **Target cluster and namespace:** the operator's CI controller
-  computes the VM namespace — the accepted NetworkAttachment namespace
-  with provider networking, else the tenant namespace
-  [Codebase: osac-operator/internal/controller/computeinstance_controller.go]
-  — and the DataVolume name (`<ci-cr-name>-root-disk` /
-  `<ci-cr-name>-disk-N`, the names the AAP-built VM spec references),
-  and passes both in the `Volumes.Create` request as `spec.target`.
-  The Volume controller creates the DataVolume on the operator's
-  configured remote cluster — the same single target cluster the VM
-  itself is placed on — so the DataVolume lands in the exact
-  namespace where the owning VM runs without any location
-  negotiation and without consulting the ComputeInstance CR.
-  Multi-cluster placement is deliberately not represented on the
-  Volume: a target-cluster field would be VMaaS-specific data in the
-  generic Volume spec (the owner model is polymorphic — Cluster for
-  CaaS, BareMetalInstance for BMaaS), and in a multi-cluster world
-  the volume must follow the owning VM's placement decision anyhow —
-  resolved at reconcile time, per §4.8.
+- **Hub:** the fulfillment volume reconciler calculates the hub from the
+  owning ComputeInstance's `status.hub` (replacing random hub selection
+  for owned volumes), so the Volume CR is co-located with the CI CR.
+  The reconcile requeues fail-closed while the owner's hub is not yet
+  assigned. A private `supplied_hub` field on the record is the
+  fallback for owner kinds whose hub cannot be calculated — it is
+  ignored when the owner kind is calculable (a ComputeInstance owner
+  resolves its hub from the owner's status; a supplied hub for such
+  volumes is never consulted).
+- **Target cluster:** the operator's configured remote cluster — the
+  same single target cluster the VM itself is placed on. Never
+  represented on the Volume; multi-cluster placement is the §4.8
+  extension path.
+- **DataVolume name:** the volume's own identity, referenced by the CI
+  side from the `Volumes.Create` response. The CI controller computes
+  no storage names; the Volume controller names the DataVolume after
+  the volume.
+- **VM namespace:** the operator's Volume controller resolves it once
+  through a shared read-only helper (extracted from the CI controller's
+  NetworkAttachment reconciliation — find the attachment by its
+  deterministic name, read the accepted `vm_attachment` namespace;
+  tenant namespace with provider networking disabled; OSAC-8480), and
+  caches it on the Volume CR **status**. The cache is persisted
+  **before** the DataVolume is created, so an absent cache always
+  means no storage was created — the deletion path may release the
+  finalizer when the cache is absent. The controller requeues while
+  the namespace cannot be resolved. The deletion path is
+  self-sufficient from the CR: it reads the cached namespace from its
+  own status, with no NetworkAttachment, ComputeInstance CR, or CI API
+  dependency during cleanup.
 
 The operator obtains target-cluster access through a kubeconfig Secret
 supplied by the installer (the same credential AAP launch jobs use
@@ -235,6 +262,12 @@ today), consumed through the operator's existing remote-cluster
 mechanism with provider networking is an open question (§9.1); if it
 cannot be resolved, the AAP-transport alternative (§6) keeps this design
 intact by swapping only the DataVolume writer.
+
+Out of scope (Amendment 1): out-of-band Volume CR loss — deleted
+directly from the hub by an operator — is outside the system's
+contract, the same class as deleting a record row from the database
+directly. Recovery from it is an operational action, not an automated
+mechanism.
 
 ### State mapping [PRD: REQ-4]
 
@@ -400,7 +433,7 @@ sequenceDiagram
     AAP->>T: halt + delete VirtualMachine, Secrets, Service
     F->>F: CI cleanup calls the Volume API:<br/>Volumes.Delete per disk
     F->>H: volume reconciler deletes Volume CRs
-    VC->>T: deletes DataVolumes at spec.target<br/>(foreground, holds while PVC in use)
+    VC->>T: deletes DataVolumes by volume identity<br/>(foreground, holds while PVC in use)
     T-->>VC: DataVolumes and PVCs gone
     VC->>H: release DV finalizer → Volume CRs removed
     FB->>F: feedback: DELETING → records archived
@@ -432,7 +465,7 @@ same "don't release until clean" semantics as OCM's Foreground deletion
    from the CI's hub.
 3. The `osac.openshift.io/volume-datavolume` finalizer on the Volume CR
    — the operator's Volume controller deletes the DataVolume named by
-   the Volume CR's own `spec.target` on the target cluster, **with
+   the volume's own identity and cached namespace on the target cluster, **with
    foreground propagation**, and releases the finalizer only once the
    DataVolume *and its PVC* are gone. The lookup does not depend on
    the ComputeInstance CR existing.
@@ -496,70 +529,67 @@ Two semantics the diagram cannot show:
 ### Fulfillment proto (`proto/private/osac/private/v1/volume_type.proto`)
 
 ```protobuf
-// VolumeSpec additions (all immutable after creation):
+// VolumeSpec additions (all immutable after creation, Amendment 1):
 message VolumeSpec {
   // ... existing storage_tier, size_gib, access_mode, topology ...
 
-  // Owning workload. Set only by the operator's create path;
-  // public Create/Update rejects a non-empty value. Absent for
-  // non-VMaaS volumes (CaaS volumes are owned by their CaaS
-  // cluster — a Cluster owner type is future work, OSAC-7318) and
-  // future standalone volumes.
-  VolumeOwner owner = 5;
+  // Owner of the volume: the workload that owns this volume's
+  // lifecycle. At most one owner field may be set; unset means no
+  // workload owns the volume. The owner is assigned by the system at
+  // creation and is immutable afterward: no owner-to-owner moves and
+  // no clearing. Ownership confers GC parenthood, quota and metering
+  // attribution, and attach rights. A Volume is never a valid owner
+  // of another volume. Additional owner kinds are added as oneof
+  // arms by their own stories.
+  oneof owner {
+    // ComputeInstance that owns this volume.
+    //
+    // Must reference an existing ComputeInstance in the same tenant
+    // and project as this Volume. The volume may be created before
+    // the ComputeInstance is provisioned; ownership does not require
+    // the instance to be running.
+    ComputeInstanceLocalReference compute_instance = 5 [(buf.validate.field).cel = {
+      id: "volume_owner_compute_instance_id"
+      message: "compute_instance must have a non-empty id"
+      expression: "this.id != ''"
+    }];
+  }
 
-  // Disk image source for VMaaS provisioning. When set, the Volume
-  // controller resolves this reference via the DiskImages API to get
-  // the registry URL and creates a DataVolume. When absent, the disk
-  // is blank (additional disks). Private.
-  DiskImageReference disk_image = 6;
+  // Disk image the volume is provisioned from, for image-backed boot
+  // disks. Absent for blank disks. Private. The reference is resolved
+  // to its canonical form at creation through the same shared
+  // resolution the ComputeInstance flow uses: a name-only reference
+  // selects the image by name within the volume's tenant, an
+  // identifier selects it directly.
+  DiskImageReference disk_image = 8 [
+    (cleanapi.field).private = true,
+    (buf.validate.field).cel = {
+      id: "volume_disk_image_selector"
+      message: "disk_image must have an id or a name when set"
+      expression: "this.id != '' || this.name != ''"
+    }
+  ];
 
-  // Provisioning target for VMaaS volumes. Private. Provided by the
-  // operator's CI controller in the Create request — the Volume CR is
-  // self-contained from birth and the Volume controller never consults
-  // the owning ComputeInstance CR.
-  VolumeTarget target = 7;
-}
+  // Disk key on the owning workload ("boot", "disk-1", ...).
+  // Identifies which of the owner's disks this volume is; the Volume
+  // controller uses it with the owner reference to resolve placement.
+  // Absent for volumes without a ComputeInstance owner. Private.
+  optional string disk_key = 9 [(buf.validate.field).string.min_len = 1, (cleanapi.field).private = true];
 
-message VolumeOwner {
-  // Type of the owning entity. New owner types are additive enum
-  // values — the architect-agreed shape is a typed reference
-  // (type + reference) reused by every owner kind [User].
-  VolumeOwnerType type = 1 [(buf.validate.field).enum.defined_only = true];
-  // Fulfillment record identifier of the owning entity named by type
-  // (for ComputeInstance: the ComputeInstance id, e.g. "ci-...").
-  // See §9.5 for the id-vs-name confirmation.
-  string reference = 2 [(buf.validate.field).string.min_len = 1];
-}
-
-enum VolumeOwnerType {
-  VOLUME_OWNER_TYPE_UNSPECIFIED = 0;
-  VOLUME_OWNER_TYPE_COMPUTE_INSTANCE = 1;
-  // VOLUME_OWNER_TYPE_CLUSTER = 2 — the CaaS owner kind in the agreed
-  // model (owner {type: cluster, reference: <cluster id>}); add when
-  // CaaS cluster ownership lands. Additive, no renumbering. The enum
-  // carries only supported values — a pre-declared value would pass
-  // validation and fail only at reconcile time.
-}
-
-
-// Placement of the provisioned DataVolume, provided by the CI
-// controller in the Create request.
-message VolumeTarget {
-  // Disk key on the owning ComputeInstance ("boot", "disk-1", ...).
-  // The server uses it to populate the owning CI's status.volumes —
-  // carried explicitly so the server never parses the volume name.
-  string disk_key = 1 [(buf.validate.field).string.min_len = 1];
-  // VM namespace on the target cluster where the DataVolume is
-  // created — the namespace the owning VM runs in.
-  string namespace = 2 [(buf.validate.field).string.min_len = 1];
-  // Deterministic DataVolume name ("<ci-cr-name>-root-disk",
-  // "<ci-cr-name>-disk-N") — the name the VM spec references. Derived
-  // from the generated ComputeInstance CR name, deliberately not from
-  // the volume id: a stable volume→storage name mapping is OSAC-7318's
-  // out-of-scope commitment.
-  string data_volume_name = 3 [(buf.validate.field).string.min_len = 1];
+  // Hub supplied by the writer for owner kinds whose hub cannot be
+  // calculated from the owner's record. Ignored when the owner kind
+  // is calculable (a ComputeInstance owner resolves its hub from the
+  // owner's status); trusted otherwise. Private.
+  string supplied_hub = 10 [(cleanapi.field).private = true];
 }
 ```
+
+No `VolumeTarget` message exists on the record: the DataVolume name is
+the volume's own identity and the VM namespace is resolved and cached
+by the operator's Volume controller (§4.1, Amendment 1). There is no
+`volume_common_type.proto` — the owner oneof lives inline in
+`volume_type.proto`, typed with the existing public
+`*LocalReference` messages.
 
 Validation rules (protovalidate, not duplicated in Go):
 
@@ -637,75 +667,61 @@ carries its owner.
 ### CRD changes (`osac-operator/api/v1alpha1`)
 
 ```go
-// VolumeSpec additions, all immutable:
+// VolumeSpec additions, all immutable (Amendment 1):
 type VolumeSpec struct {
     // ... existing StorageTier, SizeGiB, AccessMode, Topology ...
-    // Owner identifies the fulfillment workload that owns this volume.
-    // Set only by the VMaaS provisioning path. CaaS volumes are owned
-    // by their CaaS cluster — a Cluster owner type is future work
-    // (OSAC-7318); today this field distinguishes VMaaS volumes only.
-    Owner *VolumeOwner `json:"owner,omitempty"`
+    // Owner: the workload that owns this volume's lifecycle. At most
+    // one owner field may be set; unset means no workload owns the
+    // volume. The owner is assigned by the system at creation and is
+    // immutable afterward — no owner-to-owner moves and no clearing.
+    // CaaS volumes are owned by their CaaS cluster, for which a
+    // dedicated owner arm is future work.
+    ComputeInstance *ComputeInstanceLocalReference `json:"computeInstance,omitempty"`
     // DiskImage references the DiskImage catalog object.
-    // Absent for blank disks and non-VMaaS (CaaS/CSI) volumes.
+    // Absent for blank disks.
     DiskImage *DiskImageReference `json:"diskImage,omitempty"`
-    // Target names where the DataVolume is provisioned. The Volume CR
-    // is self-contained: the Volume controller never consults the
-    // owning ComputeInstance CR.
-    Target *VolumeTarget `json:"target,omitempty"`
 }
 
-// VolumeTarget is the placement provided by the CI controller:
-type VolumeTarget struct {
-    // DiskKey on the owning ComputeInstance ("boot", "disk-1", ...).
-    // +kubebuilder:validation:MinLength=1
-    DiskKey string `json:"diskKey"`
-    // Namespace on the target cluster where the DataVolume is created.
-    // +kubebuilder:validation:MinLength=1
-    Namespace string `json:"namespace"`
-    // DataVolumeName is the deterministic DataVolume name the VM spec
-    // references.
-    // +kubebuilder:validation:MinLength=1
-    DataVolumeName string `json:"dataVolumeName"`
-}
-
-// VolumeOwner is the architect-agreed typed-reference shape:
-type VolumeOwner struct {
-    // +kubebuilder:validation:Enum=ComputeInstance
-    Type VolumeOwnerType `json:"type"`
-    // Reference is the fulfillment record id of the owning entity.
-    // +kubebuilder:validation:MinLength=1
-    Reference string `json:"reference"`
-}
-
-// DiskImageReference identifies a DiskImage catalog object.
-// The Volume controller resolves it via the DiskImages API.
-// Follows the OSAC fullResourceReference standard
-// ({id, name, project, shared}) — copied verbatim from the CI spec.
-type DiskImageReference struct {
-    // ID is the fulfillment record identifier of the DiskImage.
+// ComputeInstanceLocalReference follows the OSAC localReference
+// standard, carried verbatim from the ComputeInstance reference.
+type ComputeInstanceLocalReference struct {
     // +kubebuilder:validation:MinLength=1
     ID string `json:"id"`
-    // Name is the DiskImage name (for observability).
     // +kubebuilder:validation:Optional
     Name string `json:"name,omitempty"`
-    // Project is the DiskImage project (for observability).
+}
+
+// DiskImageReference follows the OSAC fullResourceReference standard
+// ({id, name, project, shared}) — copied verbatim from the CI spec.
+type DiskImageReference struct {
+    // +kubebuilder:validation:MinLength=1
+    ID string `json:"id"`
+    // +kubebuilder:validation:Optional
+    Name string `json:"name,omitempty"`
     // +kubebuilder:validation:Optional
     Project string `json:"project,omitempty"`
-    // Shared marks a shared-tenant DiskImage reference
-    // (carried verbatim from the CI spec; not interpreted by the
-    // Volume controller, which resolves by id).
     // +kubebuilder:validation:Optional
     Shared bool `json:"shared,omitempty"`
 }
 
-// VolumeStatus additions:
+// VolumeStatus additions (Amendment 1):
 type VolumeStatus struct {
     // ... existing Phase, Conditions, ... ...
-    // (No DataVolume reference on status: spec.target carries the
-    // placement from birth, and the Volume controller records observed
-    // state in Phase/Conditions.)
+    // The Volume controller caches the resolved VM namespace here
+    // before creating the DataVolume; the deletion path reads it
+    // from its own status — self-sufficient, no dependency on the
+    // NetworkAttachment or the ComputeInstance CR surviving teardown.
+    // (The exact field shape is the Volume controller story's
+    // contract, OSAC-8040.)
 }
 ```
+
+No `Target` field exists on the CRD spec. The owner arms carry
+presence-stable immutability rules
+(`has(self.X) == has(oldSelf.X)` plus value equality) and an
+at-most-one-owner rule — never adopt, never move between kinds,
+never clear. Only the `compute_instance` arm ships; additional arms
+are added by their owner-kind stories.
 
 New condition type `DataVolumeProvisioned` (true once the DataVolume
 object exists and is adopted by this controller) with reasons such as
@@ -714,7 +730,7 @@ object exists and is adopted by this controller) with reasons such as
 (`osac.openshift.io/volume-datavolume`) holds Volume CR deletion until
 the DataVolume is gone. **The finalizer is scoped to the owned-volume
 branch only** — it is added after the owner dispatch (the controller
-has confirmed `spec.owner` and `spec.target` are set) and is never
+has confirmed an owner arm is set) and is never
 installed on CaaS/CSI volumes (no ComputeInstance owner), which have
 no DataVolume to
 clean up. **The finalizer is persisted before any DataVolume is
@@ -761,13 +777,15 @@ No new RPCs. The Volumes service (`List`, `Get`, `Create`, `Update`,
   rejected with `InvalidArgument` — owner is system-managed.
 - **Private Volume Create (operator path):** accepts `owner`, `source`,
   and `target`; the triple is required for owned volumes. The call is
-  **idempotent**: a request whose deterministic name matches an existing
-  volume with the same owner and the same spec returns the existing
-  record instead of failing (§4.6). A name match with a *different*
-  spec returns `AlreadyExists` naming the conflicting fields — Create
-  never mutates; callers that need a change use a specialized API, not
-  Create. Two concurrent identical requests are arbitrated by the
-  unique name-per-tenant constraint: the loser re-reads and adopts.
+  **create-or-fail** (Amendment 1): a duplicate name returns
+  `AlreadyExists` uniformly for every caller; no caller-based behavior
+  split. Create never mutates. Crash recovery and retries are
+  client-side: the CI controller receives `AlreadyExists`, lists
+  volumes by owner, matches the deterministic name, compares the
+  spec, and adopts on match or fails on mismatch (§4.6). The unique
+  name-per-tenant constraint still guarantees exactly one stored
+  volume for repeated identical requests — the arbitration moved from
+  the server to the caller.
   Create stores the owner reference as data without validating the
   owner's state — resource independence means the Volume API never
   reads the compute_instances table (§4.1, orphan detection).
@@ -812,7 +830,7 @@ show 1–5 disks per instance; volume counts scale linearly with
 instances). The Volume controller adds one remote-cluster watch per
 target cluster for DataVolumes (single target cluster in this deployment
 model) and no other cross-resource reads — placement arrives on the
-Volume CR itself (`spec.target`), so there is no per-reconcile
+Volume CR itself (the status cache), so there is no per-reconcile
 ComputeInstance CR lookup. Fulfillment adds three fields to the JSONB
 blob — no query-path changes. AAP job payloads shrink (no storage-class
 resolution, no DataVolume tasks). No new retention concerns: DataVolumes
@@ -849,14 +867,14 @@ CR (private-registry pull credentials are OSAC-7339's work).
 | DataVolume deletion blocked by PVC-in-use during CI teardown | The Volume controller deletes the DV with foreground propagation; the DV stays Terminating while Kubernetes PVC protection holds its PVC (the consuming virt-launcher pod still mounts the disk); the CI deprovision job halts the VM, terminating the pod, which releases the PVC — this may precede VM-object deletion — and the DV then completes | Volume CR finalizer holds deletion until the DV and its PVC are gone; volume shows `DELETING` for the duration |
 | Target cluster unreachable | Volume controller requeues; volume stays `CREATING`/`DELETING` with message | Existing hub-unreachability handling applies (hub decommission path unchanged) |
 | Orphaned DataVolume (Volume CR deleted out-of-band) | On re-reconcile the controller re-creates the DV with the same name; CDI continues or re-imports | Idempotent by name + annotation |
-| ComputeInstance CR recreated out-of-band (lost and rebuilt with a new generated `vm-*` name) | Existing volumes' `spec.target.data_volume_name` no longer matches the CR-derived name; the CI controller detects the mismatch on its idempotent Create retry | Surfaced as a visible provisioning failure on the CI (`AlreadyExists` naming the conflicting target) — never silent duplicate storage; operator deletes and recreates the CI. A truly stable volume→storage name mapping is OSAC-7318's, deliberately out of scope |
+| ComputeInstance CR recreated out-of-band (lost and rebuilt with a new generated `vm-*` name) | The DataVolume name is derived from the volume's identity, not the CR name, so storage is unaffected; the CI controller's Create retry hits `AlreadyExists` and the client-side adopt resolves the record | Surfaced on the CI if the spec differs on adopt — never silent duplicate storage. A truly stable volume→storage name mapping is OSAC-7318's, deliberately out of scope |
 
 ### Crash safety (replaces the registration claim machine)
 
 OSAC-6037's two-phase registration claim machine
 (NEVER_ATTEMPTED / UNKNOWN / NON_COMMITTED_FAILURE / RESOLVED) is
 **superseded**. The new model is level-triggered reconciliation plus an
-idempotent Create — the database holds "real" change only once no
+deterministic name + client-side adopt — the database holds "real" change only once no
 matter how many times the operator calls [User]:
 
 - **Retry loop (free, from Kubernetes):** the CI controller does not
@@ -864,13 +882,18 @@ matter how many times the operator calls [User]:
   and does what is missing (create missing volumes, wait for DVs,
   launch the job). A crash anywhere simply loses one pass; the next
   pass — event-driven or periodic re-sync — continues.
-- **Idempotent Create (§4.3):** the "lost answer" window — the server
-  committed the record but the controller crashed before reading the
-  response — resolves on retry: same deterministic name + owner + spec
-  → the existing record is returned. Concurrent identical requests are
-  arbitrated by the unique name-per-tenant constraint (loser re-reads
-  and adopts); a spec mismatch returns `AlreadyExists` and never
-  mutates.
+- **Deterministic name + client-side adopt (Amendment 1, supersedes
+  server-side idempotent Create):** the "lost answer" window — the
+  server committed the record but the controller crashed before
+  reading the response — resolves when the CI controller's next pass
+  receives `AlreadyExists`, lists volumes by owner, matches the
+  deterministic name (`ci-<ci-id>-<disk-key>` — the resume token),
+  compares the spec, and adopts on match; a spec mismatch fails the
+  CI naming the conflicting field. Concurrent identical requests are
+  arbitrated by the unique name-per-tenant constraint (the loser
+  adopts). The "exactly one stored volume" invariant is preserved —
+  by the constraint plus the client-side adopt rather than
+  server-side dedup. OSAC-8035 (server-side idempotency) is closed.
 - **Error classification (one rule):** permanent errors
   (`InvalidArgument`, `FailedPrecondition` — e.g. an invalid tier or
   source) stop the retry loop and surface as a failure reason on the
@@ -954,9 +977,9 @@ OSAC-7318 asked to be declared once. The VMaaS branch of the Volume
 controller is a self-contained provisioning strategy behind the same CR;
 if DataVolume creation is later moved behind the `VendorProvisioner`
 interface or an AAP task (§6), the Volume CR contract defined here does
-not change. `spec.target` extends naturally to the add-disk flow (a new
-disk key gets its own deterministic name and Create call) and, for
-standalone volumes, to a target supplied at attach time. The `PENDING`
+not change. The add-disk flow extends naturally (a new disk key
+gets its own deterministic name and Create call) and, for standalone
+volumes, placement resolves at attach time. The `PENDING`
 state introduced here as the initial state of
 every volume extends naturally to the standalone-volume flow, where it
 persists until an attach resolves the target (OSAC-7318) — the state and
@@ -964,17 +987,19 @@ its feedback-driven transition are shared, only the duration differs.
 
 # 5. Interface Changes
 
-## IC-1: Volume public API `spec.owner` field
+## IC-1: Volume public API `spec.owner` field (Amendment 1)
 
 **Requirements:** REQ-1
 
-Volume Get/List responses include `spec.owner`
-(`{type: "COMPUTE_INSTANCE", reference}` — the architect-agreed typed
-reference) for
-VMaaS volumes; absent for
-CaaS/CSI volumes. Public Create/Update requests containing `owner` are
-rejected with `InvalidArgument` ("owner is system-managed"). See §4.3
-for the response schema and §4.2 for the field definition.
+Volume Get/List responses include the set owner arm (for VMaaS
+volumes: `spec.compute_instance`, a `ComputeInstanceLocalReference`
+with id and name) for VMaaS volumes; absent for CaaS/CSI volumes.
+Public Create/Update requests containing any owner arm are rejected
+with `InvalidArgument` ("owner is system-managed"). The owner is an
+inline oneof of `*LocalReference` arms on `VolumeSpec` — only the
+`compute_instance` arm ships; additional owner kinds are added as
+oneof arms by their own stories. See §4.3 for the response schema
+and §4.2 for the field definition.
 
 ## IC-2: Volume lifecycle and failure reasons from DataVolume conditions
 
