@@ -22,7 +22,7 @@ contracts.
 | 2 | Placement data leaves the volume record entirely. The DataVolume name is the volume's own identity, referenced by the CI side from the `Volumes.Create` response — the CI controller computes no storage names. The VM namespace is resolved by the operator's Volume controller through a shared read-only helper (extracted from the CI controller, OSAC-8480), cached once on the Volume CR status before any storage is created. The record carries `disk_key` (which of the owner's disks) and `supplied_hub` (fallback for owner kinds whose hub cannot be calculated). | §4.1 target-location resolution, §4.1 component responsibilities, §4.2 `VolumeTarget`, IC-3 | Storage-team architecture discussion; VMaaS team input on namespace derivation |
 | 3 | The disk image reference is resolved at the volume Create boundary to its canonical form (id or name, tenant-scoped), through the same shared resolver the ComputeInstance flow uses. The stored reference always carries the resolved identifier. | §4.3 (new contract), IC-3 | Review (ygalblum): resolution belongs at the boundary that owns the data |
 | 4 | The private `Volumes.Create` is create-or-fail: a duplicate name returns `AlreadyExists` uniformly for every caller. Crash recovery is client-side — the CI controller adopts via deterministic name + owner query + spec comparison (OSAC-8047's scope). Server-side idempotency is no longer a Volume API contract; OSAC-8035 is closed. The "exactly one stored volume" invariant is preserved by the unique name-per-tenant constraint plus the client-side adopt. | §4.3 idempotency, §4.6 crash safety, IC-8 | Implementation review (separate session) |
-| 5 | Out-of-band Volume CR loss (deleted directly from the hub) is out of scope — the same contract class as direct database manipulation. Recovery is an operational action. | §4.6 (new note) | Storage-team decision |
+| 5 | Out-of-band Volume CR loss (deleted directly from the hub) is out of scope — the same contract class as direct database manipulation. Recovery is automatic while the owner exists (the reconciler recreates the CR and the Volume controller re-resolves the namespace); after the owner is gone, recovery is an operational action. | §4.6 (new note), §4.1 | Storage-team decision |
 | 6 | The originally rejected "Volume controller derives placement from the CI" alternative (§6) is partially revived in modified form: the operator resolves the namespace once via a read-only shared helper and caches it on the Volume CR. This differs from the rejected variant in that the cache makes the deletion path self-sufficient (no per-reconcile foreign reads, no dependency on the CI surviving teardown). | §6 note | Storage-team architecture discussion |
 
 # 1. Overview
@@ -266,8 +266,11 @@ intact by swapping only the DataVolume writer.
 Out of scope (Amendment 1): out-of-band Volume CR loss — deleted
 directly from the hub by an operator — is outside the system's
 contract, the same class as deleting a record row from the database
-directly. Recovery from it is an operational action, not an automated
-mechanism.
+directly. Recovery is automatic while the owner exists (the reconciler
+recreates the CR from the record and the Volume controller re-resolves
+the namespace from the still-live NetworkAttachment); after the owner
+is gone, the namespace cannot be re-derived and recovery is an
+operational action, not an automated mechanism.
 
 ### State mapping [PRD: REQ-4]
 
@@ -901,7 +904,11 @@ matter how many times the operator calls [User]:
   `disk_image` is the canonical resolved form (carrying tenant,
   project, and shared fields the raw request may not have), so a
   literal comparison would report a mismatch for a perfect retry.
-  Concurrent identical requests are
+  The identifier is always present in the comparison input: the
+  ComputeInstance's `spec.disk_image` is resolved to its canonical
+  form at ComputeInstance creation, so the CI controller's Create
+  retry carries the resolved identifier and the comparison reads it
+  directly. Concurrent identical requests are
   arbitrated by the unique name-per-tenant constraint (the loser
   adopts). The "exactly one stored volume" invariant is preserved —
   by the constraint plus the client-side adopt rather than
