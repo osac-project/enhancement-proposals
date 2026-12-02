@@ -52,6 +52,40 @@ A tenant can find an External IP's DNS name from the reservation, even before at
 
 **Keyboard and focus.** Use named, native button and link behaviors. Tab reaches filters, reservation names, copy actions and confirmation controls. Enter activates a link, Enter or Space activates a button, and the domain select uses its standard arrow-key behavior. Opening allocation details moves focus to the heading. Closing details returns focus to the triggering allocation while present. Visible focus and a readable outcome must survive loading, validation and clipboard errors. Verify post-release keyboard continuation in the integrated console as an open evaluation item.
 
+## Prototype screenshots
+
+These screenshots use mock data. They show the five-character project token introduced after evaluation revision 3. Fulfillment assigns the token, and the console displays the full DNS name it receives. [Five-character scope token design](https://github.com/osac-project/enhancement-proposals/blob/7037fea3c9a214c2f107185ac02f0555929e1f52/enhancements/OSAC-6156-externalip-dns/design.md#L114)
+
+### Tenant User · Find a detached reservation
+
+The tenant can copy `payments.ext-k4m7s.access.example.net` before attaching the reservation. **Publication requested** means OSAC submitted the name and address. Resolution from the tenant’s network is still unconfirmed.
+
+![External IPs inventory with payments selected. Its details show Detached, the assigned DNS name, Copy name and Publication requested.](assets/01-detached-reservation.png)
+
+### Tenant User · Use the IPv4 after a name conflict
+
+Another allocation holds the proposed name. The reservation keeps its IPv4 address, and **Copy IP address** gives the tenant a usable alternative.
+
+![Details for payments show Failed and identify the proposed DNS name as held by another allocation. Copy IP address appears beside 192.0.2.24.](assets/02-name-conflict.png)
+
+### Tenant Admin · Read the assigned suffix
+
+Northstar’s assigned suffix `access.example.net` remains visible while naming is disabled. Its login domain sits in a separate card.
+
+![Read-only tenant settings show Disabled and the assigned External IP DNS suffix. The Identity domains card shows the login domain northstar.example.com.](assets/03-tenant-dns-suffix.png)
+
+### Cloud Provider Admin · Review a domain move
+
+Before saving, the provider can compare the current and proposed suffixes and see that lookups may be interrupted while cleanup continues in the former domain.
+
+![Provider settings show a domain-change warning comparing access.example.net with services.example.org above Save changes.](assets/04-domain-change.png)
+
+### Cloud Infrastructure Admin · Trace cleanup after release
+
+After the domain move and release, the admin searches for the former FQDN. The work still identifies allocation `eip-031`. **Awaiting confirmation** means OSAC submitted the withdrawal and has yet to confirm authoritative removal.
+
+![DNS cleanup filtered to the former payments name in access.example.net. The selected work shows former allocation eip-031, desired state Absent and outcome Awaiting confirmation.](assets/05-former-zone-withdrawal.png)
+
 ## Data Annotations
 
 Numbers refer to the component map. References G1–G6 identify dependencies in Feasibility and Phasing. Public contracts named there are proposals at the design revision reviewed during discovery.
@@ -236,6 +270,7 @@ These results came from local fixtures. The four repairs correspond to EVL-1, EV
 
 ## Provenance
 
-Authored: handoff @ ux-design 0.5.0 - 760cf64, workspace main @ 26d4c2b9c
+Authored: revise @ ux-design 0.5.0 - 760cf64, workspace main @ 26d4c2b9c
+Phases: handoff, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"760cf64","source_repo":"26d4c2b9c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":280,"main_ref":"main","phases":["handoff"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"760cf64","source_repo":"26d4c2b9c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":280,"main_ref":"main","phases":["handoff","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
