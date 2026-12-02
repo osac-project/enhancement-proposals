@@ -1,36 +1,33 @@
-# VM Scheduled Operations
-
-**Status:** Draft for review.
+# VM Power Management Scheduling
 
 | Field | Value |
 |---|---|
 | Author(s) | Eran Cohen, with AI assistance |
 | Jira | [OSAC-4333](https://redhat.atlassian.net/browse/OSAC-4333) |
-| Date | 2026-10-26 |
+| Date | 2026-12-02 |
 
 ## Problem Statement
 
-Tenant teams need VMs for known windows such as business hours, batch jobs, and demos. Starting and stopping them manually leads to missed starts, VMs left running after hours, and repeated operational work. Scheduling power-state changes lets teams plan VM availability without relying on someone remembering each operation.
+OSAC lets tenants start and stop existing VMs manually, but provides no built-in scheduling for those changes. Tenant teams need VMs for known windows such as business hours, batch jobs, and demos. Manual operations lead to missed starts, VMs left running after hours, and repeated operational work. Scheduling power-state changes lets teams plan VM availability without relying on someone remembering each operation.
 
 Scheduling has no service charge. Resource metering and billing follow the usual OSAC policies, as for equivalent manual operations.
 
 ## In Scope
 
-- **VMaaS only:** Create, view, update, and cancel schedules for Start or Stop of an existing VM. The underlying scheduling framework is generic, but V1 restricts exposed operations strictly to declarative power state changes (patching `run_strategy`). Exposing other fields requires extensive testing coverage and knowledge about what is actually supported, so additional operations are deferred to future features. Each schedule identifies one VM and one action. A user can create separate Start and Stop schedules for the same VM.
+- **VMaaS only:** Tenants can create, view, update, and cancel recurring Start or Stop schedules for one existing VM. Each schedule identifies one VM and one action; separate Start and Stop schedules may target the same VM.
 - **Timezones:** Recurring schedules use minute-resolution cron expressions. Users can specify an IANA timezone (e.g., `America/New_York`), which handles DST shifts automatically (skipping nonexistent times, executing once on repeated times). Use the first occurrence when a local time repeats. Execution timestamps and underlying execution/audit records remain in UTC; schedule definitions retain the selected IANA timezone. Invalid expressions and timezone names are rejected, and users can see the next scheduled occurrence.
-- **Scheduled changes:** each occurrence requests the selected power state. The scheduler does not continuously enforce a time window. A manual power-state change remains effective until the next scheduled occurrence. For example, manually stopping a VM after its scheduled Start leaves it stopped until its next scheduled Start.
-- **Permissions:** Tenant Users manage their own schedules. Creating or editing a schedule requires the acting user's permission for its VM action. Tenant Admins can inspect and cancel any schedule within their tenant without the schedule owner's VM-action permission. An Admin edit requires the Admin's own VM-action permission, regardless of the owner's current permission. Every occurrence checks the schedule owner's current permissions. An Admin edit retains the owner and records who changed the schedule; it does not transfer execution authority or grant the owner new permissions. Owners can cancel their schedules even after losing permission to operate the VM.
+- **Scheduled changes:** Each occurrence requests the selected power state; schedules do not continuously enforce a window. Manual VM power changes remain available. A manual change made before a scheduled occurrence does not cancel it. A manual change accepted after an occurrence's scheduled time but before it starts takes precedence: the delayed occurrence is `MISSED`, and the manual state remains until a later scheduled occurrence. For example, a manual Stop at 09:59 does not cancel a 10:00 Start; a manual Stop at 10:00:30 prevents an unstarted 10:00 Start from running.
+- **Permissions:** Tenant Users manage their own schedules. Creating or editing a schedule requires the acting user's permission to perform its Start or Stop action, without granting permission to edit unrelated VM settings. Tenant Admins can inspect and cancel any schedule within their tenant without the schedule owner's VM-action permission. An Admin edit requires the Admin's own VM-action permission, regardless of the owner's current permission. Every occurrence checks the schedule owner's current permission for its Start or Stop action. An Admin edit retains the owner and records who changed the schedule; it does not transfer execution authority or grant the owner new permissions. Owners can cancel their schedules even after losing permission to operate the VM.
 - **Execution results:** users can view occurrence status and its reason through the UI or API. `PENDING` means an execution attempt or an accepted VM transition is in progress. `SUCCESS` means the requested power state was observed; a VM already in that state is a successful no-op. `FAILED` means an attempted operation could not complete, including permission denial, a deleted target, an update/transition error, or a documented completion timeout. `MISSED` means the occurrence was skipped without an execution attempt, with its reason shown. Tenant Admins can inspect execution status within their tenant. Active push notifications, including UI alerts, and emails are deferred to V2 as a fast follow; V1 is not blocked on OSAC-75.
 - **Missed or failed occurrences:** an occurrence may begin execution only during its scheduled UTC minute. If it has not started before the next UTC minute begins, record `MISSED` with an expired-deadline reason. After downtime, expired occurrences are recorded as `MISSED` and are not replayed. The deadline governs starting an attempt, not completion of an accepted VM transition, which can remain `PENDING` afterward. Record attempted operations that cannot complete as `FAILED`. Both outcomes leave future occurrences enabled; V1 does not automatically retry failed occurrences or replay missed ones.
-- **Conflicts and ordering:** if opposite actions for the same VM are due in the same scheduled UTC minute, skip both and record `MISSED` with a conflict reason. Check this at execution time before applying either action; V1 does not evaluate future cron intersections at schedule creation or update. Adjacent-minute actions are allowed with no minimum separation. Apply their desired-state changes in scheduled-time order without waiting for the previous VM transition to finish. An unstarted older occurrence is skipped as `MISSED` if its minute has expired or a newer scheduled or manual power-state change has superseded it. For example, an unstarted 10:00 occurrence is `MISSED` once 10:01 begins; only the 10:01 occurrence remains eligible. If an attempted occurrence is superseded while still `PENDING`, record `FAILED` with a superseded reason. No delayed older request may overwrite newer power-state intent.
-- **Reusable scheduling:** the underlying framework schedules generic JSON patches, with V1 exposing only the `run_strategy` power-state changes described above. Scheduled changes use the normal resource authorization and reconciliation path. V1 does not introduce dedicated imperative power-management APIs or restrict unrelated manual VM updates. The detailed patch representation and safe field allowlist are specified in the technical design.
+- **Conflicts and ordering:** If both Start and Stop are due for one VM in the same scheduled UTC minute, every occurrence due for that VM in that minute is skipped and reported as `MISSED` with a conflict reason. For example, one 10:00 Start and one 10:00 Stop are both `MISSED`; two 10:00 Starts and one 10:00 Stop are all `MISSED`. Conflicts are checked when occurrences are due, so overlapping schedules may be created. Adjacent-minute actions are allowed: a 10:00 Start and 10:01 Stop are not a same-minute conflict. An unstarted 10:00 occurrence is `MISSED` when 10:01 begins. A delayed occurrence must not override a newer scheduled or manual power-state change. If a 10:00 Start is still `PENDING` when the 10:01 Stop is due, the Stop proceeds; the Start is `FAILED` as superseded if its requested state has not been observed. A Start already recorded as `SUCCESS` remains successful.
 
 ## Out of Scope
 
-- VM creation and deletion are explicitly excluded from V1. While the scheduler architecture is generic, these operations carry different safety semantics and require separate testing coverage that will be evaluated in future iterations. Creation/provisioning is excluded due to API complexity, and deletion/de-provisioning is deferred to keep this increment focused on power states.
+- VM creation and deletion.
 - Resizing, changing instance types, and scaling of any kind, including time-based and usage-based scaling.
 - Project, tag, owner/user, or other dynamic target selectors; bulk or multi-VM schedules.
-- Scheduling updates to VM fields other than `run_strategy`, arbitrary API execution, and user-supplied patches beyond the V1 allowlist.
+- Scheduled VM changes other than Start or Stop, including Pause, Resume, Restart, arbitrary API execution, and user-defined update payloads.
 - Scheduling for clusters, bare metal, or other services.
 - Rate-based and one-time schedules, and continuous enforcement of power-state windows.
 - Configurable retries and catch-up execution.
@@ -50,7 +47,7 @@ Scheduling has no service charge. Resource metering and billing follow the usual
 
 ## Dependencies
 
-- **[Technical design — OSAC-4337](https://redhat.atlassian.net/browse/OSAC-4337):** the design must specify the scheduled-update handoff, execution authorization, stale-update protection, reconciliation/status mapping, and completion timeout that satisfy the user-visible rules above.
+- **[Technical design — OSAC-4337](https://redhat.atlassian.net/browse/OSAC-4337):** the design must specify a reusable scheduling contract that satisfies the user-visible authorization, ordering, and status rules above, including how to recognize a power-only update without granting permission to edit unrelated VM settings.
 - UX and UI must be delivered through the bootstrap UX/UI Design gates. Completion requires the PRD and technical Design to be merged.
 
 ---
@@ -58,10 +55,10 @@ Scheduling has no service charge. Resource metering and billing follow the usual
 ## Provenance
 
 Authored: commit @ prd 0.11.3 - d9d66a5, workspace main @ 0fe0e4595 (15 behind origin/main)
-Final: respond @ prd 0.11.3 - d9d66a5, workspace main @ a6d3626e5
+Final: respond @ prd 0.11.3 - d9d66a5, workspace main @ 4d968ec85
 
 > Context changed between commit and respond.
 
 > This document's phase history does not include an initial /draft — structure was not verified against the template from origin.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.3","ai_workflows":"d9d66a5","source_repo":"a6d3626e5","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["commit","respond","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":true} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.11.3","ai_workflows":"d9d66a5","source_repo":"4d968ec85","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["commit","respond","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":true} -->
