@@ -67,7 +67,7 @@ Proposed interfaces below use the public REST prefix `/api/fulfillment/v1` and t
 | ID | Interface and behavior | Decision |
 |---|---|---|
 | IC-1 | `DNSPublicationDomains` Create/Get/List/Delete at `/dns_publication_domains`. Immutable entries identify canonical authority/view, zone, suffix and hub publisher reference. | D1, D4, D6 |
-| IC-2 | `TenantDNSSettings` Get/Update at `/tenant_dns_settings/{id}`. Fields are `enabled: bool` and `domain_id: string`. The setting controls ExternalIP naming. Default disabled. Preserve the assigned domain on disable. | D1, D4, D5 |
+| IC-2 | `TenantDNSSettings` Get/Update at `/tenant_dns_settings/{id}`. The provider sets `enabled: bool` and `domain_id: string`. Get also returns the output-only `assigned_suffix: optional string` from the registered domain's `spec.suffix`. Naming defaults to disabled. Disabling retains the assignment and suffix. With no assignment, Get omits the suffix. | D1, D4, D5 |
 | IC-3 | `ExternalIPs` Get/List add output-only `status.dns` with `fqdn`, `state` and `reason`. Allocation state and address retain their existing meanings. | D1–D6 |
 | IC-4 | Fulfillment requests publication or withdrawal. The hub operator reconciles one source per publication lifetime and returns feedback for the work ID and revision. | D1–D6 |
 | IC-5 | Provider-authorized `ExternalIPDNSOperations` Get/List at `/external_ip_dns_operations`. Filter by tenant, zone, FQDN and outcome. Include former domain, allocation ID, reason and observation time. | D4, D5 |
@@ -93,7 +93,8 @@ The existing External IPs table and details page read allocation data independen
 |---|---|---|
 | `status.dns.fqdn` | `ExternalIPStatus.dns.fqdn` | Show the assigned name while waiting or in conflict. |
 | `status.dns.state`, `reason` | `ExternalIPStatus.dns.state`, `reason` | Keep DNS status separate from Allocated and Attached. |
-| Tenant settings / provider diagnostics | IC-2 / IC-5 | Gate actions and reads by permission. |
+| Tenant DNS settings | `enabled`, `assigned_suffix` (IC-2) | The tenant details page and CLI show the assigned suffix, including while disabled and before the first allocation. Show “No domain assigned” when the suffix is absent. |
+| Provider diagnostics | IC-5 | Gate actions and reads by permission. |
 
 The UI consumes generated public bindings through its pinned API baseline. [Existing allocation hook](https://github.com/osac-project/osac/blob/cb8e5da9d/osac-ui/libs/ui-components/src/api/v1/external-ip-data.ts)
 
@@ -146,7 +147,7 @@ Restrict writes to selected Services to the OSAC controller. Where other identit
 
 ### RBAC / Tenancy
 
-Enforce isolation server-side on Get, List and Update. Tenant Users need allocation read permission. Tenant Admins read their tenant's settings. Provider roles receive separate grants for settings, domain administration and diagnostics. Reject unauthorized writes with `PermissionDenied`. Scope lists before filtering. Stamp hub work with `osac.openshift.io/tenant` and `osac.openshift.io/owner-reference` from trusted allocation metadata.
+Enforce isolation server-side on Get, List and Update. Tenant Users need allocation read permission. Tenant Admins need only their own tenant's settings read permission to see its assigned suffix. Provider roles receive separate grants for settings, domain administration and diagnostics. Reject unauthorized writes with `PermissionDenied`. Scope lists before filtering. Stamp hub work with `osac.openshift.io/tenant` and `osac.openshift.io/owner-reference` from trusted allocation metadata.
 
 ### Observability and Monitoring
 
@@ -225,6 +226,6 @@ Provide an isolated Infoblox zone, restricted publisher credentials and a permit
 ## Provenance
 
 Authored: revise @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
-Phases: draft, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, respond, revise
+Phases: draft, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, respond, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->

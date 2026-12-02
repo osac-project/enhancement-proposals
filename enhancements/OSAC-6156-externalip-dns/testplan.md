@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature** — [OSAC-6156](https://redhat.atlassian.net/browse/OSAC-6156). Design task [OSAC-6159](https://redhat.atlassian.net/browse/OSAC-6159).
-- **Total test cases** — 23 executions across 19 scenario IDs. Each domain-move variant, allocation mode and BIND9 handoff timing counts separately.
+- **Total test cases** — 24 executions across 20 scenario IDs. Each domain-move variant, allocation mode and BIND9 handoff timing counts separately.
 - **Planned coverage** — 6 of 6 [PRD decisions](clarifications.md) and 7 of 7 design interfaces (IC-1–IC-7). The PRD uses D1–D6 as its identifiers.
 - **Execution status** — Proposed coverage. The initial deployment qualifies **Infoblox as the record store**, using the latest supported GA Red Hat Operator selected for the release. Record both image digests. No release lab run is claimed here.
 
@@ -21,6 +21,7 @@ Poll for final outcomes within the suite's configured test deadline. Capture las
 |---|---|---|---|
 | TC-D1-01 | Enable publication for one tenant | IC-1, IC-2, IC-3, IC-6, IC-7 | high |
 | TC-D1-02 | Reconcile existing and new eligible allocations | IC-2, IC-3, IC-4 | critical |
+| TC-D1-03 | Disable one tenant while another publishes in a separate zone | IC-1, IC-2, IC-3, IC-4 | critical |
 | TC-D2-01 | Assign stable names across projects and tenants | IC-3, IC-4 | high |
 | TC-D2-02 | Arbitrate simultaneous claims and retry the loser | IC-3, IC-4, IC-6, IC-7 | critical |
 | TC-D3-01 | Publish independently and preserve other records under the same suffix | IC-3, IC-4 | critical |
@@ -54,7 +55,7 @@ Each case names its execution rows below. DEV owns unit, Envtest, component inte
 | BIND · networking DEV | Contract. Source → publisher → authoritative DNS, including replacement ownership (D4, D6, IC-4). | Proposed isolated harness `tests/contract/externalip-dns/`. Proposed repo-root target `make -C tests/contract/externalip-dns test-bind`. Use the [authoritative publication check](#authoritative-publication-check). Requires BIND9, DNS tools, TSIG and allowed AXFR in the test zone. | Real BIND and reconciliation/registry code from the matching operand revision. In-memory Kubernetes source and RFC 2136 provider. No WAPI, shipped Operator deployment, or outside-client network. |
 | VM · networking QE | E2E. Manual reservations, VM reservations, tenant policy, recovery and moves. Covers D1–D6 through the real interfaces in each case. | Extend the complete ordered `tests/e2e/networking/vmaas/test_vmaas_networking.py` suite. From repo root run `uv run pytest -n 0 -x tests/e2e/networking/vmaas/test_vmaas_networking.py`. | Deployed OSAC, Kubernetes, auth, database, VM, real networking manager/AAP and usable IPv4 pool. Use the GA Operator, zone and permitted external client for the [authoritative publication check](#authoritative-publication-check) and outside resolution. No provider mocks. |
 | BM · networking QE | E2E. Standalone bare-metal automatic ExternalIP and release (TC-D1-02, TC-D6-01, IC-3, IC-4). | Extend `tests/e2e/networking/bmaas/test_external_ip_ownership.py`. Its existing test reserves an IP directly. Add a standalone instance with automatic external access and observe the allocation through instance creation and deletion. From repo root run `uv run pytest -n 0 tests/e2e/networking/bmaas/test_external_ip_ownership.py`. | BMaaS/Netris profile, private API and hub access, a free IPv4 /30, and an available bare-metal host. Run real provisioning, AAP, Fulfillment and the configured publisher. For qualification use the [authoritative publication check](#authoritative-publication-check) in the Infoblox lab. |
-| DNS · infrastructure / QE | E2E qualification and independent oracle. Private view, authoritative ownership, outside resolution and release (D3–D6, IC-1, 3–5). | Run the VM/BM commands and lab procedures in the case. For the [authoritative publication check](#authoritative-publication-check), run `dig @<authority> <fqdn> A +norecurse` and query the publisher's prefixed TXT name similarly. From the permitted outside client run `dig <fqdn> A`. | Real Infoblox, private-zone DNS, scoped publisher and authorized test access. Keep negative responses, ownership, view controls and client network in the qualification record. No runtime OSAC DNS query. |
+| DNS · infrastructure / QE | E2E qualification and independent oracle. Two-tenant isolation, private view, authoritative ownership, outside resolution and release (D1, D3–D6, IC-1–5). | Run the VM/BM commands and lab procedures in the case. For the [authoritative publication check](#authoritative-publication-check), run `dig @<authority> <fqdn> A +norecurse` and query the publisher's prefixed TXT name similarly. From the permitted outside client run `dig <fqdn> A`. | Real Infoblox, private-zone DNS, scoped publisher and authorized test access. TC-D1-03 needs two zones and two publishers. Keep negative responses, ownership, view controls and client network in the qualification record. No runtime OSAC DNS query. |
 | UPGRADE · deployment QE | E2E. Existing data, client/server skew and rollback (TC-D4-06, IC-2–5). | Follow the manual release-pair procedure in TC-D4-06 on a disposable installation. Run the two CLI binaries against the indicated API endpoint from the QE host, from any directory. | Real persisted allocations, migrations, hub controllers, publisher and DNS. QE records the baseline and candidate versions and digests before the run. Release artifacts and the lab are outstanding prerequisites. |
 
 The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/INTEGRATION-TESTING.md) defines these tiers. The Infoblox lab, BIND contract target and DNS-specific test selectors are not established CI coverage. Infrastructure/QE own the lab prerequisite under the [design handoff](https://redhat.atlassian.net/browse/OSAC-6159). At decomposition, assign the BIND9 harness to networking development and private Infoblox lab provisioning to infrastructure/QE. Both dedicated tickets are currently unassigned.
@@ -68,7 +69,7 @@ The API examples use the public gRPC package `osac.public.v1` and proto field na
 | Read | Input and assertion |
 |---|---|
 | Allocation | Call `ExternalIPs/Get` with `{"id":"<allocation-id>"}`. Match `object.id` and save `object.status.address` (for example, `192.0.2.43` in an isolated fixture). Within `object.status.dns`, check `fqdn`, `state` and `reason` against the case. For tenant lists, call `ExternalIPs/List` with that identity and compare IDs in `items` across all pages. |
-| Tenant setting | Call `TenantDNSSettings/Get` with the tenant ID. Compare `enabled` and `domain_id` with the values supplied to `TenantDNSSettings/Update` for that ID. |
+| Tenant setting | Call `TenantDNSSettings/Get` with the tenant ID. Compare `enabled` and `domain_id` with the provider's assignment. Expect `assigned_suffix` to equal that domain's registered `spec.suffix`. With no assigned domain, the field is absent. |
 | Provider operation | Call `ExternalIPDNSOperations/Get` with the saved work ID. Match the returned operation's `id`, `allocation_id`, `domain_id`, `zone`, `fqdn` and `revision` to the saved publication. Compare `desired_presence` and `outcome` at the step specified. |
 
 For authoritative cleanup, query the A name and the publisher's ownership TXT name separately with recursion disabled. Each must return an authoritative NXDOMAIN or authoritative NOERROR with no record of the requested type. Capture the server and the last answers. If a required lab vantage point is unavailable, report that assertion as blocked. Incorrect data from a reachable, verified view at the test deadline fails the assertion.
@@ -88,14 +89,15 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 ##### Steps
 
 1. As infrastructure admin call `DNSPublicationDomains/Create` with `{"object":{"spec":{"authority_view_id":"fixture-default","zone":"dns.example.test","suffix":"a.dns.example.test","publisher_ref":"dns-ci"}}}`. Repeat with suffix `b.dns.example.test`. Save both returned IDs. Call `DNSPublicationDomains/Get` with each ID and `DNSPublicationDomains/List` with `{}`. Call `DNSPublicationDomains/Delete` on the unused ID and repeat its Get and the List.
-2. Call `TenantDNSSettings/Get` for A and B. As an authorized provider admin, call `TenantDNSSettings/Update` for A with `domain_id` set to the surviving ID and `enabled=false`, then with `enabled=true`. Compare the settings read after each write with the CLI and console.
+2. Before either tenant has an allocation or assigned domain, read A's settings as its Tenant Admin through the API, CLI and console. As Cloud Provider Admin, set A's `domain_id` to the surviving ID with `enabled=false`. Repeat all three reads as A's Tenant Admin, then enable A and repeat them again. Read B's settings with B's own credentials.
 3. Try the same enablement for B with a well-formed domain ID absent from the inventory. Separately repeat the domain Create with a suffix made of three 55-character labels (all `a`, all `b`, all `c`) followed by `.dns.example.test`. With a 48-character readable label and the 14-character scope label, the A name fits but adding the Operator's 15-character TXT prefix exceeds the DNS wire limit.
 4. On the VM deployment reserve an IPv4 for B, attach it to the test guest and run the suite's external SSH check against the numeric `object.status.address` from `ExternalIPs/Get`. Read that reservation in the deployed console. In Vitest render the same Disabled response from a fixture.
 
 ##### Expected Results
 
 - Each domain Get returns its own `object.id` and submitted `object.spec`. List includes both in `items`. After deletion, Get for the unused ID returns `NotFound` and only the surviving ID of the pair appears in List.
-- Both tenants start disabled. A retains the surviving `domain_id` across both updates and ends enabled. B's update fails and a fresh Get still shows B disabled. The oversized ownership name causes Create to return `InvalidArgument`.
+- Initially Get omits `assigned_suffix` and the CLI and console show “No domain assigned” for A. While A is assigned but disabled, Get returns `enabled=false` and `assigned_suffix="a.dns.example.test"` (or the registered lab suffix). The CLI and console show that same suffix. Enabling changes only the enablement value among those settings.
+- B's update fails. A fresh Get still shows B disabled with no assigned suffix. The oversized ownership name causes Create to return `InvalidArgument`.
 - The guest answers at the reserved IPv4 with the expected SSH host key. The deployed console shows Disabled on that allocation. The unit fixture renders the same label.
 
 #### TC-D1-02: Reconcile existing and new eligible allocations
@@ -115,6 +117,26 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 
 - Both address classes use the chosen suffix. Eligible allocations from before and after enablement receive their own names. Automatic names start with the workload name.
 - The cluster endpoint and system NAT allocation receive no ExternalIP publication Service. Compare cluster endpoint names and addresses with their original values.
+
+#### TC-D1-03: Disable one tenant while another publishes in a separate zone
+
+| Interface Change | Priority | Automation |
+|---|---|---|
+| IC-1, IC-2, IC-3, IC-4 | critical | automated |
+
+**Execution:** VM, DNS. **Preconditions:** Use two test tenants on the same deployment and two distinct authoritative zones in the supported view. Register one domain per zone with a different GA publisher, Service selector and TXT owner ID. Scope each publisher's credentials to its own zone. Give the QE runner authoritative query access to both zones. Start both tenants disabled and create one detached reservation named `build-07` in each.
+
+##### Steps
+
+1. As Cloud Provider Admin, call `TenantDNSSettings/Update` for each tenant with its own registered `domain_id` and `enabled=true`. Keep both enabled. Save each reservation's FQDN and IPv4 from `ExternalIPs/Get`. On the hub, record the namespace/name of the Service selected by its assigned publisher.
+2. Query each name in its assigned zone until its authoritative A and ownership TXT match that tenant's IPv4, publisher and Service. Save both answers for B before proceeding.
+3. Set `enabled=false` for A alone, keeping A's `domain_id`. Poll A's authoritative A and TXT for cleanup. Query B's A and TXT alongside each poll and after B's next publisher reconciliation following A's cleanup. Read both tenants' settings and allocations again.
+
+##### Expected Results
+
+- With both tenants enabled, each FQDN ends in its assigned suffix and each authoritative A contains exactly its reservation's IPv4. Each TXT identifies that zone's publisher and that allocation's Service.
+- A's A and TXT pass the authoritative cleanup check by the deadline. A's settings still return its assigned suffix, and its reservation retains its ID and IPv4.
+- B remains enabled with its original suffix, FQDN and IPv4. At every sample, B's A set and ownership TXT match the saved answers. A missing record, changed IPv4 or changed ownership in B fails isolation.
 
 ### D2 — Stable names and first claim
 
@@ -243,12 +265,12 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 
 ##### Steps
 
-1. Change the domain under the same tenant settings. Retain the old publisher's access. Wait for reconciliation and authoritative cleanup.
+1. Change the domain under the same tenant settings. As its Tenant Admin, call `TenantDNSSettings/Get` and compare `assigned_suffix` with the destination registration. Retain the old publisher's access. Wait for reconciliation and authoritative cleanup.
 2. Compare allocation and attachment IDs, query the old and new names at authority, and query the new name from the permitted outside client.
 
 ##### Expected Results
 
-- The new FQDN resolves to the original IP. Old owned A/TXT records disappear. Control records and attachment IDs remain unchanged.
+- The settings return the destination suffix. The new FQDN resolves to the original IP. Old owned A/TXT records disappear. Control records and attachment IDs remain unchanged.
 
 | Variation | Additional action or expected outcome |
 |---|---|
@@ -326,13 +348,14 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 
 ##### Steps
 
-1. As A's Tenant Admin, call `TenantDNSSettings/Get` before A's first allocation and while disabled. Use B's known IDs in `TenantDNSSettings/Get` and `ExternalIPs/Get`. Call `ExternalIPs/List` as A and check for B's allocation ID across all pages.
+1. Use A's Tenant Admin credentials with tenant settings and allocation read access and no provider domain inventory grant. Before A's first allocation, read its assigned suffix through the API, CLI and console while disabled. Use B's known IDs in `TenantDNSSettings/Get` and `ExternalIPs/Get`. Check for B's allocation across all pages of `ExternalIPs/List` as A.
 2. In the API suite, try to update DNS settings as Tenant Admin, submit output-only DNS status, and list provider diagnostics as Tenant User. Repeat the authorized reads and writes through the CLI.
-3. In Vitest, check which controls render for each role fixture. In Playwright, sign in as each real role. Open the settings and diagnostics views directly and apply the tenant filters. Verify the permitted reads and updates and check that denied access exposes no other tenant's data.
+3. As a Cloud Provider Admin authorized to edit A's settings, attempt to override `assigned_suffix` while keeping A's original `domain_id`. Read A's settings again.
+4. In Vitest, check which controls render for each role fixture. In Playwright, sign in as each real role. Open the settings and diagnostics views directly and apply the tenant filters. Verify the permitted reads and updates and check that denied access exposes no other tenant's data.
 
 ##### Expected Results
 
-- Tenant Admin can read the owned tenant's assigned domain while disabled. Provider-authorized writes succeed. Unauthorized writes return PermissionDenied. Clients cannot set observed DNS status.
+- A's Tenant Admin sees its registered suffix even without a domain inventory grant. Reads using B's ID disclose no B settings or assigned suffix. After the attempted suffix override, Get still returns the suffix of A's original registration. Provider-authorized assignment changes succeed. Unauthorized writes return PermissionDenied. Clients cannot set observed DNS status.
 - Tenant-facing lists and views disclose no foreign allocations, settings, backend errors or cleanup. Provider actions and filters match the granted scope.
 
 #### TC-D5-02: Distinguish submission from publisher health and confirmation
@@ -472,7 +495,7 @@ Qualification requires both rows from the same run and the correct marker in eve
 
 ### Requirement Coverage Gaps
 
-All six decisions have planned test cases. TC-D5-02/03 check the approved 0.6 submission status against both successful DNS publication and provider-side failures. TC-D6-01 requires independent DNS evidence for each allocation mode. Per-record publisher results and runtime drift reporting remain future coverage once a supported release exposes them.
+All six decisions have planned test cases. TC-D1-03 requires two provisioned zones and publishers to verify tenant isolation on disablement. That deployed check is pending. TC-D5-02/03 check the approved 0.6 submission status against both successful DNS publication and provider-side failures. TC-D6-01 requires independent DNS evidence for each allocation mode. Per-record publisher results and runtime drift reporting remain future coverage once a supported release exposes them.
 
 D4's manual Infoblox case measures final ownership after delayed cleanup. In the local BIND9 experiment, the pinned publisher transferred ownership when it reconciled the withdrawal first. With only the replacement visible at its next pass, three reconciliations retained the retired Service in the TXT and the correct IPv4 in the A record. That timing did not meet the handoff criterion. The deployed Infoblox result is still outstanding. [Publisher update decision](https://github.com/openshift/external-dns/blob/dcf21fb2300736122b156d0977d34cf4ec7f9779/plan/plan.go#L219-L229)
 
@@ -484,12 +507,12 @@ All seven proposed interfaces have planned cases. Source selection has local BIN
 
 | Metric | Count |
 |---|---:|
-| Total test cases | 23 |
-| Critical | 15 |
+| Total test cases | 24 |
+| Critical | 16 |
 | High | 8 |
 | Medium | 0 |
 | Low | 0 |
-| Automated | 15 |
+| Automated | 16 |
 | Manual | 8 |
 | Requirements with planned test cases | 6 / 6 |
 | Interface changes with planned test cases | 7 / 7 |
