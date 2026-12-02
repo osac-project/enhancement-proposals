@@ -57,7 +57,7 @@ Fulfillment verifies each delegated request at the public API and passes the ver
 | IC-2 · CLI | `--as-tenant A` applies to this invocation, including lookups and `can-i`. Show A on stderr; preserve structured stdout, saved defaults and ordinary `osac tenant` / `--tenant` behavior. | Choose tenant; switch correctly |
 | IC-3 · Provider UI (later) | Show the tenant on pages and confirmations. On switch, clear the old view and fetch fresh data and permissions. | Choose tenant; switch correctly |
 | IC-4 · Audit | Reuse `AuditRecords.List` for separate provider and tenant views. | Keep identity and audit |
-| IC-5 · Account use | Administrative setup creates or reuses the tenant’s support account. Manage explicit `spec.account_use` grants through the ordinary RoleBindings API, not the delegated read endpoint. | Grant/revoke access |
+| IC-5 · Account use | Extend `ServiceAccounts.Create` with an opt-in support-account setup flag and `RoleBindingSpec` with `account_use`. Both use the ordinary management API, not the delegated read endpoint. | Grant/revoke access |
 
 **One CLI command, two grants.** On first setup, a grantor can request both bindings in one administrative CLI command. The CLI creates the account if needed, waits until it is ready, then calls `RoleBindings.Create` for each explicitly requested grant that is missing. These are separate grants, not separate approvals; no combined API endpoint is needed. Requesting only a use grant must not change the shared account’s role bindings.
 
@@ -86,7 +86,11 @@ Require a validated human token with a group assigned by the trusted provider Id
 
 ### RBAC / Tenancy
 
-**Support account setup.** Fulfillment serializes setup per tenant. It reuses the recorded support account ID or, if none exists, creates the account with the grantor’s ordinary `ServiceAccounts.Create` permission in that tenant and records the returned ID. The [existing controller provisions it asynchronously](https://github.com/osac-project/osac/blob/a87c18b099b9a1ee48216fc13336bf229083a341/proto/public/osac/public/v1/service_accounts_service.proto#L104-L110). Check `ServiceAccounts.Get` for `READY` before writing either grant. If provisioning fails, stop without granting access. Never adopt an account by name alone or transfer old grants to a replacement ID.
+**Support account setup.** Add a proposed request flag, `ensure_tenant_support` (default false), to the existing `ServiceAccounts.Create` RPC. Without it, Create is unchanged. With it, Fulfillment checks the grantor’s ordinary Create permission in the target tenant, locks the tenant row, and reuses the recorded support account ID if present. Otherwise it inserts the account and its tenant-to-account-ID mapping in the [same database transaction](https://github.com/osac-project/osac/blob/fac8a057fadae27325610e81e6555b0dab0146a3/fulfillment-service/docs/CODEWALK.md#transactions-why-the-interceptor-commits-so-late-and-what-it-buys-us), with one mapping per tenant.
+
+A crash before commit leaves neither row. If the reply is lost after commit, a retry returns the original ID, even after a restart. An unrelated account with the requested name is a conflict (`AlreadyExists`), not a match.
+
+The [existing controller provisions the committed account asynchronously](https://github.com/osac-project/osac/blob/a87c18b099b9a1ee48216fc13336bf229083a341/proto/public/osac/public/v1/service_accounts_service.proto#L104-L110). Wait for `ServiceAccounts.Get` to report `READY` before writing either grant. If provisioning fails, stop without granting access. Never transfer old grants to a replacement ID.
 
 #### API example: let one admin list VMs in project Blue
 
@@ -94,10 +98,10 @@ These are gRPC JSON requests with shortened IDs and response excerpts. On first 
 
 | Call | Request | Response |
 |---|---|---|
-| `ServiceAccounts.Create` | `{"object":{"metadata":{"tenant":"tenant-a","name":"provider-support"}}}` | `{"object":{"id":"sa-17"}}` |
+| `ServiceAccounts.Create` (proposed setup flag) | `{"object":{"metadata":{"tenant":"tenant-a","name":"provider-support"}},"ensureTenantSupport":true}` | `{"object":{"id":"sa-17"}}` (same ID on retry) |
 | `ServiceAccounts.Get` | `{"id":"sa-17"}` | Once provisioned: `{"object":{"id":"sa-17","status":{"state":"SERVICE_ACCOUNT_STATE_READY"}}}` |
 
-If neither grant exists, the grantor makes two `RoleBindings.Create` calls. The first says **who may use the account and where**: `provider-42` may use it in Blue (`project-8`). This binding form is **proposed**, not supported today:
+If neither grant exists, the grantor calls the [existing `RoleBindings.Create` RPC](https://github.com/osac-project/osac/blob/fac8a057fadae27325610e81e6555b0dab0146a3/proto/public/osac/public/v1/role_bindings_service.proto#L144-L151) twice. The first call uses a **proposed field**, `spec.accountUse`, to grant `provider-42` use of the account in Blue (`project-8`). This field, not the RPC, is missing from today’s API:
 
 ```json
 {"object": {
@@ -202,8 +206,8 @@ Reuse Fulfillment, the gateway, the UI proxy and the OSAC-63 audit pipeline. No 
 ## Provenance
 
 Authored: draft @ design 0.15.0 - 760cf64, workspace codex/OSAC-7125-design @ 46531b8c4
-Final: revise @ design 0.15.0 - 760cf64, workspace codex/osac-7125-delegated-vm-api-cli @ bbb95f1ec (dirty)
+Final: respond @ design 0.15.0 - 760cf64, workspace codex/osac-7125-delegated-vm-api-cli @ bbb95f1ec (dirty)
 
-> Context changed between draft and revise.
+> Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"bbb95f1ec (dirty)","source_repo_branch":"codex/osac-7125-delegated-vm-api-cli","commits_behind_main":0,"commits_ahead_main":407,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"bbb95f1ec (dirty)","source_repo_branch":"codex/osac-7125-delegated-vm-api-cli","commits_behind_main":0,"commits_ahead_main":407,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

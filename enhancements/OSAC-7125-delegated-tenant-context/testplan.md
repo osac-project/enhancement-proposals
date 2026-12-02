@@ -142,11 +142,12 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 | IC-5 | critical | automated |
 
 **Steps:**
-1. Start with a new tenant, a VM in Blue and no support account or grants. As P, select the tenant and request VM List. As the grantor, inspect accounts and bindings.
-2. In the component fixture, hold the account provisioner while two authorized setup requests run concurrently. Inspect bindings while the account is pending. Release the provisioner and inspect again at `READY`. Repeat setup and VM List without creating any grants.
-3. Explicitly bind VM List to the account and retry List as P. Then grant P use of that account in Blue and retry with the same login.
+1. Start with a new tenant, a VM in Blue and no support account or grants. As P, select the tenant and request VM List. As the grantor, inspect accounts and bindings. In a separate control tenant, create an ordinary account named `provider-support` without the setup flag, then request support-account setup there.
+2. In the component fixture, fail the setup transaction after inserting the account but before recording its ID. Check both tables from a new transaction, then clear the fault.
+3. In the new tenant, hold the account provisioner and issue two authorized setup requests concurrently. Drop the creator’s response after commit; save the ID from the other request. Restart Fulfillment against the same database and retry setup. Inspect accounts and bindings while pending. Release the provisioner, wait for `READY`, inspect again and retry VM List as P.
+4. Explicitly bind VM List to the account and retry List as P. Then grant P use of that account in Blue and retry with the same login.
 
-**Expected:** Selecting the tenant and requesting List create nothing. Setup creates one tenant-owned account; both requests and the retry return the same ID. Neither provisioning nor setup creates a binding. List is denied with no grants and with only the account’s VM role; after P receives the use grant, List returns only Blue’s VM.
+**Expected:** Selecting the tenant and requesting List create nothing. Control-tenant setup returns `AlreadyExists` without adopting its ordinary account. In the new tenant, the failed transaction leaves no account or mapping. After commit there is one support account and one mapping; the retry after restart returns the saved ID. Neither provisioning nor setup creates a binding. List is denied with no grants and with only the account’s VM role; after P receives the use grant, List returns only Blue’s VM.
 
 ### FR-3: Enforce permissions
 
