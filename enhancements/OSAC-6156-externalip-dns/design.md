@@ -111,11 +111,11 @@ The UI consumes generated public bindings through its pinned API baseline. [Exis
 
 **Assign the name.** Use the immutable reservation name or the trusted owning VM or bare-metal instance name. Persist it before its owner disappears. Backfill existing allocations from stored creator, owner and project metadata. Exclude system NAT reservations and automatic cluster endpoints. Leave ambiguous legacy origins visible to administrators for investigation.
 
-Use `<readable>.ext-<scope>.<suffix>`. On first use, Fulfillment generates a random, DNS-safe token of ten lowercase base32 characters and persists it against the tenant and full project path. PostgreSQL enforces uniqueness on the tenant/path pair and separately on the token. Concurrent assignments for one pair use the winning row. A token collision with another pair retries generation. Thus `build-07.ext-k4m7s2vd3a.apps.example.com` and `payments.ext-k4m7s2vd3a.apps.example.com` can belong to the same project. The provider selects the registered suffix. OSAC 0.6 assigns the `ext-<scope>` label automatically.
+Use `<readable>.ext-<scope>.<suffix>`. On first use, Fulfillment generates five random lowercase base32 characters and stores the token for the tenant and full project path. Five characters give 33,554,432 possible tokens. PostgreSQL enforces uniqueness on the tenant/path pair and separately on the token. Concurrent assignments for one pair reuse the winning row. If another pair already has the candidate token, Fulfillment draws again before assigning any name. Every reservation in the pair reuses the stored token. For example, `build-07.ext-k4m7s.access.example.com` and `payments.ext-k4m7s.access.example.com` share a project. The provider selects the registered suffix. OSAC 0.6 assigns the `ext-<scope>` label automatically.
 
 Because OSAC stores the tenant/project identity separately from the DNS label, a future release could let the Cloud Provider Admin choose a vanity subdomain under the registered suffix. Each publication saves its assigned FQDN for the entire lifetime of that work. A later change to a naming policy can use the domain-move procedure to publish a new name and withdraw the saved one.
 
-For readable labels over 48 characters, take the first 37 characters and trim trailing hyphens. Append a hyphen and the first ten lowercase hexadecimal digits of SHA-256 over the full original resource name in UTF-8. Validate the complete ownership TXT name against DNS wire limits. Keep the original resource name.
+The 48-character limit applies to the readable first label. The Operator prepends `external-dns-a-` to that label for its ownership TXT record, bringing a 48-character label to the DNS limit of 63. For longer resource names, take the first 37 characters and trim trailing hyphens. Append a hyphen and the first ten lowercase hexadecimal digits of SHA-256 over the full original resource name in UTF-8. Keep the original resource name. At domain registration, validate that the complete ownership TXT name fits the DNS wire limit with a 48-character readable label and the nine-character project label. [Operator naming limits](https://github.com/openshift/external-dns-operator/blob/e04ebcb341cd0c4bb47e30b657cf2979846e0e9f/README.md#length-of-the-domain-name)
 
 **Request publication.** ExternalIP reconciliation determines eligibility, formats the FQDN, and supplies the reserved IPv4 and immutable owner reference. Fulfillment validates the name against the registered domain, acquires the private `DNSNameClaim`, and projects one `DNSPublication` to the hub per work ID. The publication controller consumes the supplied FQDN and address and reports the observed revision and source outcome. Fulfillment uses the saved owner to route the result to the allocation.
 
@@ -229,7 +229,9 @@ Provide an isolated Infoblox zone, restricted publisher credentials and a permit
 
 ## Provenance
 
-Authored: revise @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
-Phases: draft, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, respond, revise, revise, revise
+Authored: draft @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
+Final: revise @ design 0.15.0 - 760cf64, workspace main @ 26d4c2b9c
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+> Context changed between draft and revise.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"26d4c2b9c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":280,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

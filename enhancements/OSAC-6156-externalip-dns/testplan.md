@@ -91,14 +91,14 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 1. As infrastructure admin call `DNSPublicationDomains/Create` with `{"object":{"spec":{"authority_view_id":"fixture-default","zone":"dns.example.test","suffix":"a.dns.example.test","publisher_ref":"dns-ci"}}}`. Repeat with suffix `b.dns.example.test`. Save both returned IDs. Call `DNSPublicationDomains/Get` with each ID and `DNSPublicationDomains/List` with `{}`. Call `DNSPublicationDomains/Delete` on the unused ID and repeat its Get and the List.
 2. Before either tenant has an allocation or assigned domain, read A's settings as its Tenant Admin through the API, CLI and console. As Cloud Provider Admin, set A's `spec.external_ip.domain_id` to the surviving ID with `spec.external_ip.enabled=false`. Repeat all three reads as A's Tenant Admin. Enable A with a gRPC update masked to `spec.external_ip.enabled` only. Include the deleted domain ID in the submitted object, outside the mask. Repeat all three reads and read B with B's credentials.
    In the API suite, send a maskless gRPC update containing only an explicit false for `spec.external_ip.enabled`. Read A again.
-3. Try the same enablement for B with a well-formed domain ID absent from the inventory. Separately repeat the domain Create with a suffix made of three 55-character labels (all `a`, all `b`, all `c`) followed by `.dns.example.test`. With a 48-character readable label and the 14-character scope label, the A name fits but adding the Operator's 15-character TXT prefix exceeds the DNS wire limit.
+3. Try the same enablement for B with a well-formed domain ID absent from the inventory. In the API fixture, call domain Create with a suffix of 55 `a` characters, 55 `b` characters and 50 `c` characters in three labels followed by `.dns.example.test`. Repeat with one more `c`. Use a 48-character readable label and the nine-character project label when checking the maximum ownership TXT name.
 4. On the VM deployment reserve an IPv4 for B, attach it to the test guest and run the suite's external SSH check against the numeric `object.status.address` from `ExternalIPs/Get`. Read that reservation in the deployed console. In Vitest render the same Disabled response from a fixture.
 
 ##### Expected Results
 
 - Each domain Get returns its own `object.id` and submitted `object.spec`. List includes both in `items`. After deletion, Get for the unused ID returns `NotFound` and only the surviving ID of the pair appears in List.
 - Initially Get omits `status.external_ip.assigned_suffix` and the CLI and console show “No domain assigned” for A. Once assigned, Get returns the surviving domain ID and its suffix (`a.dns.example.test` in the fixture). The CLI and console label the fields “External IP DNS naming” and “External IP DNS suffix”. The masked update enables A despite the stale ID in its input. The maskless update disables A. After each update the saved domain ID and suffix still match the surviving registration.
-- B's update fails. A fresh Get still shows B disabled with no assigned suffix. The oversized ownership name causes Create to return `InvalidArgument`.
+- B's update fails. A fresh Get still shows B disabled with no assigned suffix. Domain Create accepts the 50-`c` suffix (255 bytes on the wire for the ownership TXT name) and returns `InvalidArgument` for the 51-`c` suffix (256 bytes). The A name fits in both cases.
 - The guest answers at the reserved IPv4 with the expected SSH host key. The deployed console shows Disabled on that allocation. The unit fixture renders the same label.
 
 #### TC-D1-02: Reconcile existing and new eligible allocations
@@ -156,7 +156,7 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 
 ##### Expected Results
 
-- The two reservations in one tenant/project share a single persisted token and middle label. Different tenants and full project paths receive distinct tokens, including after the forced token collision and restart. The discriminator omits literal tenant/project names. The readable part of a short name is unchanged.
+- The middle label matches `^ext-[a-z2-7]{5}$` and omits literal tenant and project names. The two reservations in one tenant/project share the same persisted token before and after restart. A forced collision leaves the existing scope’s token intact and assigns a different token to the new scope. Different tenants and full project paths receive distinct tokens. The readable part of a short name is unchanged.
 - For the original 63-character `name`, `hashlib.sha256(name.encode("utf-8")).hexdigest()[:10]` returns `8e77a94eaf`. This suffix shortens the readable label. The tenant/project scope token is stored separately. The first label is exactly `payments-ledger-eu-west-build-000001-8e77a94eaf` before and after restart. The complete TXT name fits the DNS wire limit. The stored resource name still equals the original 63-character input.
 
 #### TC-D2-02: Arbitrate simultaneous claims and retry the loser
