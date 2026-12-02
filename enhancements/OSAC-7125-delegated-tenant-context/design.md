@@ -3,7 +3,7 @@ title: delegated-tenant-context
 authors:
   - danielerez@gmail.com
 creation-date: 2026-11-24
-last-updated: 2026-12-01
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7125
 prd:
@@ -32,7 +32,9 @@ A client-side tenant filter can narrow a list, but it cannot protect a direct re
 
 ### Non-Goals
 
-No tenant-user impersonation, service-account credential sharing, new admin tiers or changes to recovery access. New VM operations, a permission-discovery API, a new audit viewer and the full OSAC-6837 sign-in workflow are outside this feature.
+Admins do not act as individual tenant users or use a service account’s credentials. They keep their own login and use only the [permissions granted through the tenant’s service account](#service-account-impersonation-at-request-time) for a delegated request.
+
+New admin tiers, changes to recovery access, new VM operations, a permission-discovery API, a new audit viewer and the full OSAC-6837 sign-in workflow are outside this feature.
 
 ## Proposal
 
@@ -107,7 +109,9 @@ With the same login, the admin can now list only Blue’s VMs in A; Get is still
 - Require a trusted provider issuer and nonempty subject; never look up the human by email or tenant-local User. Require an active, provisioned account and a nonempty list of live project IDs, all in the binding’s tenant. Reject wildcards, unknown IDs, mixed binding forms and changes of tenant, identity, account or binding form (`InvalidArgument`). Replace rather than retarget a grant.
 - A tenant or provider grantor needs binding-management authority over the affected scope to grant, edit or revoke use. On grant or scope change, apply the [assignment ceiling](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-3058-configurable-named-roles/design.md): the grantor must be able to delegate the account’s permissions in every named project, or the write is denied (`PermissionDenied`). Use alone grants no management rights. Restrict account-use Get/List, including filters and counts, to authorized grant administrators. No second approval is needed.
 
-**At request time.** Match the validated token’s `iss` and `sub` and the selected tenant against live use grants. Require exactly one distinct active, provisioned account ID; a replacement with the same name does not match. Combine only this identity’s project IDs for that account. Resolve live IDs to exact project paths in the tenant and intersect them with existing resource restrictions. Do not inherit the account’s [normal all-project visibility](https://github.com/osac-project/osac/blob/a87c18b099b9a1ee48216fc13336bf229083a341/fulfillment-service/internal/auth/default_tenancy_logic.go#L111-L121) or implicitly include the default project. No live scope means deny.
+#### Service-account impersonation at request time
+
+Match the validated token’s `iss` and `sub` and the selected tenant against live use grants. Require exactly one distinct active, provisioned account ID; a replacement with the same name does not match. Combine only this identity’s project IDs for that account. Resolve live IDs to exact project paths in the tenant and intersect them with existing resource restrictions. Do not inherit the account’s [normal all-project visibility](https://github.com/osac-project/osac/blob/a87c18b099b9a1ee48216fc13336bf229083a341/fulfillment-service/internal/auth/default_tenancy_logic.go#L111-L121) or implicitly include the default project. No live scope means deny.
 
 Check the account’s [current role grants](https://github.com/osac-project/osac/blob/a87c18b099b9a1ee48216fc13336bf229083a341/fulfillment-service/internal/authz/resolver.go#L75-L91) for the requested VM method. Never add the human’s ordinary permissions. Access reviews preview this same decision; `allowed=false` is valid, and a positive preview never authorizes a later read.
 
@@ -182,4 +186,4 @@ Final: revise @ design 0.15.0 - 760cf64, workspace codex/osac-7125-delegated-vm-
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"bbb95f1ec (dirty)","source_repo_branch":"codex/osac-7125-delegated-vm-api-cli","commits_behind_main":0,"commits_ahead_main":407,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"bbb95f1ec (dirty)","source_repo_branch":"codex/osac-7125-delegated-vm-api-cli","commits_behind_main":0,"commits_ahead_main":407,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
