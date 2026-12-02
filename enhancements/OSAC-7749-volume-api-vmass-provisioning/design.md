@@ -614,23 +614,22 @@ Validation rules (protovalidate, not duplicated in Go):
   referenced DiskImage, not carried on the Volume.
 - The private volumes server rejects `owner` on public Create/Update
   paths with `InvalidArgument` ("owner is system-managed"), matching the
-  treatment of other system-managed fields. `disk_image` and `target` are
-  accepted only on the private (system) path.
-- The operator's create path requires `owner`, `disk_image` (for boot
-  disks), and `target` together — a VMaaS boot-disk volume is created
-  with exactly one owner, a known image, and a known placement
-  [PRD: REQ-1] [User].
+  treatment of other system-managed fields. `disk_image`, `disk_key`, and
+  `supplied_hub` are accepted only on the private (system) path.
+- The operator's create path requires the owner arm and `disk_key`
+  for owned volumes, and `disk_image` for boot disks — a VMaaS
+  boot-disk volume is created with exactly one owner, a known image,
+  and a known disk [PRD: REQ-1] [User] (Amendment 1).
 - Owned volumes are created without the vendor-path topology
   placeholder — the DataVolume branch handles placement through the
   target cluster's scheduler; vendor-side topology constraints do not
   apply to the DataVolume path.
 
 `owner` is a public field (visible in volume get/list within the
-tenant — the PRD's ownership-visibility story); `source` and `target`
-are private. The public Create path for standalone volumes
-(OSAC-7318) will extend `owner` semantics; the field is a typed
-reference (`type` + `reference`), the shape agreed with the architecture
-team [User] — new owner types are additive enum values, and an
+tenant — the PRD's ownership-visibility story); `disk_image`,
+`disk_key`, and `supplied_hub` are private (Amendment 1). The owner
+is an inline oneof of `*LocalReference` arms — additional owner
+kinds are added as oneof arms by their own stories, and an
 attachment representation can be added alongside it later without
 reshaping the field [Research: Domain 2].
 
@@ -1218,7 +1217,7 @@ volume-provisioning reasons (`WaitingForDataVolume`,
 
 # 8. Impact and Compatibility
 
-- **Additive proto changes** (new `VolumeSpec.owner`/`source`/`target`):
+- **Additive proto changes** (new `VolumeSpec.owner`/`disk_image`/`disk_key`/`supplied_hub`):
   non-breaking for existing clients; the
   CSI driver's CreateVolume flow (no ComputeInstance owner) is
   unaffected. Regenerate
