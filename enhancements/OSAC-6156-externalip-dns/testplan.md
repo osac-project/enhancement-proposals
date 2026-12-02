@@ -4,7 +4,7 @@
 
 - **Feature** — [OSAC-6156](https://redhat.atlassian.net/browse/OSAC-6156). Design task [OSAC-6159](https://redhat.atlassian.net/browse/OSAC-6159).
 - **Total test cases** — 23 executions across 19 scenario IDs. Each domain-move variant, allocation mode and BIND9 handoff timing counts separately.
-- **Planned coverage** — 6 of 6 [PRD decisions](https://github.com/osac-project/enhancement-proposals/blob/34cb0be9ece889b93227033bb6f02c462fe83ca9/enhancements/OSAC-6156-externalip-dns/clarifications.md) and 7 of 7 design interfaces (IC-1–IC-7). The PRD uses D1–D6 as its identifiers.
+- **Planned coverage** — 6 of 6 [PRD decisions](clarifications.md) and 7 of 7 design interfaces (IC-1–IC-7). The PRD uses D1–D6 as its identifiers.
 - **Execution status** — Proposed coverage. The initial deployment qualifies **Infoblox as the record store**, using the latest supported GA Red Hat Operator selected for the release. Record both image digests. No release lab run is claimed here.
 
 ### Authoritative publication check
@@ -33,7 +33,7 @@ Poll for final outcomes within the suite's configured test deadline. Capture las
 | TC-D4-06 | Upgrade with existing reservations and drain before rollback | IC-2, IC-3, IC-4, IC-5 | high |
 | TC-D5-01 | Enforce tenant and provider reads and writes | IC-2, IC-3, IC-5, IC-6, IC-7 | critical |
 | TC-D5-02 | Distinguish submission from publisher health and confirmation | IC-3, IC-4, IC-5, IC-6, IC-7 | critical |
-| TC-D5-03 | Detect foreign ownership and withdraw stale Published | IC-3, IC-4, IC-5, IC-6, IC-7 | critical |
+| TC-D5-03 | Preserve foreign ownership and show the submitted request | IC-3, IC-4, IC-5, IC-6, IC-7 | critical |
 | TC-D5-04 | Find failed or outstanding work after release | IC-3, IC-5, IC-6, IC-7 | high |
 | TC-D6-01 | Qualify private Infoblox publication and release | IC-1, IC-3, IC-4, IC-6, IC-7 | critical |
 | TC-D6-02 | Prove the provider writes and cleans up in the intended view | IC-1, IC-4 | critical |
@@ -337,23 +337,23 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 - The detached Service establishes Publication requested. On a build without per-record feedback, an unreported provider failure leaves that status in place. The UI, CLI and API identify a reported publisher failure separately from an OSAC claim conflict.
 - Both SSH probes reach the same guest and verify its host key. The attached IPv4 and attachment ID stay the same. After recovery, the authoritative A and TXT identify the original detached allocation. [VM ingress check](https://github.com/osac-project/osac/blob/cb8e5da9d/tests/e2e/networking/vmaas/test_vmaas_networking.py#L1653-L1679)
 
-#### TC-D5-03: Detect foreign ownership and withdraw stale Published
+#### TC-D5-03: Preserve foreign ownership and show the submitted request
 
 | Interface Change | Priority | Automation |
 |---|---|---|
 | IC-3, IC-4, IC-5, IC-6, IC-7 | critical | manual |
 
-**Execution:** VM, DNS, BROWSER. **Preconditions:** Approved D5 acceptance. Use an isolated FQDN and authoritative diagnostics. The inspected build lacks the required per-allocation observation.
+**Execution:** VM, DNS, BROWSER. **Preconditions:** Use the 0.6 Service publisher with a healthy reported condition, an isolated FQDN, and a DNS test identity that can seed and remove fixture records in the selected view.
 
 ##### Steps
 
-1. Seed a foreign owner using the exact desired IP, then request the name. Capture ownership at authority and compare API, CLI and UI. Remove the foreign fixture through its owner.
-2. Once ownership and address are confirmed for the allocation, remove or change its record. Observe reported drift and restoration under the original FQDN.
+1. Seed an A record containing the expected IPv4 and a TXT with a different publisher owner. Request the same name. After source submission and a publisher pass, read the allocation through the UI, CLI and API and query the authoritative A and TXT.
+2. Remove the foreign A/TXT through its owner. With the same request in place, wait for the allocation’s own A/TXT. Delete that pair through the test identity, let the publisher restore it, then repeat the DNS and runtime checks.
 
 ##### Expected Results
 
-- Approved D5 expects a conflict for foreign ownership, Published only for its own confirmed record, and withdrawal of Published on detected drift.
-- Compare the foreign-owner result with the unreported DNS outage in TC-D5-02. If both leave the allocation at Publication requested, record the D5 distinction as unmet in the UI, CLI and API. Record the observed results for Published and drift separately from authoritative DNS evidence.
+- While the foreign records exist, the authoritative A and TXT retain their original values. After the fixture owner releases them and after the later deletion, the authoritative A and TXT converge to the allocation’s exact IPv4, publisher and Service.
+- After successful submission, all three interfaces show `Publication requested` during the foreign conflict and after both recoveries. A matching IPv4, publisher health or a successful lab lookup cannot promote the runtime state to `Published`. TC-D2-02 separately verifies an OSAC-detected competing claim.
 
 #### TC-D5-04: Find failed or outstanding work after release
 
@@ -392,7 +392,7 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 ##### Expected Results
 
 - Each FQDN resolves externally to its own IPv4 address. Authority shows the expected owner/source, then removes its A/TXT on release and preserves the control.
-- Record separate results per row for authoritative publication, outside resolution, cleanup and customer-visible status. A passing DNS result can coexist with Publication requested. The approved D6 status gate remains unmet without supported confirmation.
+- Record four results per row. The UI, CLI and API must show `Publication requested` after submission. The authoritative A/TXT, outside-client resolution, and authoritative cleanup must each pass independently.
 
 | Variation | Additional action or expected outcome |
 |---|---|
@@ -447,7 +447,7 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 
 ### Requirement Coverage Gaps
 
-All six decisions have planned test cases. D5 confirmed publication, foreign ownership and drift, and the D5 Published assertion within D6 have **no demonstrated GA runtime signal** in the inspected 1.3.12 build. An ownership observation made by the lab can pass the DNS assertion alone. Retain separate results for each allocation mode. Treat cleanup completion similarly. If the feature owner approves different acceptance criteria, update the PRD and these assertions together.
+All six decisions have planned test cases. TC-D5-02/03 check the approved 0.6 submission status against both successful DNS publication and provider-side failures. TC-D6-01 requires independent DNS evidence for each allocation mode. Per-record publisher results and runtime drift reporting remain future coverage once a supported release exposes them.
 
 D4's manual Infoblox case measures final ownership after delayed cleanup. In the local BIND9 experiment, the pinned publisher transferred ownership when it reconciled the withdrawal first. With only the replacement visible at its next pass, three reconciliations retained the retired Service in the TXT and the correct IPv4 in the A record. That timing did not meet the handoff criterion. The deployed Infoblox result is still outstanding. [Publisher update decision](https://github.com/openshift/external-dns/blob/dcf21fb2300736122b156d0977d34cf4ec7f9779/plan/plan.go#L219-L229)
 

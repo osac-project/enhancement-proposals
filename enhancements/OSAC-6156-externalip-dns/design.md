@@ -19,7 +19,7 @@ see-also:
 
 The Cloud Provider Admin enables ExternalIP naming per tenant and selects the publication domain. Naming covers existing and new IPv4 reservations, including detached reservations, and automatic ExternalIPs for VMs and standalone bare-metal instances. OSAC supplies the hostname and reserved address to the generally available Red Hat OpenShift External DNS Operator. Its publisher reconciles the record with the configured DNS provider. Tenants see the assigned name and publication status. Administrators can investigate conflicts and outstanding cleanup.
 
-Design for [OSAC-6156](https://redhat.atlassian.net/browse/OSAC-6156). See the [approved PRD](https://github.com/osac-project/enhancement-proposals/blob/34cb0be9ece889b93227033bb6f02c462fe83ca9/enhancements/OSAC-6156-externalip-dns/prd.md).
+Design for [OSAC-6156](https://redhat.atlassian.net/browse/OSAC-6156). See the [PRD](prd.md).
 
 ## Motivation
 
@@ -114,7 +114,7 @@ The Cloud Infrastructure Admin configures the publisher's `spec.source.service.s
 
 **Interpret feedback.** Report Disabled, Pending, Publication requested, or Failed with an evidenced reason. An OSAC claim collision identifies a conflict. A shared outage appears as publisher diagnostics when the Operator reports it. A successful Service write establishes submission. Version 1.3.12 grants its publisher read-only Service access and exposes publisher-level health. Record-level provider failures and foreign ownership can remain invisible to OSAC. [Publisher permissions](https://github.com/openshift/external-dns-operator/blob/e04ebcb341cd0c4bb47e30b657cf2979846e0e9f/config/rbac/operand_role.yaml) · [Operator status](https://github.com/openshift/external-dns-operator/blob/e04ebcb341cd0c4bb47e30b657cf2979846e0e9f/pkg/operator/controller/externaldns/status.go#L33-L63)
 
-Published requires current evidence of allocation ownership and the expected IP in the selected zone or view. Detected drift clears Published. A foreign record at the expected IP is a conflict.
+In 0.6, the UI, CLI and API keep `Publication requested` after successful submission, including when a test client has verified the record. The longer-term goal is to surface the supported publisher’s result for the current allocation and revision. Reserve `Published` for a result that confirms ownership and the expected address in the selected view. Report failures or drift when the publisher identifies them.
 
 **Guard rails.**
 
@@ -168,11 +168,7 @@ OSAC can retain unconfirmed cleanup indefinitely with the inspected release. Thi
 
 ## Open Questions
 
-### 1. How should 0.6 qualify deployments without per-record feedback?
-
-The proposal verifies publication in CI and qualification. After submission, the UI, CLI and API show Publication requested while record-level feedback is unavailable. D5 requires confirmed Published and a visible distinction between a foreign ownership conflict and a DNS service failure. D6 requires all three allocation paths to reach Published. OSAC detects its own claim collisions. The inspected Operator can report shared publisher outages. A foreign record and an individual provider write failure can both leave the allocation at Publication requested. Cleanup completion can also remain unconfirmed.
-
-The Feature owner and OSAC networking must decide whether 0.6 accepts these runtime limits with independent DNS evidence for release. The current D5/D6 criteria still apply pending that decision. [Approved decisions](https://github.com/osac-project/enhancement-proposals/blob/34cb0be9ece889b93227033bb6f02c462fe83ca9/enhancements/OSAC-6156-externalip-dns/clarifications.md#decision-d5)
+The 0.6 runtime-status question was resolved on December 2. The remaining work is release qualification under [D4–D6](clarifications.md#decision-d4).
 
 ## Test Plan
 
@@ -192,9 +188,9 @@ QE runs manual release qualification in the Infoblox lab for detached reservatio
 
 ## Graduation Criteria
 
-**Design approval.** The Feature owner and OSAC networking must record how 0.6 will meet D5/D6. Keeping the approved criteria requires a supported runtime signal for the allocation's ownership and address in the selected view, detected drift, and the distinction between foreign ownership and an individual provider failure. Accepting `Publication requested` with independent release evidence requires an approved PRD change and corresponding test assertions. The decision is open.
+**Runtime status (D5).** Verify that all three interfaces show `Publication requested` after submission, including when DNS publication succeeds and when a provider-only failure is invisible to OSAC. Verify OSAC claim conflicts and submission failures against their observed reasons.
 
-Qualify the selected GA Operator and operand digests against private Infoblox with internal VM naming off. Record the provider's actual view and the outside client's resolver. Verify the three lifecycles, shared-zone isolation and cleanup at convergence. Report D5/D6 as unmet wherever the approved evidence is unavailable. Document the qualified configurations separately from Red Hat's supported providers.
+**Release qualification (D6).** Record the selected GA Operator and operand digests, the private Infoblox view and the permitted outside client’s resolver. With internal VM naming off, verify the exact IPv4, ownership TXT, outside resolution and cleanup for a detached reservation and automatic VM and standalone bare-metal allocations. Record customer-visible status separately for each. Document the qualified configurations.
 
 **Replacement ownership.** Exercise both handoff timings in BIND9 CI and the delayed replacement in the selected Infoblox view. If the ownership TXT still identifies the retired Service at the test deadline, the configuration fails the handoff even if the IPv4 is correct. Qualification under D4 requires a supported fix and a passing rerun for that configuration.
 
@@ -202,7 +198,7 @@ Qualify the selected GA Operator and operand digests against private Infoblox wi
 
 Migrate storage and install RBAC before enabling naming. Existing tenants start disabled. Enabling enumerates existing allocations. Before downgrade, disable publication and drain outstanding work while the writer retains zone access. Retain work and configuration if cleanup remains unconfirmed.
 
-If a supported Red Hat release adds `DNSEndpoint`, the hub operator could create it from the same publication request. A current-generation `Ready=True` with reason `Programmed` would report the publisher’s reconciliation result. D5 defines the evidence required to display `Published`. Before migrating live Services, qualify the handoff in BIND9 and the intended Infoblox view. After cleanup, the A record must match the allocation’s IPv4 and the ownership TXT must identify the new source. [Red Hat source request](https://redhat.atlassian.net/browse/RFE-8112) · [Upstream status](https://github.com/kubernetes-sigs/external-dns/pull/6609) · [Proposed ownership fix](https://github.com/kubernetes-sigs/external-dns/pull/6833)
+If a supported Red Hat release adds `DNSEndpoint`, the hub operator could create it from the same publication request. OSAC could surface a current-generation `Ready=True` with reason `Programmed` as the publisher’s reconciliation result. Use the meaning documented by that release when mapping the condition to a tenant-visible status. Before migrating live Services, qualify the handoff in BIND9 and the intended Infoblox view. After cleanup, the A record must match the allocation’s IPv4 and the ownership TXT must identify the new source. [Red Hat source request](https://redhat.atlassian.net/browse/RFE-8112) · [Upstream status](https://github.com/kubernetes-sigs/external-dns/pull/6609) · [Proposed ownership fix](https://github.com/kubernetes-sigs/external-dns/pull/6833)
 
 ## Version Skew Strategy
 
@@ -221,6 +217,6 @@ Provide an isolated Infoblox zone, restricted publisher credentials and a permit
 ## Provenance
 
 Authored: revise @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
-Phases: draft, revise, revise, revise, revise, revise, respond, revise
+Phases: draft, revise, revise, revise, revise, revise, respond, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->

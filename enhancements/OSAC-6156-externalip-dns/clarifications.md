@@ -2,7 +2,7 @@
 
 ## Status
 
-The November 30, 2026 discussion established six decisions for the 0.6 PRD. The December 1 revisions cover same-project name conflicts, address-reuse risk, confirmation of record ownership, release evidence for both allocation paths, and the scope of tenant domain changes. Open product gaps: zero. Clarification exit criteria are met. The release still requires evidence from a deployed integration. [PRD task](https://redhat.atlassian.net/browse/OSAC-6158) · [Feature rewritten November 25](https://redhat.atlassian.net/browse/OSAC-6156)
+The November 30, 2026 discussion established six decisions for the 0.6 PRD. On December 2 the Feature owner approved `Publication requested` after submission for 0.6 (D5) and independent DNS evidence for release (D6). Per-allocation results remain the longer-term goal. [PRD task](https://redhat.atlassian.net/browse/OSAC-6158) · [Feature](https://redhat.atlassian.net/browse/OSAC-6156)
 
 ## Round 1 — What receives a DNS name?
 
@@ -102,11 +102,13 @@ The Feature owner confirmed the following reads in all three interfaces, subject
 
 #### Impact
 
-An administrator who starts investigating after an outage must still be able to find unfinished cleanup. A Tenant User can distinguish a DNS service failure from an ownership conflict on an allocation they can view. When another owner holds the proposed FQDN, the allocation shows Failed with the proposed FQDN and the reason. The conflict clears when the FQDN becomes available, for example after the owning allocation releases its claim and cleanup finishes, or after a DNS administrator removes a conflicting corporate record. If the waiting allocation still exists and naming remains enabled, OSAC publishes its address under that FQDN once DNS is available. An otherwise healthy VM and ExternalIP can be provisioned and used by address during either failure. Publication resumes after a transient DNS outage on the same allocation. Design and UX can select the exact screens, commands and API resources. [User]
+Infrastructure admins can find unfinished cleanup after release. OSAC reports its own claim conflicts and submission failures. After successful submission, a foreign DNS record or an individual DNS write failure can both leave the allocation at `Publication requested`. The allocation remains usable by IP. The publisher keeps reconciling the assigned name and must preserve records owned by others. [User]
 
 #### Decision (D5)
 
-Deliver all three role-scoped reads in the UI, CLI and API. Tenant Admins can read the naming setting and assigned domain before the first allocation. Infrastructure admins can investigate cleanup after release. To show Published, OSAC requires the DNS integration to confirm both that OSAC manages the record for this allocation and that the record points to its address in the selected DNS zone or view. A different owner’s record at the same FQDN and address is an ownership conflict. If OSAC learns that a published record is missing, points elsewhere, or belongs to another owner, all three interfaces stop showing Published until the integration confirms the allocation’s own record again. As long as naming is enabled and the allocation exists, OSAC continues to request its assigned name. The integration handles restoration according to its normal behavior and must respect records owned by others. [User]
+For 0.6, show `Publication requested` in the UI, CLI and API after OSAC submits the current allocation’s publication request. Publisher health is a shared diagnostic. An administrator can investigate cleanup after release, and a Tenant Admin can read the domain and setting before the first allocation. The December 2 approval supersedes the requirement to show confirmed publication, drift or provider-only conflicts at runtime in 0.6. [User]
+
+The longer-term goal is to surface the supported publisher’s result for the current allocation. Reserve `Published` for evidence confirming its ownership and expected address in the selected view. When the integration reports a failure, foreign owner or drift, reflect what it observed. [User]
 
 ---
 
@@ -120,7 +122,7 @@ OSAC publishes and removes ExternalIP records in the DNS service the provider us
 
 #### Decision (D6)
 
-With only ExternalIP naming enabled, at least one supported integration must demonstrate the allocation lifecycle end to end in a private zone. During release qualification, once publication has converged, a permitted client outside the tenant VirtualNetwork must resolve each name to that allocation’s own IPv4 address. This check covers an independent reservation before its first attachment and automatic allocations for VMs and standalone bare-metal instances. The independent reservation, automatic VM allocation, and automatic standalone bare-metal allocation must each reach **Published** as defined in [D5](#decision-d5). On release, OSAC removes the allocation’s records while preserving records owned by others. [User]
+With only ExternalIP naming enabled, qualify an independent reservation before attachment, an automatic VM allocation, and an automatic standalone bare-metal allocation. For each, verify the allocation’s ownership and exact IPv4 at the private-zone authority, resolve the FQDN from a permitted client outside the tenant VirtualNetwork, and verify removal on release with other owners’ records preserved. Record the 0.6 runtime status from [D5](#decision-d5) separately. CI and qualification lookups supply test evidence. [User, December 2, 2026]
 
 ## Remaining Gaps
 
