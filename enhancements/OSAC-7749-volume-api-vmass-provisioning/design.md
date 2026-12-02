@@ -786,8 +786,12 @@ No new RPCs. The Volumes service (`List`, `Get`, `Create`, `Update`,
   CaaS/CSI volumes render it absent. Additive, non-breaking.
 - **Public Volume Create/Update:** requests containing `spec.owner` are
   rejected with `InvalidArgument` — owner is system-managed.
-- **Private Volume Create (operator path):** accepts `owner`, `source`,
-  and `target`; the triple is required for owned volumes. The call is
+- **Private Volume Create (operator path):** accepts the owner arm,
+  `disk_image`, `disk_key`, and `supplied_hub` (Amendment 1). The owner
+  arm and `disk_key` are required for owned volumes; `disk_image` is
+  required for boot disks (resolved to canonical form at the boundary);
+  `supplied_hub` is required only for owner kinds whose hub cannot be
+  calculated. The call is
   **create-or-fail** (Amendment 1): a duplicate name returns
   `AlreadyExists` uniformly for every caller; no caller-based behavior
   split. Create never mutates. Crash recovery and retries are
