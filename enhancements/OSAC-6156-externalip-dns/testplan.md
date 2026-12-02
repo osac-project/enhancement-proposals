@@ -202,16 +202,16 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 |---|---|---|
 | IC-3, IC-4 | critical | automated |
 
-**Execution:** VM, DNS, API, BROWSER. **Preconditions:** Use a named reservation and two VMs. Record the allocation ID, FQDN, address and source identity before first attachment.
+**Execution:** VM, DNS, API, BROWSER. **Preconditions:** Use a named reservation and two VMs. Before the first attachment, save the allocation ID, FQDN and IPv4. Query the intended authority and verify the A and TXT against the allocation, configured publisher and selected Service. Save the TXT publisher ID and Service namespace/name as the ownership baseline.
 
 ##### Steps
 
-1. Attach to VM A, detach, then attach to VM B. After each operation call `ExternalIPs/Get` with the original reservation ID, compare its FQDN and address with the baseline, and resolve the name from the permitted client.
+1. Attach to VM A, detach, then attach to VM B. At each checkpoint call `ExternalIPs/Get` with the original reservation ID and resolve the FQDN from the permitted client. Query the authoritative A and ownership TXT before starting the next operation.
 2. Release the reservation after removing its last attachment. Query the authority for its A and ownership TXT.
 
 ##### Expected Results
 
-- The allocation's name, IP and ownership remain constant through the move. The UI and CLI still show the detached reservation.
+- At each checkpoint the API returns the original FQDN and IPv4, the client resolves that IPv4, and the authoritative A set contains exactly that address. The TXT matches both the baseline publisher ID and Service namespace/name. The UI and CLI still show the detached reservation.
 - Release eventually removes its records from the intended authority. A cached client answer can persist for its remaining TTL.
 
 #### TC-D4-02: Converge after outage, re-enable and same-name/IP reuse
@@ -304,9 +304,10 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 
 1. Against the baseline server, describe both reservations with the candidate CLI. Check the existing fields and the unavailable DNS information.
 2. Install the candidate schema, API, CRD and RBAC with naming disabled. Read both reservations with the baseline CLI against the candidate server. Finish the controller rollout. Read again with the candidate CLI, assign a registered test domain to the tenant, enable naming and verify both existing reservations receive an FQDN.
-3. After the lab confirms publication, interrupt the publisher's provider access and disable naming. Use the candidate’s `ExternalIPDNSOperations/Get` for each saved work ID and call `DNSPublicationDomains/Delete` for the referenced domain. Restore publisher access and let cleanup reconcile.
-4. Check the recorded work for both reservations. If the integration cannot confirm cleanup, retain the candidate deployment, work and domain. Record the downgrade as blocked. If the integration confirms drainage and the lab verifies authoritative removal, downgrade the disposable deployment to the recorded baseline packages using the existing database.
-5. After a completed downgrade, read both allocations and the attachment with the baseline CLI against the baseline server. Compare the IDs, addresses and target VM to the saved values. Check that the detached reservation still has no attachment.
+3. As a provider admin, call `ExternalIPDNSOperations/List` for each FQDN in the tenant. Select the current publication whose `allocation_id` matches that reservation and whose `domain_id` matches the assigned domain. Save its `id` as the work ID beside the reservation ID.
+4. After the lab confirms publication, interrupt the publisher's provider access and disable naming. Call `ExternalIPDNSOperations/Get` with each saved work ID. Verify that the result names the corresponding allocation and requests withdrawal (`desired_presence=Absent`). Try `DNSPublicationDomains/Delete` for the referenced domain. Restore publisher access and let cleanup reconcile.
+5. Check the recorded work for both reservations. If the integration cannot confirm cleanup, retain the candidate deployment, work and domain. Record the downgrade as blocked. If the integration confirms drainage and the lab verifies authoritative removal, downgrade the disposable deployment to the recorded baseline packages using the existing database.
+6. After a completed downgrade, read both allocations and the attachment with the baseline CLI against the baseline server. Compare the IDs, addresses and target VM to the saved values. Check that the detached reservation still has no attachment.
 
 ##### Expected Results
 
@@ -360,18 +361,20 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 |---|---|---|
 | IC-3, IC-4, IC-5, IC-6, IC-7 | critical | manual |
 
-**Execution:** VM, DNS, BROWSER. **Preconditions:** Use the 0.6 Service publisher with a healthy reported condition and a DNS test identity for the selected view. In a dedicated tenant with a known project scope, disable naming and reserve `build-07`. Save its IPv4 and derive its expected name from the scope and assigned suffix.
+**Execution:** VM, DNS, BROWSER. **Preconditions:** Use the 0.6 Service publisher with a healthy reported condition and a DNS test identity for the selected view. In a dedicated tenant with a known project scope, disable naming and reserve `build-07` and `build-08`. Save both allocation IDs and IPv4s and derive their FQDNs from the scope and assigned suffix.
 
 ##### Steps
 
-1. Seed the expected FQDN and IPv4 under a different publisher owner and save the complete A and TXT answers. Enable naming for the tenant. After source submission and a publisher pass, query the authority and call `ExternalIPs/Get` for the allocation ID. Compare its DNS state with the CLI and console.
-2. Remove the foreign pair through its owner. With the same allocation and Service in place, poll until the OSAC-owned pair appears. Delete that pair using the lab identity and wait for the publisher to restore it. Repeat the authority, API, CLI and console checks at each recovery.
+1. Under a foreign publisher owner, seed an A and ownership TXT at each FQDN. Use the reserved IPv4 for `build-07`. For `build-08` use a lab fixture IPv4 different from its reserved address. Save the complete authoritative A and TXT answers for each name.
+2. Enable naming. After both Services have been submitted and the publisher has reconciled them, query both A/TXT pairs in the selected view. Call `ExternalIPs/Get` for each allocation and compare its DNS state with the CLI and console.
+3. Leave both foreign records for `build-08` in place. Release that reservation, wait for its Service to be withdrawn and for the publisher to reconcile the withdrawal, then query its A and TXT again.
+4. Have the foreign owner remove only the `build-07` pair. With that reservation and Service still present, poll until its OSAC-owned pair appears. Delete the OSAC pair through the lab identity and wait for the publisher to restore it. Repeat the authority, API, CLI and console checks after each recovery.
 
 ##### Expected Results
 
-- After the publisher pass with foreign ownership, the A set and complete TXT equal the seeded answers. Replacing the foreign TXT fails this checkpoint even when the IPv4 matches.
-- After the owner releases the pair and again after the lab deletes the OSAC pair, the authority returns exactly the allocation's IPv4 and a TXT naming its publisher and Service by the deadline for each recovery.
-- At all three checkpoints `object.status.dns.fqdn` equals the requested name and its state corresponds to `Publication requested` in the API, CLI and console. Reporting `Published` at any checkpoint fails the runtime assertion.
+- After submission, both authoritative pairs match their seeded A sets and complete TXT values. After withdrawal of `build-08`, its A still contains exactly the foreign IPv4 and its TXT still matches the saved foreign ownership record. Either record changing or disappearing fails the check.
+- For `build-07`, both recoveries return exactly the reserved IPv4 and a TXT naming the expected publisher and Service by the deadline for each recovery.
+- At submission for both reservations, and after each recovery for `build-07`, `object.status.dns.fqdn` equals the requested name and the API, CLI and console show `Publication requested`. Reporting `Published` at any of those checkpoints fails the runtime assertion.
 
 #### TC-D5-04: Find failed or outstanding work after release
 
