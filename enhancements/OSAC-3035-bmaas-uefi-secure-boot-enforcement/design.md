@@ -5,29 +5,29 @@
 | Author(s) | Matthieu Bernardin |
 | Jira | [OSAC-3035](https://redhat.atlassian.net/browse/OSAC-3035) |
 | PRD | [prd.md](prd.md) |
-| Date | 2026-11-23 |
+| Date | 2026-12-01 |
 
 ## 1. Overview
 
 This design adds Secure Boot declarations to `BareMetalInstanceType` and
 `DiskImage`, an immutable `required`/`preferred`/`disabled` intention to
-`BareMetalInstance` (BMI), and a three-state requested behavior resolved at
-creation. Fulfillment stores `DISABLED`, `ENABLED_PREFERRED`, or
-`ENABLED_REQUIRED` and projects the same value to the bare-metal fulfillment
-operator (BMFO). BMFO admits each enabled mode according to a provider-owned
-capability and maps `DISABLED` to UEFI without the Secure Boot option.
+`BareMetalInstance` (BMI), and a declaration-resolved policy. Fulfillment
+projects `Disabled`, `Preferred`, or `Required` to the bare-metal fulfillment
+operator (BMFO). Before allocation, BMFO resolves and persists the provider
+request as an optional boolean; provisioning uses that decision.
 
-Current providers hardcode request-only support: preferred-enabled requests
-proceed, while required-enabled requests fail before allocation. A provider may
-claim fail-closed support only after provider-specific qualification.
+Current providers hardcode request-only support: `Preferred` requests Secure
+Boot, while `Required` fails before allocation. `Unsupported` selects ordinary
+UEFI for `Preferred` but rejects `Required`. A provider may claim fail-closed
+support only after provider-specific qualification.
 
 ## 2. Goals and Non-Goals
 
 ### 2.1 Goals
 
-- Resolve and persist intention and requested behavior at BMI create.
+- Resolve and persist intention and declaration-derived policy at BMI create.
 - Reject every declaration blocker for `required` before host allocation.
-- Project the typed, immutable requested behavior directly to BMFO.
+- Resolve and persist the provider request before allocation.
 - Keep provider mapping and future fail-closed qualification behind BMFO's
   inventory boundary.
 
@@ -57,21 +57,25 @@ Ordinary UEFI or an absent capability is likewise not a portable force-off.
 ### 4.1 Resolution and Data Flow
 
 Fulfillment resolves the declarations after locking the selected type and
-image, then stores the canonical intention and requested behavior in the BMI
-create transaction.
+image, then stores the intention and policy in the BMI create transaction.
 
-| Intention | Hardware and image declarations | `secure_boot_requested` |
+| Intention | Hardware and image declarations | BMFO policy |
 |---|---|---|
-| `REQUIRED` | Both true | `ENABLED_REQUIRED` |
+| `REQUIRED` | Both true | `Required` |
 | `REQUIRED` | Either false or absent | Create rejected |
-| `PREFERRED` or omitted | Both true | `ENABLED_PREFERRED` |
-| `PREFERRED` or omitted | Either false or absent | `DISABLED` |
-| `DISABLED` | Any | `DISABLED` |
+| `PREFERRED` or omitted | Both true | `Preferred` |
+| `PREFERRED` or omitted | Either false or absent | `Disabled` |
+| `DISABLED` | Any | `Disabled` |
 
-The flow is BMI create → resolution → BMFO projection → backend admission →
-AAP provider mapping. The caller's origin is irrelevant. Existing CaaS worker
-creates omit the intention and therefore take the `PREFERRED` rows through the
-same BMI path.
+The flow is BMI create → resolution → BMFO policy → provider decision → AAP
+provider mapping. The caller's origin is irrelevant. Existing CaaS worker
+creates omit the intention and therefore take the `PREFERRED` rows.
+
+Fulfillment stores the declaration-resolved policy with the BMI. Projection
+uses that stored value, so later declaration updates or CR recreation do not
+change that policy. A recreated missing CR has no provider decision and resolves
+again before allocation. The selected BareMetalInstanceType declaration is the
+hardware input; this feature adds no host-specific probe.
 
 ### 4.2 API and BMFO Projection
 
@@ -80,16 +84,18 @@ same BMI path.
 | `BareMetalHardwareSpec.uefi_secure_boot_supported` | `optional bool` | Informative, mutable declaration on the selected `BareMetalInstanceType`; absence means unsupported. |
 | `DiskImageSpec.uefi_secure_boot_compatible` | `optional bool` | Optional; mutable by authorized image owners; absence means incompatible. |
 | `BareMetalInstanceSpec.secure_boot` | `BareMetalInstanceSecureBootIntention` | `REQUIRED`, `PREFERRED`, or `DISABLED`; `UNSPECIFIED` becomes `PREFERRED`; immutable. |
-| `BareMetalInstanceStatus.secure_boot_requested` | `BareMetalInstanceSecureBootRequested` | Server-set once to `DISABLED`, `ENABLED_PREFERRED`, or `ENABLED_REQUIRED`; output-only and not observed firmware state. |
+| `BareMetalInstanceStatus.secure_boot_requested` | `optional bool` | Persisted provider request synchronized from BMFO; not observed firmware state. |
 
-Both enums live in `baremetal_instance_type.proto` with the BMI spec and status,
-accept only defined values, and use constant (intention) and fixed-once-set
-(requested behavior) metering.
+The stored policy is private Fulfillment state and is not exposed through the
+public API. Existing BMIs have no stored policy or decision.
 
-BMFO receives the same three values in optional immutable
-`spec.secureBootRequested`. The Fulfillment reconciler reads only
-`status.secure_boot_requested` and converts it directly; it does not resolve
-the intention again. Absence preserves legacy CR behavior.
+BMFO receives optional immutable `spec.secureBoot` and stores optional boolean
+`status.secureBootRequested`. False remains distinct from absence. Fulfillment
+synchronizes the boolean to `status.secure_boot_requested`. Both booleans mean
+the persisted provider request, never confirmation or attestation.
+
+Absent BMFO spec and status preserve legacy ordinary-UEFI behavior without
+defaulting, mutation, or backfill. New BMIs always project explicit policy.
 
 Legacy CRs retain their existing projected configuration; no persistence
 migration is required. Proto, public API, Go, BMFO CRD, and Helm outputs are
@@ -99,7 +105,8 @@ regenerated from their sources.
 
 `PrivateBareMetalInstancesServer.prepareCreate` canonicalizes omission to
 `PREFERRED`, reads both declarations with absence treated as false, applies
-§4.1, and persists the result. A blocked `REQUIRED` request returns
+§4.1, and persists the intention and policy. A blocked `REQUIRED`
+request returns
 `InvalidArgument` with `INCOMPATIBLE_SECURE_BOOT_DECLARATIONS`, listing every
 blocker in hardware-then-image order with resource identity and corrector role.
 It does not search for alternatives. No BMI or allocation is created.
@@ -110,13 +117,14 @@ DiskImage Update. Existing BMI or catalog-item references do not block these
 updates; unlike architecture removal, no reverse-dependency guard applies.
 Legacy absence survives unrelated updates and remains incompatible until an
 owner adds a declaration. Hardware and image declaration updates affect only
-later BMIs because each existing BMI retains its creation-time requested
-behavior.
+later BMIs because each existing BMI retains its policy.
 
-BMI intention and requested behavior are immutable. The value is never
-recomputed, and BMFO status synchronization excludes
-`status.secure_boot_requested` from its update mask. Delete behavior is
-unchanged.
+BMI intention and stored policy are immutable. Before allocation, BMFO resolves
+provider capability when the status boolean is absent, persists the result, and
+returns. Later reconciles of that CR use the decision for provisioning. A
+controller restart preserves the CR and its decision; a recreated missing CR
+resolves again. Fulfillment synchronization preserves the stored policy. Delete
+behavior is unchanged.
 
 CLI changes are limited to:
 
@@ -128,7 +136,7 @@ CLI changes are limited to:
   preserves the stored declaration.
 - BareMetalInstanceType create/update:
   `--uefi-secure-boot-supported=<true|false>`.
-- Get/describe: declarations, intention, and requested behavior.
+- Get/describe: declarations, intention, and whether Secure Boot was requested.
 
 ### 4.4 Backend Admission and Mapping
 
@@ -153,24 +161,26 @@ const (
 
 Current Metal3, BCM, NetBox, and OpenStack paths return `RequestOnly`.
 
-| Requested behavior | `Unsupported` | `RequestOnly` | `FailClosed` |
+| BMFO policy | `Unsupported` | `RequestOnly` | `FailClosed` |
 |---|---|---|---|
-| `DISABLED` | Request UEFI without Secure Boot | Same | Same |
-| `ENABLED_PREFERRED` | Fail before allocation with an unsupported-Secure-Boot error | Issue the Secure Boot request | Issue the Secure Boot request |
-| `ENABLED_REQUIRED` | Fail before allocation with an unsupported-Secure-Boot error | Fail before allocation | Issue the Secure Boot request and require fail-closed provider behavior |
+| Legacy absence | Resolve false; use ordinary UEFI; do not write status | Same | Same |
+| `Disabled` | Resolve and report false; use ordinary UEFI | Same | Same |
+| `Preferred` | Resolve and report false; use ordinary UEFI | Resolve and report true; request Secure Boot | Resolve and report true; request Secure Boot |
+| `Required` | Reject before allocation | Reject before allocation | Resolve and report true; require fail-closed behavior |
 
-An explicit provider error fails either enabled request without a disabled
-retry. A request-only provider may silently continue without Secure Boot for
-`ENABLED_PREFERRED`; `secure_boot_requested` remains a request, not a firmware
-observation. BMFO uses an exhaustive capability switch, not ordinal comparison.
-The exact error message is implementation-defined — including reusing the
-provider's own unsupported error — as long as the failure is terminal,
-requester-visible, and identifies Secure Boot as the reason.
+BMFO applies this matrix once before allocation and persists the result for
+explicit policies. Legacy absence uses false without writing status. A rejected
+`Required` leaves status absent and creates no allocation. Later capability
+changes affect only CRs without a persisted decision, including recreated
+missing CRs. Provider failures never retry with Secure Boot disabled.
 
-Both enabled values map to BMH `spec.bootMode: UEFISecureBoot` or fresh Ironic
-`instance_info.capabilities.secure_boot: "true"`. `DISABLED` and legacy absence
-map to BMH `UEFI` or omit the Ironic capability after undeploy clears prior
-instance information.
+For AAP-backed provisioning, BMFO supplies the persisted decision as the
+operator-owned `secure_boot_requested` extra variable rather than sourcing it
+from `spec.templateParameters`.
+
+True maps to BMH `spec.bootMode: UEFISecureBoot` or fresh Ironic
+`instance_info.capabilities.secure_boot: "true"`. False and legacy absence map
+to BMH `UEFI` or omit the Ironic capability after undeploy clears prior state.
 
 A provider path, including NICo, may return `FailClosed` only after it confirms
 Secure Boot before tenant-image power-on, fails closed on every non-success
@@ -181,14 +191,12 @@ outcome, and passes the E9/E10 real-boundary gate.
 | Failure | Result |
 |---|---|
 | Declaration blocker for `required` | Create fails before persistence or allocation with every blocker. |
-| Provider is `Unsupported` for an enabled request | Terminal failure before allocation with an unsupported-Secure-Boot error; no provider call. |
-| `RequestOnly` provider receives `ENABLED_REQUIRED` | Terminal `SecureBootEnforcementUnsupported` before allocation; no provider call. |
-| Enabled provider request returns an error | Existing provisioning failure; no ordinary-UEFI fallback. |
-| Declaration changes or reconcile retries | Existing BMIs retain their stored requested behavior; later creates use the updated declaration. |
+| Provider cannot enforce `Required` | Reject before allocation with status absent and no provider call. |
+| Provider request returns an error after true | Existing provisioning failure; no ordinary-UEFI retry. |
 
 No roles, permissions, credentials, BMC access, metrics, alerts, or tracing are
 added. Existing resource visibility and tenant isolation apply. Resolution adds
-no query and constant storage; admission is one in-memory capability check.
+no query and constant storage; the resolver call is in memory.
 
 ## 5. Interface Changes
 
@@ -197,23 +205,25 @@ no query and constant storage; admission is one in-memory capability check.
 | IC-1 | API/admin CLI expose mutable hardware support; absence is unsupported. |
 | IC-2 | API/CLI expose optional image declarations; DiskImage Update lets authorized owners add or change the declaration without a BMI/catalog reference guard. |
 | IC-3 | API/BMI create CLI expose immutable intention; omission stores `PREFERRED`. |
-| IC-4 | API/CLI expose immutable three-state `secure_boot_requested`; it is not observed firmware state. |
+| IC-4 | API/CLI expose optional boolean `secure_boot_requested`; it is the provisioner request, not observed firmware state. |
 | IC-5 | Blocked create returns the exact actionable declaration error before allocation. |
-| IC-7 | BMFO receives the same optional immutable three-state request; absence preserves legacy behavior. |
-| IC-8 | A hardcoded provider capability enum gates preferred and required admission. |
-| IC-9 | AAP maps the three requested values to provider-native requests. |
+| IC-7 | Fulfillment stores policy, projects it to BMFO `spec.secureBoot`, and synchronizes optional boolean `status.secureBootRequested`; absence preserves legacy behavior. |
+| IC-8 | One resolver persists the provider request before allocation; later capability changes affect only CRs without a persisted decision. |
+| IC-9 | AAP maps the persisted provider request to provider-native requests. |
 
 IC-6, the former CaaS-specific interface, remains retired. CaaS uses IC-3,
 IC-4, and IC-7–IC-9 through the shared BMI contract.
 
 ## 6. Compatibility, Risks, and Alternatives
 
-- Existing types, images, BMIs, and CRs are not backfilled or reprovisioned.
-  Authorized owners may add declarations to existing types and images; existing
-  BMIs retain their stored requested behavior.
+- Existing types, images, BMIs, and CRs are not defaulted, backfilled, migrated,
+  or reprovisioned.
+  Authorized owners may add declarations to existing types and images. Existing
+  BMIs retain stored policy; an extant BMFO CR retains its provider decision,
+  while a recreated missing CR resolves again.
 - Old clients may omit the DiskImage declaration; omission remains incompatible.
-- Current backends accept preferred-enabled requests but reject required-enabled
-  requests. The OpenStack/Ironic fail-closed dependency is tracked by
+- Current backends request Secure Boot for `Preferred` but reject `Required`.
+  The OpenStack/Ironic fail-closed dependency is tracked by
   [RFE-10199](https://redhat.atlassian.net/browse/RFE-10199); other provider
   paths require provider-specific qualification.
 - OSAC does not support in-place upgrades. Mixed versions are unsupported;
@@ -234,19 +244,18 @@ eight active interfaces. FR-5 and the CaaS branch of FR-7
 map to the shared BMI defaulting, visibility, projection, and enforcement cases;
 there is no separate CaaS behavior or changed CaaS boundary to duplicate.
 
-E1–E8 cover the current implementation, including required admission on a
-request-only adapter. E9 and E10 qualify providers that claim fail-closed
-support. E11 validates the current deployed preferred-enabled success path;
-E12 is the deferred deployed required-failure journey on a qualified provider.
-Planning approval is not execution evidence.
+E1–E8 cover persisted decisions, preferred fallback, and required rejection.
+E9 and E10 qualify fail-closed providers. E11 validates
+the current deployed preferred request; E12 is the deferred required-failure
+journey. Planning approval is not execution evidence.
 
 ---
 
 ## Provenance
 
 Authored: draft @ design 0.15.0 - cd88680, workspace feat/OSAC-3035-UEFI-Secure-Boot @ a3ec34fbf (169 behind origin/main)
-Final: respond @ design 0.15.0 - 760cf64, workspace feat/OSAC-3035-UEFI-Secure-Boot @ a3ec34fbf (306 behind origin/main)
+Final: respond @ design 0.15.0 - 760cf64, workspace feat/OSAC-3035-UEFI-Secure-Boot @ a3ec34fbf (350 behind origin/main)
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"a3ec34fbf","source_repo_branch":"feat/OSAC-3035-UEFI-Secure-Boot","commits_behind_main":306,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"a3ec34fbf","source_repo_branch":"feat/OSAC-3035-UEFI-Secure-Boot","commits_behind_main":350,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","revise","respond","respond","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
