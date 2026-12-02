@@ -69,7 +69,7 @@ The API examples use the public gRPC package `osac.public.v1` and proto field na
 | Read | Input and assertion |
 |---|---|
 | Allocation | Call `ExternalIPs/Get` with `{"id":"<allocation-id>"}`. Match `object.id` and save `object.status.address` (for example, `192.0.2.43` in an isolated fixture). Within `object.status.dns`, check `fqdn`, `state` and `reason` against the case. For tenant lists, call `ExternalIPs/List` with that identity and compare IDs in `items` across all pages. |
-| Tenant setting | Call `TenantDNSSettings/Get` with the tenant ID. Compare `enabled` and `domain_id` with the provider's assignment. Expect `assigned_suffix` to equal that domain's registered `spec.suffix`. With no assigned domain, the field is absent. |
+| Tenant setting | Call `TenantDNSSettings/Get` with the tenant ID. In the returned object, compare `spec.external_ip.enabled` and `spec.external_ip.domain_id` with the provider's assignment. Expect `status.external_ip.assigned_suffix` to equal that domain's registered `spec.suffix`. With no assigned domain, the suffix is absent. |
 | Provider operation | Call `ExternalIPDNSOperations/Get` with the saved work ID. Match the returned operation's `id`, `allocation_id`, `domain_id`, `zone`, `fqdn` and `revision` to the saved publication. Compare `desired_presence` and `outcome` at the step specified. |
 
 For authoritative cleanup, query the A name and the publisher's ownership TXT name separately with recursion disabled. Each must return an authoritative NXDOMAIN or authoritative NOERROR with no record of the requested type. Capture the server and the last answers. If a required lab vantage point is unavailable, report that assertion as blocked. Incorrect data from a reachable, verified view at the test deadline fails the assertion.
@@ -89,14 +89,15 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 ##### Steps
 
 1. As infrastructure admin call `DNSPublicationDomains/Create` with `{"object":{"spec":{"authority_view_id":"fixture-default","zone":"dns.example.test","suffix":"a.dns.example.test","publisher_ref":"dns-ci"}}}`. Repeat with suffix `b.dns.example.test`. Save both returned IDs. Call `DNSPublicationDomains/Get` with each ID and `DNSPublicationDomains/List` with `{}`. Call `DNSPublicationDomains/Delete` on the unused ID and repeat its Get and the List.
-2. Before either tenant has an allocation or assigned domain, read A's settings as its Tenant Admin through the API, CLI and console. As Cloud Provider Admin, set A's `domain_id` to the surviving ID with `enabled=false`. Repeat all three reads as A's Tenant Admin, then enable A and repeat them again. Read B's settings with B's own credentials.
+2. Before either tenant has an allocation or assigned domain, read A's settings as its Tenant Admin through the API, CLI and console. As Cloud Provider Admin, set A's `spec.external_ip.domain_id` to the surviving ID with `spec.external_ip.enabled=false`. Repeat all three reads as A's Tenant Admin. Enable A with a gRPC update masked to `spec.external_ip.enabled` only. Include the deleted domain ID in the submitted object, outside the mask. Repeat all three reads and read B with B's credentials.
+   In the API suite, send a maskless gRPC update containing only an explicit false for `spec.external_ip.enabled`. Read A again.
 3. Try the same enablement for B with a well-formed domain ID absent from the inventory. Separately repeat the domain Create with a suffix made of three 55-character labels (all `a`, all `b`, all `c`) followed by `.dns.example.test`. With a 48-character readable label and the 14-character scope label, the A name fits but adding the Operator's 15-character TXT prefix exceeds the DNS wire limit.
 4. On the VM deployment reserve an IPv4 for B, attach it to the test guest and run the suite's external SSH check against the numeric `object.status.address` from `ExternalIPs/Get`. Read that reservation in the deployed console. In Vitest render the same Disabled response from a fixture.
 
 ##### Expected Results
 
 - Each domain Get returns its own `object.id` and submitted `object.spec`. List includes both in `items`. After deletion, Get for the unused ID returns `NotFound` and only the surviving ID of the pair appears in List.
-- Initially Get omits `assigned_suffix` and the CLI and console show “No domain assigned” for A. While A is assigned but disabled, Get returns `enabled=false` and `assigned_suffix="a.dns.example.test"` (or the registered lab suffix). The CLI and console show that same suffix. Enabling changes only the enablement value among those settings.
+- Initially Get omits `status.external_ip.assigned_suffix` and the CLI and console show “No domain assigned” for A. Once assigned, Get returns the surviving domain ID and its suffix (`a.dns.example.test` in the fixture). The CLI and console label the fields “External IP DNS naming” and “External IP DNS suffix”. The masked update enables A despite the stale ID in its input. The maskless update disables A. After each update the saved domain ID and suffix still match the surviving registration.
 - B's update fails. A fresh Get still shows B disabled with no assigned suffix. The oversized ownership name causes Create to return `InvalidArgument`.
 - The guest answers at the reserved IPv4 with the expected SSH host key. The deployed console shows Disabled on that allocation. The unit fixture renders the same label.
 
@@ -128,9 +129,9 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 
 ##### Steps
 
-1. As Cloud Provider Admin, call `TenantDNSSettings/Update` for each tenant with its own registered `domain_id` and `enabled=true`. Keep both enabled. Save each reservation's FQDN and IPv4 from `ExternalIPs/Get`. On the hub, record the namespace/name of the Service selected by its assigned publisher.
+1. As Cloud Provider Admin, call `TenantDNSSettings/Update` for each tenant with its own registered `spec.external_ip.domain_id` and `spec.external_ip.enabled=true`. Keep both enabled. Save each reservation's FQDN and IPv4 from `ExternalIPs/Get`. On the hub, record the namespace/name of the Service selected by its assigned publisher.
 2. Query each name in its assigned zone until its authoritative A and ownership TXT match that tenant's IPv4, publisher and Service. Save both answers for B before proceeding.
-3. Set `enabled=false` for A alone, keeping A's `domain_id`. Poll A's authoritative A and TXT for cleanup. Query B's A and TXT alongside each poll and after B's next publisher reconciliation following A's cleanup. Read both tenants' settings and allocations again.
+3. Set `spec.external_ip.enabled=false` for A alone, masking only that leaf. Poll A's authoritative A and TXT for cleanup. Query B's A and TXT alongside each poll and after B's next publisher reconciliation following A's cleanup. Read both tenants' settings and allocations again.
 
 ##### Expected Results
 
@@ -265,7 +266,7 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 
 ##### Steps
 
-1. Change the domain under the same tenant settings. As its Tenant Admin, call `TenantDNSSettings/Get` and compare `assigned_suffix` with the destination registration. Retain the old publisher's access. Wait for reconciliation and authoritative cleanup.
+1. Update only `spec.external_ip.domain_id` on the same tenant. As its Tenant Admin, call `TenantDNSSettings/Get` and compare `status.external_ip.assigned_suffix` with the destination registration. Retain the old publisher's access. Wait for reconciliation and authoritative cleanup.
 2. Compare allocation and attachment IDs, query the old and new names at authority, and query the new name from the permitted outside client.
 
 ##### Expected Results
@@ -350,12 +351,12 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 
 1. Use A's Tenant Admin credentials with tenant settings and allocation read access and no provider domain inventory grant. Before A's first allocation, read its assigned suffix through the API, CLI and console while disabled. Use B's known IDs in `TenantDNSSettings/Get` and `ExternalIPs/Get`. Check for B's allocation across all pages of `ExternalIPs/List` as A.
 2. In the API suite, try to update DNS settings as Tenant Admin, submit output-only DNS status, and list provider diagnostics as Tenant User. Repeat the authorized reads and writes through the CLI.
-3. As a Cloud Provider Admin authorized to edit A's settings, attempt to override `assigned_suffix` while keeping A's original `domain_id`. Read A's settings again.
+3. As a Cloud Provider Admin authorized to edit A's settings, try an update masked to `status.external_ip.assigned_suffix`. Separately, try to toggle naming with a mask selecting the parent `spec.external_ip`. Read A's settings after each attempt.
 4. In Vitest, check which controls render for each role fixture. In Playwright, sign in as each real role. Open the settings and diagnostics views directly and apply the tenant filters. Verify the permitted reads and updates and check that denied access exposes no other tenant's data.
 
 ##### Expected Results
 
-- A's Tenant Admin sees its registered suffix even without a domain inventory grant. Reads using B's ID disclose no B settings or assigned suffix. After the attempted suffix override, Get still returns the suffix of A's original registration. Provider-authorized assignment changes succeed. Unauthorized writes return PermissionDenied. Clients cannot set observed DNS status.
+- A's Tenant Admin sees its registered suffix even without a domain inventory grant. Reads using B's ID disclose no B settings or assigned suffix. Both invalid mask attempts return `InvalidArgument`. Get still returns A's original enablement, domain ID and suffix. Provider-authorized assignment changes succeed. Unauthorized writes return PermissionDenied. Clients cannot set observed DNS status.
 - Tenant-facing lists and views disclose no foreign allocations, settings, backend errors or cleanup. Provider actions and filters match the granted scope.
 
 #### TC-D5-02: Distinguish submission from publisher health and confirmation
