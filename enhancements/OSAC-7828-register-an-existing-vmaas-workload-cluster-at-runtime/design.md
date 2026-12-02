@@ -76,8 +76,14 @@ owns VMaaS registration status.
    revision. Use `resourceVersion` for updates and re-read the Secret if
    the write outcome is uncertain.
 4. On first activation, the Hub saves the credential before committing the
-   pinned UID through Fulfillment feedback. Fulfillment accepts the commit
-   while the registration declares VMaaS and remains eligible for activation.
+   pinned UID through Fulfillment feedback. Fulfillment commits only while
+   the registration declares VMaaS and remains eligible for activation.
+   In the same transaction, require `spec.source_hub` to match the ready
+   canonical Hub from `NetworkClass.status.hub` in either networking mode.
+   Hold the NetworkClass row lock through the activation commit.
+   Retry activation while the canonical assignment is unavailable.
+   On mismatch, the registration remains cancellable. The operator reports
+   `VMaaSAvailable=False` with `PrerequisitesMissing` and the Hub to select.
    The Hub records the committed UID in CR status before enabling VM operations.
    If a restart interrupts this handoff, read the registration to recover the
    committed UID. Validate the current candidate for an uncommitted registration.
@@ -184,6 +190,6 @@ operator restart and that all VM consumers switch after approval.
 ## Provenance
 
 Authored: respond @ design 0.15.0 - 760cf64, workspace main @ 161e425c8
-Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, respond, respond
+Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
