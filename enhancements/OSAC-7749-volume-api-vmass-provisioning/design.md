@@ -70,8 +70,12 @@ called from it internally, and no public ComputeInstance API changes
 - Standalone volumes, add-disk, remove-disk, transfer, and hot-plug /
   hot-unplug — owned by the parent outcome OSAC-7318.
 - A stable name mapping between an OSAC volume and its provisioned
-  storage; DataVolume names keep the existing `<ci-name>-<disk-key>`
-  derivation (OSAC-7318).
+  storage (OSAC-7318). The DataVolume name is the volume's
+  deterministic record name, `ci-<ci-id>-<disk-key>` — the name the
+  `Volumes.Create` response returns, the CI side references in the VM
+  spec, and the Volume controller, deletion path, and adoption matching
+  all use. Every reference to the DataVolume name in this design means
+  this value.
 - Long-lived `PENDING` semantics for standalone volumes — a volume
   waiting for an owner before its target cluster and namespace can be
   resolved (OSAC-7318). This feature introduces `PENDING` as the initial
@@ -237,10 +241,10 @@ by fact, with no placement data on the volume record:
   same single target cluster the VM itself is placed on. Never
   represented on the Volume; multi-cluster placement is the §4.8
   extension path.
-- **DataVolume name:** the volume's own identity, referenced by the CI
-  side from the `Volumes.Create` response. The CI controller computes
-  no storage names; the Volume controller names the DataVolume after
-  the volume.
+- **DataVolume name:** the volume's deterministic record name
+  (`ci-<ci-id>-<disk-key>`), referenced by the CI side from the
+  `Volumes.Create` response. The CI controller computes no storage
+  names; the Volume controller names the DataVolume after the volume.
 - **VM namespace:** the operator's Volume controller resolves it once
   through a shared read-only helper (extracted from the CI controller's
   NetworkAttachment reconciliation — find the attachment by its
@@ -658,8 +662,9 @@ the feedback path once the operator has started provisioning [User].
 ### Database
 
 No schema migration. Volumes are stored as JSONB blobs; `owner`,
-`source`, and `target` are additive fields within the blob. Existing
-rows without them are unaffected (CaaS volumes).
+`disk_image`, `disk_key`, and `supplied_hub` are additive fields within
+the blob (Amendment 1). Existing rows without them are unaffected
+(CaaS volumes).
 
 `Create` writes **only the volumes table** — no cross-resource side
 effects. The ComputeInstance's `status.volumes` is a **projection**,
