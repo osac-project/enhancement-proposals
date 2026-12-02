@@ -4,7 +4,7 @@
 
 Feature: delegated tenant context for Cloud Provider Admins. The PRD uses named bullets; FR-1 through FR-5 below are local references to the five behavioral bullets in order. The Test bullet is delivered by this plan; Document is reviewed as a deliverable, not counted as runtime behavior.
 
-22 proposed automated cases; 5/5 behavioral requirements and 5/5 interface changes covered. None executed. API/CLI and audit are the first slice; the browser cases cover the deferred UI.
+23 proposed automated cases; 5/5 behavioral requirements and 5/5 interface changes covered. None executed. API/CLI and audit are the first slice; the browser cases cover the deferred UI.
 
 ## Test Case Index
 
@@ -19,6 +19,7 @@ Feature: delegated tenant context for Cloud Provider Admins. The PRD uses named 
 | TC-FR2-04 | Permission to use an account does not confer grant authority | IC-5 | critical |
 | TC-FR2-05 | Validate account-use bindings before storing them | IC-5 | critical |
 | TC-FR2-06 | Combine projects for one account without choosing between accounts | IC-5 | critical |
+| TC-FR2-07 | Create one support account on explicit setup without granting access | IC-5 | critical |
 | TC-FR3-01 | Scope project visibility and object IDs | IC-1 | critical |
 | TC-FR3-02 | Separate staffing authority from resource authority | IC-1 | critical |
 | TC-FR3-03 | Reject ambiguous targets | IC-1 | high |
@@ -101,11 +102,11 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 | IC-5 | critical | automated |
 
 **Steps:**
-1. Start with no grants in A. Use the design’s two ordinary `RoleBindings.Create` calls to grant P use of SA-A in Blue (vm-a) and grant SA-A VM List only. Give a second admin a separate use grant for SA-A in Blue. As each admin, list VMs in A and try to Get vm-a.
+1. Start with no grants in A. In one administrative CLI invocation, request both P’s use of SA-A in Blue (vm-a) and the VM List-only binding for SA-A. Inspect the bindings. Request only a use grant for a second admin in Blue, then inspect the bindings again. As each admin, list VMs in A and try to Get vm-a.
 2. Delete P’s use binding by its returned `object.id`. With the same logins, list A as each admin, then list B as P.
 3. Recreate P’s use binding for SA-A in Blue. With P’s original login, list A again.
 
-**Expected:** Initially both admins list only vm-a; neither can Get it. After revocation, P’s A List returns PermissionDenied/403, the other admin still lists vm-a, and P still lists vm-b in B. After restoration, P’s A List returns only vm-a, not vm-hidden.
+**Expected:** The first invocation creates two bindings; the second adds only the new admin’s use grant, leaving SA-A’s VM binding unchanged. Both admins list only vm-a; neither can Get it. After revocation, P’s A List returns PermissionDenied/403, the other admin still lists vm-a, and P still lists vm-b in B. After restoration, P’s A List returns only vm-a, not vm-hidden.
 
 #### TC-FR2-04: Permission to use an account does not confer grant authority
 
@@ -133,6 +134,19 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 
 **Steps:** Give P two use bindings for SA-A: Blue, and Blue plus Red. Both projects contain a VM. List, delete the second binding and List again. Then add a grant for a different active account in A that also has VM List; repeat List with the same login.
 **Expected:** P initially sees both projects, then only Blue. With two eligible accounts the request returns PermissionDenied and no data; Fulfillment does not choose one.
+
+#### TC-FR2-07: Create one support account on explicit setup without granting access
+
+| Interface Change | Priority | Automation |
+|---|---|---|
+| IC-5 | critical | automated |
+
+**Steps:**
+1. Start with a new tenant, a VM in Blue and no support account or grants. As P, select the tenant and request VM List. As the grantor, inspect accounts and bindings.
+2. In the component fixture, hold the account provisioner while two authorized setup requests run concurrently. Inspect bindings while the account is pending. Release the provisioner and inspect again at `READY`. Repeat setup and VM List without creating any grants.
+3. Explicitly bind VM List to the account and retry List as P. Then grant P use of that account in Blue and retry with the same login.
+
+**Expected:** Selecting the tenant and requesting List create nothing. Setup creates one tenant-owned account; both requests and the retry return the same ID. Neither provisioning nor setup creates a binding. List is denied with no grants and with only the account’s VM role; after P receives the use grant, List returns only Blue’s VM.
 
 ### FR-3: Enforce permissions
 
@@ -282,12 +296,12 @@ All five proposed interfaces have cases. The two RBAC examples depend on the pro
 
 | Metric | Count |
 |---|---|
-| Total test cases | 22 |
-| Critical | 17 |
+| Total test cases | 23 |
+| Critical | 18 |
 | High | 5 |
 | Medium | 0 |
 | Low | 0 |
-| Automated (planned) | 22 |
+| Automated (planned) | 23 |
 | Manual | 0 |
 | Behavioral requirements | 5 / 5 |
 | Interface changes | 5 / 5 |

@@ -42,9 +42,12 @@ Fulfillment verifies each delegated request at the public API and passes the ver
 
 ### Workflow Description
 
-1. Bind VM List to a service account in tenant A. Separately, grant the admin permission to use that account unless they already have it.
-2. The admin selects A and lists VMs. Existing grants suffice: no tenant-admin sign-off, second login or human `User` in A is required.
-3. Removing the admin’s last grant to use the account, or the account’s last VM List binding, denies the next List in A with the same login. Access in B is unchanged.
+**Configure the tenant’s support account once; grant each admin access separately.** The account’s role defines what it can do. An admin’s use grant defines which account they may use and in which projects. Both checks apply to every delegated request, even from a superuser. Ordinary superuser access is unchanged.
+
+1. On an authorized grantor’s first setup in tenant A, create A’s support account if needed. Account creation alone grants no access. Creating or selecting a tenant, listing VMs and checking permissions never trigger setup.
+2. Once the account is ready, the grantor binds VM List to it and grants the admin use of the account in the selected projects. If the account already has VM List, only the admin’s use grant is needed.
+3. The admin selects A and lists VMs with their own login. No tenant-admin sign-off or human `User` in A is required.
+4. Removing the admin’s last grant to use the account, or the account’s last VM List binding, denies the next List in A with the same login. Access in B is unchanged.
 
 ### API Extensions
 
@@ -54,7 +57,9 @@ Fulfillment verifies each delegated request at the public API and passes the ver
 | IC-2 · CLI | `--as-tenant A` applies to this invocation, including lookups and `can-i`. Show A on stderr; preserve structured stdout, saved defaults and ordinary `osac tenant` / `--tenant` behavior. | Choose tenant; switch correctly |
 | IC-3 · Provider UI (later) | Show the tenant on pages and confirmations. On switch, clear the old view and fetch fresh data and permissions. | Choose tenant; switch correctly |
 | IC-4 · Audit | Reuse `AuditRecords.List` for separate provider and tenant views. | Keep identity and audit |
-| IC-5 · Account use | Add `spec.account_use` to RoleBinding. Manage it through the ordinary RoleBindings API, not the delegated read endpoint. | Grant/revoke access |
+| IC-5 · Account use | Administrative setup creates or reuses the tenant’s support account. Manage explicit `spec.account_use` grants through the ordinary RoleBindings API, not the delegated read endpoint. | Grant/revoke access |
+
+**One CLI command, two grants.** On first setup, a grantor can request both bindings in one administrative CLI command. The CLI creates the account if needed, waits until it is ready, then calls `RoleBindings.Create` for each explicitly requested grant that is missing. These are separate grants, not separate approvals; no combined API endpoint is needed. Requesting only a use grant must not change the shared account’s role bindings.
 
 Use a dedicated gRPC listener so a lost selector cannot turn a delegated call into an ordinary one. The delegated REST route and UI proxy forward the selector and caller’s credential to that listener. Reject duplicate selectors (including gateway aliases) and conflicts between explicit flags, metadata or access reviews. Never retry a delegated call on the ordinary endpoint.
 
@@ -81,7 +86,18 @@ Require a validated human token with a group assigned by the trusted provider Id
 
 ### RBAC / Tenancy
 
-**Example: let one admin list VMs in project Blue.** Starting with no grants, a grantor calls `RoleBindings.Create` twice. In these gRPC JSON requests, `sa-17` identifies tenant A’s support account, `project-8` is Blue, and `role-3` is a proposed shared VM List-only role. The first binding form is **new**, not supported today:
+**Support account setup.** Fulfillment serializes setup per tenant. It reuses the recorded support account ID or, if none exists, creates the account with the grantor’s ordinary `ServiceAccounts.Create` permission in that tenant and records the returned ID. The [existing controller provisions it asynchronously](https://github.com/osac-project/osac/blob/a87c18b099b9a1ee48216fc13336bf229083a341/proto/public/osac/public/v1/service_accounts_service.proto#L104-L110). Check `ServiceAccounts.Get` for `READY` before writing either grant. If provisioning fails, stop without granting access. Never adopt an account by name alone or transfer old grants to a replacement ID.
+
+#### API example: let one admin list VMs in project Blue
+
+These are gRPC JSON requests with shortened IDs and response excerpts. On first setup, the management calls are:
+
+| Call | Request | Response |
+|---|---|---|
+| `ServiceAccounts.Create` | `{"object":{"metadata":{"tenant":"tenant-a","name":"provider-support"}}}` | `{"object":{"id":"sa-17"}}` |
+| `ServiceAccounts.Get` | `{"id":"sa-17"}` | Once provisioned: `{"object":{"id":"sa-17","status":{"state":"SERVICE_ACCOUNT_STATE_READY"}}}` |
+
+If neither grant exists, the grantor makes two `RoleBindings.Create` calls. The first says **who may use the account and where**: `provider-42` may use it in Blue (`project-8`). This binding form is **proposed**, not supported today:
 
 ```json
 {"object": {
@@ -93,7 +109,9 @@ Require a validated human token with a group assigned by the trusted provider Id
 }}
 ```
 
-The second uses the existing binding shape. The **account**, not the human, receives the VM permission:
+Response: `{"object":{"id":"use-42"}}`. This is the ID of the saved binding, not a credential.
+
+The second says **what the account may do**. It binds the proposed VM List-only role (`role-3`) to the account using the existing binding form:
 
 ```json
 {"object": {
@@ -102,7 +120,9 @@ The second uses the existing binding shape. The **account**, not the human, rece
 }}
 ```
 
-With the same login, the admin can now list only Blue’s VMs in A; Get is still denied. To revoke just this admin’s use, call `RoleBindings.Delete` with the first response’s `object.id`. The next List is denied; other admins keep their grants. Deleting the second binding instead removes List for everyone using that account unless another binding grants it.
+Response: `{"object":{"id":"vm-list-17"}}`. To add another admin, create only their use grant: the account already has VM List.
+
+The admin now sends `ComputeInstances.List({})` with their own token and `x-osac-target-tenant: tenant-a`. If Blue contains only `vm-a`, the response is `{"size":1,"total":1,"items":[{"id":"vm-a"}]}`; Get is still denied. To revoke just this admin, the grantor sends `RoleBindings.Delete({"id":"use-42"})`, which returns `{}`. The next List is denied if this was their last use grant. Deleting the account’s last VM List binding instead removes List for everyone using it.
 
 **Grant validation.** Add `AccountUse account_use = 4` to the [existing spec](https://github.com/osac-project/osac/blob/a87c18b099b9a1ee48216fc13336bf229083a341/proto/private/osac/private/v1/role_binding_type.proto), leaving ordinary bindings unchanged. It cannot coexist with `role`, `users` or `service_accounts`. On public and private writes, assign the tenant and apply any update mask before validating the resulting object:
 
@@ -186,4 +206,4 @@ Final: revise @ design 0.15.0 - 760cf64, workspace codex/osac-7125-delegated-vm-
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"bbb95f1ec (dirty)","source_repo_branch":"codex/osac-7125-delegated-vm-api-cli","commits_behind_main":0,"commits_ahead_main":407,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"bbb95f1ec (dirty)","source_repo_branch":"codex/osac-7125-delegated-vm-api-cli","commits_behind_main":0,"commits_ahead_main":407,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
