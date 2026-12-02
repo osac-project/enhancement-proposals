@@ -3,7 +3,7 @@ title: managed-dns-names-for-externalip-allocations
 authors:
   - tohughes@redhat.com
 creation-date: 2026-12-01
-last-updated: 2026-12-01
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-6156
   - https://redhat.atlassian.net/browse/OSAC-6159
@@ -51,10 +51,12 @@ Fulfillment owns assignment and persists unfinished work. The OSAC operator mana
 1. The Cloud Infrastructure Admin installs the GA Operator and configures its publisher, provider Secret and allowed zones. The admin registers each allowed publication domain in OSAC. [Supported provider configuration](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html-single/networking_operators/index)
 2. The Cloud Provider Admin selects a domain and enables naming. The Tenant Admin can read both settings before the first allocation and while naming is off.
 3. Fulfillment assigns a name to each eligible allocation. Both privately routed and internet-routable addresses use the selected domain.
-4. The Tenant User reads the name in External IPs, the CLI or the API. DNS failures leave provisioning, attachment and use by IP independent.
+4. The UI, CLI and API show the allocation’s assigned name and the publication state supported by current evidence. DNS failures leave provisioning, attachment and use by IP independent.
 5. Release, disablement or a domain change starts cleanup. The Cloud Infrastructure Admin can find the work after the original allocation leaves inventory.
 
-A **publication** links one allocation to its DNS name and address in a selected authority. Its **claim** reserves that name against competing allocations in the same authority and view. The **scope token** is the persisted tenant/project discriminator in the name. Fulfillment stores the **work** needed to publish or withdraw the record. Its immutable **work ID** identifies one publication lifetime. Its **revision** increases when desired state changes and stays the same on retry. The **source** is the allocation-specific Kubernetes Service. The **publisher** is the Red Hat-managed ExternalDNS process that watches selected Services and writes DNS.
+A **publication** links one allocation to its DNS name and address in a selected authority. Its **claim** reserves that name against competing allocations in the same authority and view. The **scope token** is the persisted tenant/project discriminator in the name. Fulfillment stores the **work** needed to publish or withdraw the record. Its immutable **work ID** identifies one publication lifetime. Its **revision** increases when desired state changes and stays the same on retry.
+
+The **source** is the Kubernetes object that supplies the name and IPv4 to the Red Hat ExternalDNS **publisher**. In OSAC 0.6, the OSAC operator creates an annotated Service for this purpose.
 
 ### API Extensions
 
@@ -65,7 +67,7 @@ Proposed interfaces below use the public REST prefix `/api/fulfillment/v1` and t
 | IC-1 | `ExternalIPDNSDomains` Create/Get/List/Delete at `/external_ip_dns_domains`. Immutable entries identify canonical authority/view, zone, suffix and hub publisher reference. | D1, D4, D6 |
 | IC-2 | `TenantDNSSettings` Get/Update at `/tenant_dns_settings/{id}`. Fields are `enabled: bool` and `domain_id: string`. Default disabled. Preserve assigned domain on disable. | D1, D4, D5 |
 | IC-3 | `ExternalIPs` Get/List add output-only `status.dns` with `fqdn`, `state` and `reason`. Allocation state and address retain their existing meanings. | D1–D6 |
-| IC-4 | Private DNS work and hub reconciliation create or withdraw one selected Service per publication lifetime. Private feedback identifies work ID and revision. | D1–D6 |
+| IC-4 | Fulfillment requests publication or withdrawal. The hub operator reconciles one source per publication lifetime and returns feedback for the work ID and revision. | D1–D6 |
 | IC-5 | Provider-authorized `ExternalIPDNSOperations` Get/List at `/external_ip_dns_operations`. Filter by tenant, zone, FQDN and outcome. Include former domain, allocation ID, reason and observation time. | D4, D5 |
 | IC-6 | Extend `osac get externalips` and `osac describe externalip`. Add get/edit for tenant DNS settings, get for operations and create/get/delete for domains. | D1, D2, D4–D6 |
 | IC-7 | Add names and status to External IPs, DNS settings to tenant details, and domain management and cleanup diagnostics to provider administration. | D1, D2, D4–D6 |
@@ -200,6 +202,8 @@ Qualify the selected GA Operator and operand digests against private Infoblox wi
 
 Migrate storage and install RBAC before enabling naming. Existing tenants start disabled. Enabling enumerates existing allocations. Before downgrade, disable publication and drain outstanding work while the writer retains zone access. Retain work and configuration if cleanup remains unconfirmed.
 
+If a supported Red Hat release adds `DNSEndpoint`, the hub operator could create it from the same publication request. A current-generation `Ready=True` with reason `Programmed` would report the publisher’s reconciliation result. D5 defines the evidence required to display `Published`. Before migrating live Services, qualify the handoff in BIND9 and the intended Infoblox view. After cleanup, the A record must match the allocation’s IPv4 and the ownership TXT must identify the new source. [Red Hat source request](https://redhat.atlassian.net/browse/RFE-8112) · [Upstream status](https://github.com/kubernetes-sigs/external-dns/pull/6609) · [Proposed ownership fix](https://github.com/kubernetes-sigs/external-dns/pull/6833)
+
 ## Version Skew Strategy
 
 Roll out additive APIs before new controllers and clients. Old clients ignore DNS fields. New clients show unavailable on older servers. Enable publication after the server and hub controller agree on the work format.
@@ -216,7 +220,7 @@ Provide an isolated Infoblox zone, restricted publisher credentials and a permit
 
 ## Provenance
 
-Authored: respond @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
-Phases: draft, revise, revise, revise, revise, revise, respond
+Authored: revise @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
+Phases: draft, revise, revise, revise, revise, revise, respond, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
