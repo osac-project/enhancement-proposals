@@ -22,16 +22,12 @@ providers use a cluster dedicated to and optimized for tenant VM workloads.
 - For OSAC 0.6, runtime registration designates one existing OpenShift
   Virtualization cluster as the installation's VMaaS target and supplies
   access credentials, including when the cluster is not registered with
-  ACM. The one-target restriction applies only to VMaaS and does not limit
-  AI registrations.
+  ACM. Providers can register MaaS Hubs and import spokes alongside the
+  single VMaaS target. VMaaS registration also works with MaaS disabled.
 - The install-time VMaaS workload-cluster configuration option is removed.
-  Registration and updates to VMaaS workload-cluster configuration are
-  supported only through the workload-cluster API. The Cloud Provider Admin
-  UI and CLI submit these operations through that API rather than providing
-  separate configuration paths.
-- Registration administration is available through the Cloud Provider Admin
-  UI and applicable API/CLI workflows. It requires provider-admin
-  authorization and is not available to tenant roles.
+  Only authorized Cloud Provider Admins can register the target, view its
+  registration details, or update its configuration through the UI, CLI,
+  or API.
 - Registration verifies cluster identity, connectivity, required access and
   existing VMaaS prerequisites. Admins can distinguish a usable registration
   from a failed one and receive actionable errors identifying what needs
@@ -114,6 +110,9 @@ cluster.
 
 ## Dependencies
 
+- VMaaS builds on the provider-admin cluster registration capability defined
+  for MaaS Hubs and spokes.
+  [OSAC-6488 PRD](../OSAC-6488-import-hub-registered-clusters-for-ai-workloads/prd.md)
 - Existing VMaaS lifecycle, status and console capabilities depend on the
   registered target remaining usable. Their existing supported behavior
   must remain available through runtime registration.
