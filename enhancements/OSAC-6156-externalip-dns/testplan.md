@@ -59,6 +59,20 @@ Each case names its execution rows below. DEV owns unit, Envtest, component inte
 
 The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/INTEGRATION-TESTING.md) defines these tiers. The Infoblox lab, BIND contract target and DNS-specific test selectors are not established CI coverage. Infrastructure/QE own the lab prerequisite under the [design handoff](https://redhat.atlassian.net/browse/OSAC-6159). At decomposition, assign the BIND9 harness to networking development and private Infoblox lab provisioning to infrastructure/QE. Both dedicated tickets are currently unassigned.
 
+## Test fixtures and API reads
+
+Use two test tenants, A and B, and save their assigned IDs. Use project path `engineering/dev` in both tenants and `finance/dev` as A's sibling project. Use `build-07` for the same-name cases. In an isolated fixture use zone `dns.example.test`, suffixes `a.dns.example.test` and `b.dns.example.test`, authority/view ID `fixture-default` and publisher `dns-ci`. In a deployed lab substitute the delegated zone, registered view ID, configured publisher and pool address. Capture fresh IDs in each run. For cases that seed DNS before requesting a name, read the persisted scope label from a differently named reservation in the same tenant and project.
+
+The API examples use the public gRPC package `osac.public.v1` and proto field names. The domain, settings, operation and allocation DNS fields are proposed. The state assertions use customer-visible meanings. [API design](design.md)
+
+| Read | Input and assertion |
+|---|---|
+| Allocation | Call `ExternalIPs/Get` with `{"id":"<allocation-id>"}`. Match `object.id` and save `object.status.address` (for example, `192.0.2.43` in an isolated fixture). Within `object.status.dns`, check `fqdn`, `state` and `reason` against the case. For tenant lists, call `ExternalIPs/List` with that identity and compare IDs in `items` across all pages. |
+| Tenant setting | Call `TenantDNSSettings/Get` with the tenant ID. Compare `enabled` and `domain_id` with the values supplied to `TenantDNSSettings/Update` for that ID. |
+| Provider operation | Call `ExternalIPDNSOperations/Get` with the saved work ID. Match the returned operation's `id`, `allocation_id`, `domain_id`, `zone`, `fqdn` and `revision` to the saved publication. Compare `desired_presence` and `outcome` at the step specified. |
+
+For authoritative cleanup, query the A name and the publisher's ownership TXT name separately with recursion disabled. Each must return an authoritative NXDOMAIN or authoritative NOERROR with no record of the requested type. Capture the server and the last answers. If a required lab vantage point is unavailable, report that assertion as blocked. Incorrect data from a reachable, verified view at the test deadline fails the assertion.
+
 ## Test Cases
 
 ### D1 — Tenant enablement and eligible allocations
@@ -73,15 +87,15 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 
 ##### Steps
 
-1. Through the authenticated domain API, Create a domain for each suffix. Get each by its returned ID and List both. Delete the unused domain, then Get its ID and List again.
-2. Read both tenant settings, assign the remaining domain to A, then enable A. Read settings through each authorized interface.
-3. Attempt to enable B with an unknown domain ID. Attempt to register a suffix whose ownership TXT name would exceed DNS limits.
-4. On the VM deployment reserve an IPv4 for B, attach it to the test guest and run the suite's external SSH check against that numeric address. Read that reservation in the deployed console. In Vitest render the same Disabled response from a fixture.
+1. As infrastructure admin call `DNSPublicationDomains/Create` with `{"object":{"spec":{"authority_view_id":"fixture-default","zone":"dns.example.test","suffix":"a.dns.example.test","publisher_ref":"dns-ci"}}}`. Repeat with suffix `b.dns.example.test`. Save both returned IDs. Call `DNSPublicationDomains/Get` with each ID and `DNSPublicationDomains/List` with `{}`. Call `DNSPublicationDomains/Delete` on the unused ID and repeat its Get and the List.
+2. Call `TenantDNSSettings/Get` for A and B. As an authorized provider admin, call `TenantDNSSettings/Update` for A with `domain_id` set to the surviving ID and `enabled=false`, then with `enabled=true`. Compare the settings read after each write with the CLI and console.
+3. Try the same enablement for B with a well-formed domain ID absent from the inventory. Separately repeat the domain Create with a suffix made of three 55-character labels (all `a`, all `b`, all `c`) followed by `.dns.example.test`. With a 48-character readable label and the 14-character scope label, the A name fits but adding the Operator's 15-character TXT prefix exceeds the DNS wire limit.
+4. On the VM deployment reserve an IPv4 for B, attach it to the test guest and run the suite's external SSH check against the numeric `object.status.address` from `ExternalIPs/Get`. Read that reservation in the deployed console. In Vitest render the same Disabled response from a fixture.
 
 ##### Expected Results
 
-- Before deletion, Get and List return both IDs with the registered zone, suffix, authority/view and publisher reference. After deletion, Get on the unused ID returns `NotFound` and List contains only the surviving ID of the two.
-- A shows enabled and its assigned domain. B remains disabled. An absent domain reference prevents enablement. The malformed domain returns InvalidArgument.
+- Each domain Get returns its own `object.id` and submitted `object.spec`. List includes both in `items`. After deletion, Get for the unused ID returns `NotFound` and only the surviving ID of the pair appears in List.
+- Both tenants start disabled. A retains the surviving `domain_id` across both updates and ends enabled. B's update fails and a fresh Get still shows B disabled. The oversized ownership name causes Create to return `InvalidArgument`.
 - The guest answers at the reserved IPv4 with the expected SSH host key. The deployed console shows Disabled on that allocation. The unit fixture renders the same label.
 
 #### TC-D1-02: Reconcile existing and new eligible allocations
@@ -95,7 +109,7 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 ##### Steps
 
 1. Enable naming, then add another independent reservation. Include privately routed and internet-routable addresses in the test pool configuration.
-2. Read the returned names and inspect the selected hub Services. Compare their targets to the addresses on each eligible allocation.
+2. Call `ExternalIPs/Get` for each eligible ID. Compare the selected Service's hostname and target annotations with `object.status.dns.fqdn` and `object.status.address`. Inspect the hub for any ExternalIP publication Service belonging to the two excluded allocations.
 
 ##### Expected Results
 
@@ -132,7 +146,7 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 
 ##### Steps
 
-1. Read both proposed FQDNs. Inspect the Services selected by the publisher. Restart reconciliation and repeat the reads.
+1. Call `ExternalIPs/Get` for the VM allocation and reservation IDs. Compare their DNS `fqdn`, `state` and `reason` with the selected Services. Restart reconciliation and repeat both reads.
 2. Release the winner, allow retirement and handoff, then check the waiting allocation through the API, CLI and UI.
 3. In the DB suite, submit concurrent claim requests with the same normalized FQDN, different allocation owners and two registrations for the same suffix in different views. Move the winning owner’s publication to the other view, then replay its old withdrawal.
 
@@ -192,7 +206,7 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 
 ##### Steps
 
-1. Attach to VM A, detach, then attach to VM B. Read allocation status after each operation and query from the permitted client.
+1. Attach to VM A, detach, then attach to VM B. After each operation call `ExternalIPs/Get` with the original reservation ID, compare its FQDN and address with the baseline, and resolve the name from the permitted client.
 2. Release the reservation after removing its last attachment. Query the authority for its A and ownership TXT.
 
 ##### Expected Results
@@ -206,18 +220,18 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 |---|---|---|
 | IC-2, IC-3, IC-4, IC-5 | critical | manual |
 
-**Execution:** VM, DNS. **Preconditions:** Use an isolated zone, one reusable address and controlled provider access. Record the old Service identity, a surviving allocation's FQDN and a foreign sentinel.
+**Execution:** VM, DNS. **Preconditions:** Use an isolated zone, one reusable address and controlled publisher access. Save the old allocation and Service identities, a surviving allocation's FQDN and address, and an unrelated tenant's and a foreign owner's control records. Include a second published reservation with a distinct name to release without replacement.
 
 ##### Steps
 
-1. Interrupt publisher access. Disable naming, release the old reservation, and reserve its name and exact address for a new allocation. Create another eligible allocation while disabled.
+1. Interrupt publisher access. Disable naming, release both reservations marked for release, and reserve the first one's name and exact address for a new allocation. Create another eligible allocation with a different name while disabled.
 2. Re-enable the same suffix and restart the OSAC controller with old cleanup outstanding. Restore access. Allow the old work and current sources to reconcile.
-3. Record the replacement's distinct Service name. Query the authoritative A and TXT in the selected Infoblox view until they match the replacement or the test deadline expires.
+3. Save the replacement Service's namespace and name. Poll A and ownership TXT in the selected Infoblox view for the replacement, survivor, new allocation and retired distinct name. Sample the control records alongside them. Timestamp any temporary loss of the reused name for D4 review.
 
 ##### Expected Results
 
-- The A set contains exactly the reused IPv4 and the TXT identifies the expected publisher and replacement Service. A TXT still naming the retired Service at the deadline fails the handoff even if the address resolves. Obsolete names are gone. The survivor regains its original name, and the newly eligible allocation resolves.
-- The foreign sentinel and other tenants' records retain their values. The test judges the replacement at convergence. Record an observed transient loss for D4 review. Impose no atomic-delete protocol.
+- By the deadline, the replacement has exactly the reused IPv4 and its TXT identifies the expected publisher and replacement Service. A TXT naming the retired Service fails the handoff even when the A answer is correct.
+- At convergence the survivor has its original FQDN and address, and the allocation created while disabled has its own FQDN and address. Each TXT identifies its current Service. The distinct name released without replacement passes the authoritative cleanup check. Both controls match their saved values at every sample.
 
 #### TC-D4-03: Move between accessible publication domains
 
@@ -247,17 +261,18 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 |---|---|---|
 | IC-1, IC-2, IC-5, IC-6, IC-7 | critical | manual |
 
-**Execution:** API, VM, BROWSER, DNS. **Preconditions:** Keep the destination accessible. Block access to the former authority. Save the former binding, FQDN and work ID.
+**Execution:** API, VM, BROWSER, DNS. **Preconditions:** Publish two allocations in the former zone, one to retain and one to release. Save their allocation IDs, IPv4s, FQDNs, work IDs and domain ID. Derive each destination name from its existing readable and scope labels and the destination suffix. Block the publisher's access to the former authority and keep the destination accessible.
 
 ##### Steps
 
-1. Move the tenant to the destination and release an affected allocation. List old-domain work through authorized CLI, API and console credentials.
-2. Attempt to remove the old domain registration. Restore access. Record the authoritative outcomes and the runtime evidence available to close each operation.
+1. Move the tenant to the destination. Call `ExternalIPs/Delete` for the allocation marked for release. As a provider admin, filter `ExternalIPDNSOperations/List` by former zone and tenant, then Get each saved work ID. Compare with the CLI and provider console.
+2. As infrastructure admin call `DNSPublicationDomains/Delete` with the former domain ID, then Get that ID. Restore the publisher's access. Query both old A/TXT pairs, the survivor's destination pair and the released allocation's destination name. Re-read both old operations after Service withdrawal.
 
 ##### Expected Results
 
-- The work remains discoverable after release. The guarded removal returns FailedPrecondition and identifies affected names. There is no requirement to publish in the destination during the outage.
-- After recovery the intended names converge and obsolete owned records disappear. Without a GA completion signal, the admin still sees unconfirmed cleanup. Record the resulting retirement limitation.
+- After release, the provider API, CLI and console still identify both old work IDs, former zone and FQDNs. Delete returns `FailedPrecondition` identifying the affected names. Get returns the original registration.
+- By the recovery deadline, both former names and the released allocation's destination name pass the authoritative cleanup check. In the destination the survivor's A set contains exactly its saved IPv4 and its TXT identifies the destination publisher and Service.
+- With the 0.6 Service publisher, both former operations retain `desired_presence=Absent` and `outcome=CleanupAwaitingConfirmation` after withdrawal, including after QE observes DNS removal. An operation disappearing or reporting `CleanupConfirmed` solely on Service withdrawal fails.
 
 #### TC-D4-05: Replay stale work after controller restart
 
@@ -289,14 +304,14 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 
 1. Against the baseline server, describe both reservations with the candidate CLI. Check the existing fields and the unavailable DNS information.
 2. Install the candidate schema, API, CRD and RBAC with naming disabled. Read both reservations with the baseline CLI against the candidate server. Finish the controller rollout. Read again with the candidate CLI, assign a registered test domain to the tenant, enable naming and verify both existing reservations receive an FQDN.
-3. After the lab confirms publication, interrupt the publisher's provider access and disable naming. Read pending cleanup through the candidate API and try to delete the referenced domain. Restore publisher access and let cleanup reconcile.
+3. After the lab confirms publication, interrupt the publisher's provider access and disable naming. Use the candidate’s `ExternalIPDNSOperations/Get` for each saved work ID and call `DNSPublicationDomains/Delete` for the referenced domain. Restore publisher access and let cleanup reconcile.
 4. Check the recorded work for both reservations. If the integration cannot confirm cleanup, retain the candidate deployment, work and domain. Record the downgrade as blocked. If the integration confirms drainage and the lab verifies authoritative removal, downgrade the disposable deployment to the recorded baseline packages using the existing database.
 5. After a completed downgrade, read both allocations and the attachment with the baseline CLI against the baseline server. Compare the IDs, addresses and target VM to the saved values. Check that the detached reservation still has no attachment.
 
 ##### Expected Results
 
 - The candidate CLI can read existing allocation fields on the baseline server and indicates DNS information is unavailable. The baseline CLI can read those fields on the candidate server. The candidate CLI shows Disabled before enablement and shows both assigned FQDNs after backfill.
-- Domain deletion during pending cleanup returns FailedPrecondition. Record the blocked downgrade separately from the successful retention check. A completed downgrade passes only when both reservations and their original attachment state match the baseline snapshot.
+- Domain deletion during pending cleanup returns FailedPrecondition. While runtime cleanup is unconfirmed, the original registration and both operations remain readable on the candidate deployment and the downgrade is blocked. A completed downgrade passes only when both reservations and their original attachment state match the baseline snapshot.
 
 ### D5 — Role-scoped visibility and publication evidence
 
@@ -310,7 +325,7 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 
 ##### Steps
 
-1. Exercise settings reads before first allocation and while disabled. Request another tenant's settings and allocation using known IDs and list filters.
+1. As A's Tenant Admin, call `TenantDNSSettings/Get` before A's first allocation and while disabled. Use B's known IDs in `TenantDNSSettings/Get` and `ExternalIPs/Get`. Call `ExternalIPs/List` as A and check for B's allocation ID across all pages.
 2. In the API suite, try to update DNS settings as Tenant Admin, submit output-only DNS status, and list provider diagnostics as Tenant User. Repeat the authorized reads and writes through the CLI.
 3. In Vitest, check which controls render for each role fixture. In Playwright, sign in as each real role. Open the settings and diagnostics views directly and apply the tenant filters. Verify the permitted reads and updates and check that denied access exposes no other tenant's data.
 
@@ -330,7 +345,7 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 ##### Steps
 
 1. With the publisher healthy, use the ordered VM suite's `_assert_external_ip_ssh` check from its permitted external path against the attached allocation's numeric IPv4. Verify the expected guest host key.
-2. Block only the test publisher's connection to its DNS provider. Keep the VM ingress path and authoritative test client reachable. Create the detached reservation and wait for its selected Service. During the outage, repeat the numeric-IP SSH check against the same attached guest. Read both allocations through the API, CLI and deployed console.
+2. Block only the test publisher's connection to its DNS provider. Keep the VM ingress path and authoritative test client reachable. Create the detached reservation and wait for its selected Service. During the outage, repeat the numeric-IP SSH check against the same attached guest. Call `ExternalIPs/Get` for each ID and compare its address, DNS state and reason with the CLI and deployed console.
 3. Restore provider access. With the same detached allocation ID and Service, poll the authority for exactly its reserved IPv4 and its own ownership TXT. Compare the attached allocation and attachment IDs to the baseline.
 4. Separately use the lab's fault control to hold the dedicated publisher's Pods unready. Capture the Operator's resulting health condition and compare the diagnostics with an OSAC claim conflict. Restore the Pods and check recovery. Use the observed condition as the fixture for HUB/API and Vitest. Record a missing condition as an unobserved shared failure.
 
@@ -345,17 +360,18 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 |---|---|---|
 | IC-3, IC-4, IC-5, IC-6, IC-7 | critical | manual |
 
-**Execution:** VM, DNS, BROWSER. **Preconditions:** Use the 0.6 Service publisher with a healthy reported condition, an isolated FQDN, and a DNS test identity that can seed and remove fixture records in the selected view.
+**Execution:** VM, DNS, BROWSER. **Preconditions:** Use the 0.6 Service publisher with a healthy reported condition and a DNS test identity for the selected view. In a dedicated tenant with a known project scope, disable naming and reserve `build-07`. Save its IPv4 and derive its expected name from the scope and assigned suffix.
 
 ##### Steps
 
-1. Seed an A record containing the expected IPv4 and a TXT with a different publisher owner. Request the same name. After source submission and a publisher pass, read the allocation through the UI, CLI and API and query the authoritative A and TXT.
-2. Remove the foreign A/TXT through its owner. With the same request in place, wait for the allocation’s own A/TXT. Delete that pair through the test identity, let the publisher restore it, then repeat the DNS and runtime checks.
+1. Seed the expected FQDN and IPv4 under a different publisher owner and save the complete A and TXT answers. Enable naming for the tenant. After source submission and a publisher pass, query the authority and call `ExternalIPs/Get` for the allocation ID. Compare its DNS state with the CLI and console.
+2. Remove the foreign pair through its owner. With the same allocation and Service in place, poll until the OSAC-owned pair appears. Delete that pair using the lab identity and wait for the publisher to restore it. Repeat the authority, API, CLI and console checks at each recovery.
 
 ##### Expected Results
 
-- While the foreign records exist, the authoritative A and TXT retain their original values. After the fixture owner releases them and after the later deletion, the authoritative A and TXT converge to the allocation’s exact IPv4, publisher and Service.
-- After successful submission, all three interfaces show `Publication requested` during the foreign conflict and after both recoveries. A matching IPv4, publisher health or a successful lab lookup cannot promote the runtime state to `Published`. TC-D2-02 separately verifies an OSAC-detected competing claim.
+- After the publisher pass with foreign ownership, the A set and complete TXT equal the seeded answers. Replacing the foreign TXT fails this checkpoint even when the IPv4 matches.
+- After the owner releases the pair and again after the lab deletes the OSAC pair, the authority returns exactly the allocation's IPv4 and a TXT naming its publisher and Service by the deadline for each recovery.
+- At all three checkpoints `object.status.dns.fqdn` equals the requested name and its state corresponds to `Publication requested` in the API, CLI and console. Reporting `Published` at any checkpoint fails the runtime assertion.
 
 #### TC-D5-04: Find failed or outstanding work after release
 
@@ -367,12 +383,12 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 
 ##### Steps
 
-1. Filter the diagnostics by tenant, zone and FQDN after deleting the allocation. Inspect work details with provider credentials.
+1. Call `ExternalIPs/Delete` for the allocation. As a provider admin, call `ExternalIPDNSOperations/List` with the saved tenant, former zone and FQDN filters. Get the returned operation by its work ID.
 2. Compare returned IDs, reasons and former-domain data across CLI, public API and the provider console.
 
 ##### Expected Results
 
-- The matching old work identifies its former tenant, zone and FQDN. Release does not remove the diagnostic. Source failure and cleanup awaiting confirmation have distinct reasons.
+- The filtered IDs include the released allocation's work and exclude the controls from the other tenant and zone. Get returns its saved `tenant_id`, `allocation_id`, `domain_id`, `zone` and `fqdn`. The seeded source failure has outcome `SourceFailed`. The withdrawn source has `CleanupAwaitingConfirmation`. Each observation carries its corresponding reason and observation time.
 - All three interfaces return the same matching work. Tenant credentials cannot enumerate that provider inventory.
 
 ### D6 — Release qualification in a private zone
@@ -383,24 +399,24 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 |---|---|---|
 | IC-1, IC-3, IC-4, IC-6, IC-7 | critical | manual |
 
-**Execution:** VM, BM, DNS, BROWSER. QE initiates the lab run, reviews the evidence for each allocation mode and records the result. **Preconditions:** Provision the GA Red Hat Operator, a private Infoblox zone and a permitted outside test client. Enable only ExternalIP naming. Seed an unrelated control.
+**Execution:** VM, BM, DNS, BROWSER. QE initiates the lab run, reviews the evidence for each allocation mode and records the result. **Preconditions:** Provision the GA Red Hat Operator, a private Infoblox zone and a permitted outside test client. Enable only ExternalIP naming. Use distinct short resource names for the three modes and seed an unrelated control.
 
 ##### Steps
 
 1. Inspect the installed `ExternalDNS` resource. Verify that `spec.source.service.serviceType` includes `ClusterIP`, the selector matches OSAC's label, and the publisher allows hostname annotations.
-2. Create each allocation through its normal OSAC workflow below. Read its name and reserved IPv4. Poll Infoblox DNS directly for the A and ownership TXT using the publication check above.
+2. Create each allocation through its normal OSAC workflow below. Call `ExternalIPs/Get` with the assigned ID. Save `object.status.dns.fqdn`, `object.status.address` and the selected publisher and Service. Poll the intended Infoblox authority for the A and TXT.
 3. Resolve the FQDN through the outside client's normal resolver. Capture the customer-visible status independently. Exercise the specified release and poll the authority for removal. Check the unrelated control.
 
 ##### Expected Results
 
-- Each FQDN resolves externally to its own IPv4 address. Authority shows the expected owner/source, then removes its A/TXT on release and preserves the control.
-- Record four results per row. The UI, CLI and API must show `Publication requested` after submission. The authoritative A/TXT, outside-client resolution, and authoritative cleanup must each pass independently.
+- Score each row on four independent checks. After submission the API, CLI and console show `Publication requested`. The intended authority serves exactly the saved IPv4 and the expected publisher and Service in TXT. The permitted client's normal resolver returns exactly that IPv4. After release both owned records pass the authoritative cleanup check and the unrelated control matches its baseline.
+- A row passes only when all four checks and its lifecycle assertions below pass. A wrong answer at the deadline fails that check. If the outside-client resolver is inaccessible, mark that check blocked and retain the results from the authority.
 
-| Variation | Additional action or expected outcome |
-|---|---|
-| Independent reservation | Resolve before first attachment and again with an attached VM lacking guest DNS access. Detach and release. |
-| Automatic VM | Name starts with the VM resource name. Delete the VM and verify its automatic allocation and records are released. |
-| Automatic standalone bare metal | Name starts with the bare-metal instance name. Delete the instance and verify its automatic allocation and records are released. |
+| Allocation mode | Publication checkpoint | Release checkpoint |
+|---|---|---|
+| Independent reservation | The readable label equals the short reservation name. Verify authority and outside resolution before first attachment, while attached to a VM without guest DNS access, and after detachment. The FQDN, IPv4 and Service stay the same. | Explicitly release the detached reservation. Get by its saved ID returns `NotFound` and the authoritative A and TXT disappear. |
+| Automatic VM | The readable label equals the short VM name. Its FQDN serves the automatic allocation's IPv4. | Delete the VM. Get for its automatic allocation eventually returns `NotFound` and its authoritative A and TXT disappear. |
+| Automatic standalone bare metal | The readable label equals the short bare-metal instance name. Its FQDN serves that instance's automatic allocation IPv4. | Delete the instance. Get for its automatic allocation returns `NotFound` and its authoritative A and TXT disappear. |
 
 #### TC-D6-02: Prove the provider writes and cleans up in the intended view
 
@@ -408,17 +424,21 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 |---|---|---|
 | IC-1, IC-4 | critical | manual |
 
-**Execution:** DNS, VM. **Preconditions:** The DNS admin identifies the grid's default view and intended private zone. Set independent sentinels in another view serving the same zone name.
+**Execution:** DNS, VM. **Preconditions:** The DNS admin identifies the grid's default view and intended private zone. Use two registered suffixes in that zone with the same publisher. Give each view a distinct marker at the same test name so QE can verify the query path. In the other view seed foreign A/TXT pairs at both planned allocation names and save their values.
 
 ##### Steps
 
-1. Capture the configured zone reference and publisher identity. Create, update the desired source through normal allocation lifecycle, then withdraw it.
-2. Query both views from verified vantage points through creation and cleanup. Record the default view's actual name and the result for each control.
+1. Save the actual default view name, registered zone and publisher identity. Verify the marker from each query path before creating the allocation. If the required view cannot be targeted by the GA build, record the configuration as unqualified.
+2. Create the reservation under the first suffix, move the tenant to the second suffix, then release it. At each checkpoint poll both verified views for both A/TXT pairs and the view markers.
 
 ##### Expected Results
 
-- All owned changes occur in the intended view. Other-view sentinels keep their values and ownership. An ambiguous view or a changed sentinel fails qualification.
-- If the deployment requires a named view unavailable in the chosen GA build, record the configuration as unqualified.
+| View | After creation | After the suffix move | After release |
+|---|---|---|---|
+| Intended Infoblox view | First name has exactly the reservation IPv4 and TXT for its publisher and Service. Second name is absent. | First A/TXT pair is absent. Second name has the same IPv4 and TXT for its current Service. | Both A/TXT pairs pass the authoritative cleanup check. |
+| Other view serving the same zone | Both seeded A/TXT pairs equal their saved values. | Both still match, including foreign ownership. | Both still match, including foreign ownership. |
+
+Qualification requires both rows from the same run and the correct marker in every sample. A changed sentinel or a marker identifying the wrong view fails qualification. An unavailable query path blocks verification of that view.
 
 #### TC-D6-03: Verify publication, handoff and cleanup against authoritative BIND9 in routine CI
 
