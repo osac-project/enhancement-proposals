@@ -3,7 +3,7 @@ title: external-keycloak-install
 authors:
   - obochan@redhat.com
 creation-date: 2026-11-18
-last-updated: 2026-11-19
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7920
 see-also:
@@ -88,7 +88,7 @@ a stage the guide calls "accept and rehearse".
 
 * A fresh install with `keycloak.enabled: false` and external credentials
   reaches a working UI. Secrets the operator declares as operator-managed
-  are verified by a pre-install hook — present, in the right namespace,
+  are verified by an install/upgrade hook — present, in the right namespace,
   with the right keys — before any workload starts.
 * The `ui.auth.serviceAccount.credentialsSecret` and
   `ui.auth.serviceAccount.credentialsManagedBy` values are surfaced in the
@@ -142,17 +142,23 @@ application-side credential wiring stops depending on it:
    cross-release knowledge.
 
 3. **Verify the Secret before workloads start.** Two checks, at different
-   moments:
+   moments, both gated on the UI being deployed (`ui.enabled: true`) so a
+   UI-less install with an unused operator-mode value is not blocked:
    - *Render time* (the chart's existing preflight catalog,
      `files/preflight/catalog.yaml`): mode `operator` with an empty
      `credentialsSecret` is a blocking error. This is a values-shape
      check; render time cannot read the cluster.
-   - *Pre-install hook* (a job in the `osac` release, hook-weight ahead of
-     the workloads): when the mode is `operator`, verify the named Secret
+   - *Install/upgrade hook* (a job in the `osac` release, annotated for
+     both `pre-install` and `pre-upgrade`, hook-weight ahead of the
+     workloads): when the mode is `operator`, verify the named Secret
      exists in the release namespace and carries both keys, `client-id`
      and `client-secret`. A hook runs inside the cluster, so it is not
-     bound by the `helm lookup` limit. Missing Secret or missing key
-     fails the install with a message naming all three.
+     bound by the `helm lookup` limit. The `pre-upgrade` annotation
+     matters because Helm does not run `pre-install` hooks on upgrades —
+     without it, an existing release that later enables the UI and
+     adopts operator mode through `helm upgrade` would bypass the guard
+     entirely. Missing Secret or missing key fails the operation with a
+     message naming all three.
 
 4. **Keep the operator-created path.** An operator who follows the guide
    creates `osac-ui-backend-credentials` (keys `client-id: osac-ui-backend`,
@@ -196,11 +202,21 @@ Keycloak, following the external services guide.
    values from guide section 5.2, and
    `ui.auth.serviceAccount.credentialsManagedBy: operator`. The default
    Secret name stays.
-4. If step 2 was skipped, the pre-install hook fails with a message like:
+4. If step 2 was skipped, the hook job fails, `helm install` exits
+   nonzero reporting the failed hook, and the message —
    `ui.auth.serviceAccount.credentialsManagedBy is "operator" but Secret
    "osac-ui-backend-credentials" not found in namespace "osac" (expected
-   keys: client-id, client-secret) — create it before install`. The
-   release never reaches the workloads.
+   keys: client-id, client-secret) — create it before install` — is in
+   the hook pod's logs. Helm does not stream hook logs into its own
+   output; the hook carries `helm.sh/hook-delete-policy:
+   keep-before-hook-creation` so the pod and its logs survive the
+   failure for `kubectl logs` to read, and the guide's remediation step
+   includes that one-liner. The release never reaches the workloads.
+   Recovery is re-running the install: the installer's make target uses
+   `helm upgrade --install`, which adopts the failed release in place,
+   so the same command succeeds once the Secret exists; a clean slate
+   needs only `helm uninstall` — no partial workloads exist to clean up
+   because the hook runs ahead of them.
 5. With the Secrets in place, the install succeeds, the UI deployment
    starts, and login works against the external issuer.
 
@@ -268,12 +284,26 @@ The guide fixes, all in
   the realm seed, so no change is needed there; the guide just never told
   the reader to materialize that value as a cluster Secret.
 
-One constraint worth stating: `helm lookup` during first install returns
-nothing, so a render-time check cannot verify Secret existence on a fresh
-cluster — that is why the existence check is a pre-install hook, which runs
-inside the cluster, and the render-time catalog check only validates the
-values shape. The hook reads the Secret's keys but never its values; no
-credential material enters logs or the release.
+One constraint worth stating: `helm lookup` behaves differently per context
+— during a real `helm install` or `helm upgrade` it queries the live
+cluster and can see a Secret created before the operation, but during
+`helm template` and a client-side `--dry-run` it returns nothing, because
+there is no cluster connection. A render-time check built on `lookup`
+would therefore pass on the operator's machine and fail in CI (or vice
+versa) depending on where the render ran. That is why the existence check
+is a hook, which always runs inside the cluster, and the render-time
+catalog check only validates the values shape.
+
+The hook's identity and access: the hook template creates its own
+ServiceAccount in the release namespace and a Role granting exactly
+`get` on `secrets`, scoped with `resourceNames` to the Secret named by
+`credentialsSecret` — the least privilege that can answer the question.
+One honest limit: Kubernetes has no metadata-only Secret read, so the API
+response for that `get` includes the Secret's data values by design. The
+check script reads only the key names and exits without printing or
+persisting anything else; the hook integration test asserts that no
+Secret value appears in the job's logs. Both the ServiceAccount and the
+Role are part of the `osac` release, so Helm owns their lifecycle.
 
 Two more implementation notes:
 
@@ -383,12 +413,19 @@ Following the integration testing policy's tiers:
   `credentialsManagedBy: operator` and an empty `credentialsSecret` — the
   preflight catalog fails with the named error. Render with the mode at
   the default `chart` — no check renders, no behavior change. Render the
-  hook template in both modes — the job exists only for `operator`.
-* **Component integration (hook):** run the pre-install hook against a
-  kind cluster: Secret present with both keys passes; Secret missing, and
-  Secret present with a missing key, both fail with the message naming
-  Secret, namespace, and keys. The hook must not log Secret values — the
-  test asserts on that too.
+  hook template in both modes — the job exists only for `operator`, is
+  annotated for both `pre-install` and `pre-upgrade`, and neither the
+  preflight error nor the hook renders when `ui.enabled: false`.
+* **Component integration (hook):** run the hook against a kind cluster:
+  Secret present with both keys passes; Secret missing, and Secret
+  present with a missing key, both fail with the message naming Secret,
+  namespace, and keys — asserted through the hook pod's logs, together
+  with the hook's nonzero exit surfacing in `helm`'s own failure report.
+  The same missing-Secret case run through `helm upgrade` on an existing
+  release must fail identically, proving the `pre-upgrade` annotation.
+  The hook must not log Secret values — the test asserts on that too,
+  including that the hook's RBAC cannot read any Secret other than the
+  one named by `credentialsSecret`.
 * **Contract (values/schema):** schema validation accepts both new values
   with the right types, rejects a `credentialsManagedBy` outside the enum,
   and rejects a non-string `credentialsSecret`.
@@ -442,7 +479,8 @@ cycle.
   `CreateContainerConfigError` with event `secret "osac-ui-backend-credentials"
   not found` in the `osac` namespace, while the helm release reports success.
   After this change, the same misconfiguration fails during `helm install`
-  — the pre-install hook's message names the Secret — but only when the
+  — the hook pod's log names the Secret, and `helm`'s failure report
+  names the hook — but only when the
   operator declared `credentialsManagedBy: operator`; an undeclared
   external install keeps the old pod-level symptom. Support scripts that
   grep deployments for missing-secret events keep working for clusters
