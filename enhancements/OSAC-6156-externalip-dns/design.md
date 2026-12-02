@@ -106,9 +106,9 @@ The UI consumes generated public bindings through its pinned API baseline. [Exis
 
 **Assign the name.** Use the immutable reservation name or the trusted owning VM or bare-metal instance name. Persist it before its owner disappears. Backfill existing allocations from stored creator, owner and project metadata. Exclude system NAT reservations and automatic cluster endpoints. Leave ambiguous legacy origins visible to administrators for investigation.
 
-Use `<readable>.ext-<scope>.<suffix>`. On first use, Fulfillment generates a random, DNS-safe token of ten lowercase base32 characters and persists it against the tenant and full project path. PostgreSQL enforces uniqueness on the tenant/path pair and separately on the token. Concurrent assignments for one pair use the winning row. A token collision with another pair retries generation. Thus `build-07.ext-k4m7s2vd3a.apps.example.com` and `payments.ext-k4m7s2vd3a.apps.example.com` can belong to the same project. The provider selects the registered suffix. OSAC assigns the `ext-<scope>` label.
+Use `<readable>.ext-<scope>.<suffix>`. On first use, Fulfillment generates a random, DNS-safe token of ten lowercase base32 characters and persists it against the tenant and full project path. PostgreSQL enforces uniqueness on the tenant/path pair and separately on the token. Concurrent assignments for one pair use the winning row. A token collision with another pair retries generation. Thus `build-07.ext-k4m7s2vd3a.apps.example.com` and `payments.ext-k4m7s2vd3a.apps.example.com` can belong to the same project. The provider selects the registered suffix. OSAC 0.6 assigns the `ext-<scope>` label automatically.
 
-The tenant/project identity is stored separately from the DNS label. Each publication saves its assigned FQDN for the entire lifetime of that work. A later change to a naming policy can use the domain-move procedure to publish a new name and withdraw the saved one.
+Because OSAC stores the tenant/project identity separately from the DNS label, a future release could let the Cloud Provider Admin choose a vanity subdomain under the registered suffix. Each publication saves its assigned FQDN for the entire lifetime of that work. A later change to a naming policy can use the domain-move procedure to publish a new name and withdraw the saved one.
 
 For readable labels over 48 characters, take the first 37 characters and trim trailing hyphens. Append a hyphen and the first ten lowercase hexadecimal digits of SHA-256 over the full original resource name in UTF-8. Validate the complete ownership TXT name against DNS wire limits. Keep the original resource name.
 
@@ -221,6 +221,6 @@ Provide an isolated Infoblox zone, restricted publisher credentials and a permit
 ## Provenance
 
 Authored: revise @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
-Phases: draft, revise, revise, revise, revise, revise, respond, revise, revise, revise
+Phases: draft, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
