@@ -1,0 +1,241 @@
+# Implementation handoff — External IP DNS names
+
+**Feature** [OSAC-6156](https://redhat.atlassian.net/browse/OSAC-6156) · **UX task** [OSAC-8572](https://redhat.atlassian.net/browse/OSAC-8572) · **UI design task** [OSAC-8573](https://redhat.atlassian.net/browse/OSAC-8573)
+
+- **Status:** Approved by the researcher for OSAC-8573 on 2026-12-02
+- **Date:** 2026-12-02
+- **Context and discovery revisions:** 1, enriched and approved
+- **Prototype iteration:** 3
+- **Evaluation cycles:** 3, revision 3 confirmed
+- **Design system:** PatternFly 6 in the OSAC console
+
+## Summary
+
+A tenant can find an External IP's DNS name from the reservation, even before attaching it to a workload. The display shows where the IPv4 is attached and what OSAC has observed about publishing its name. Tenant Admins read the assigned suffix, Cloud Provider Admins manage it, and Cloud Infrastructure Admins can trace a former name after the allocation leaves inventory. Follow the detached `payments` reservation through the [role walkthroughs](#interaction-specs).
+
+## Component Mapping
+
+| # | Surface | PatternFly 6 and console components | Content and action |
+| --- | --- | --- | --- |
+| 1 | Networking → External IPs | Existing `ExternalIpListPage`, `ExternalIpsTable`, `ExternalIpCard`, toolbar search and status filter | Keep address, pool, project and attachment. Show the allocation's FQDN and DNS publication state in table and card. Its name opens details in place. |
+| 2 | Allocation details and attached workload entry | Card, heading, DescriptionList, existing `ExternalIpStatusLabel`, Button | Show the full selectable **External IP DNS name**, **DNS publication**, IPv4, allocation state and attachment. A workload entry leads to the same allocation. Keep VM internal DNS separately labeled. |
+| 3 | Publication evidence and copy | Text status, inline Alert, Button, live status message | Show the observed reason and applicable recovery action. Copy the name when usable as a name to check. On a claim conflict, label the candidate **Proposed DNS name (held by another allocation)** and make **Copy IP address** primary. |
+| 4 | Release | Existing eligibility gate, inline warning Alert, Cancel and explicit **Confirm release** buttons | Identify the selected reservation and explain what happens to its IP and owned DNS publication. Report release only when the operation succeeds. |
+| 5 | Tenant DNS settings | Card and DescriptionList | Show **External IP DNS naming** and **External IP DNS suffix** together. Keep **Identity domains / Login domain** in its own group. |
+| 6 | Provider settings editor | Form, Switch, Select, helper text, warning Alert, Save and Cancel | Choose a registered domain and set enablement. A change of suffix names both the current and proposed suffixes before Save. |
+| 7 | Infrastructure DNS operations | Toolbar, Table, responsive rows, selectable work ID | Search or filter scoped, persisted work after release. Show former FQDN, zone, allocation identity and outcome. Open the work ID to inspect it. |
+| 8 | Operation details | Heading and DescriptionList, text status and observed reason | Show work ID, tenant, original allocation ID, former FQDN and zone, desired state, outcome, observation time, safe reason and revision when supplied. |
+
+## State Matrix
+
+| DNS evidence | Tenant sees | What the user can conclude or do |
+| --- | --- | --- |
+| Naming disabled | **Disabled** | Use the IPv4. An assigned suffix can still appear in tenant settings. |
+| Awaiting submission | **Pending** and the assigned FQDN if returned | The name is awaiting submission. The address and attachment remain independently visible. |
+| Source submitted | **Publication requested** | OSAC submitted the source. Check resolution from the intended network. This label can persist through a provider-only failure or a successful external lookup. |
+| OSAC detected a claim conflict | **Failed**, the proposed FQDN, the reason and **Copy IP address** | The first allocation holds the name. Use the IPv4. A later retry uses the same proposed name. |
+| OSAC failed to submit | **Failed**, the observed submission reason and the assigned name when present | Use the IPv4 while OSAC retries or support investigates. Preserve the available name-copy action. |
+| Optional DNS data missing or unrecognized | An unavailable value for the missing evidence | Keep the address and known values visible. Draw no conclusion about enablement, submission or resolution. |
+
+| Surface | Empty or partial | Loading or failure | Populated and responsive |
+| --- | --- | --- | --- |
+| Inventory and details | Distinguish an empty inventory from a search with no matches. An absent attachment reads **Detached** in details. | Keep DNS field availability independent of the IP result. Use the console loading or retry state when the allocation read fails. | Full names wrap or remain accessible in narrow views. Table and card expose the same DNS facts. |
+| Settings | **No domain assigned** requires a successful read with an absent assignment. A disabled tenant can still show its suffix. | Distinguish loading, read failure and denied access. Keep failed edits available to correct or retry. | Persisted settings drive the read view. Stack fields and keep the proposed and current suffix visible on narrow screens. |
+| Operations | Distinguish zero matching work from a failed query. Show absent observations as unavailable. | Preserve the query on retry. Handle denied access within the infrastructure scope. | Keep work ID, outcome and former name accessible at narrow widths. Details expose the full evidence. |
+
+## Interaction Specs
+
+1. **Find a name.** Open Networking → External IPs. Search for the reservation, read the FQDN beside its DNS status, then open details for the reason or copy action. The independent reservation `payments` keeps its name when detached or attached to VM `build-07`. Automatic VM and standalone bare-metal allocations use their instance-derived label. Display the name fulfillment returns for all three paths.
+2. **Release a reservation.** For an eligible, detached independent reservation, open Release and read the inline warning. Cancel keeps it selected. Confirm acts on that allocation. Filtering it out clears selection and closes the confirmation. Restoring the row requires a fresh selection. Owned DNS withdrawal may continue after release or IP reuse. For a never-owned contested name, explain that the other allocation keeps it.
+3. **Read or change the suffix.** The Tenant Admin can read the settings before any allocation exists. The Cloud Provider Admin edits the selected tenant, chooses a registered domain, and reviews the effects. Enabling requires a domain. A domain move warns that lookups may be interrupted and old-zone cleanup can continue. Disabling preserves the assignment, addresses and attachments and triggers withdrawal of owned records. Cancel discards the draft. Save sends changed writable settings, then shows the persisted result.
+4. **Trace a withdrawal.** The Cloud Infrastructure Admin opens DNS operations, filters by tenant, zone, FQDN or outcome, and opens a work ID. Follow the saved former name and original publication identity across release, IP reuse and a domain move. **Awaiting confirmation** means authoritative removal is outstanding. **Withdrawal failed** shows the available reason. Show **Cleanup confirmed** only on authoritative evidence for that owned record. Cached answers may persist after authoritative removal.
+
+**Keyboard and focus.** Use named, native button and link behaviors. Tab reaches filters, reservation names, copy actions and confirmation controls. Enter activates a link, Enter or Space activates a button, and the domain select uses its standard arrow-key behavior. Opening allocation details moves focus to the heading. Closing details returns focus to the triggering allocation while present. Visible focus and a readable outcome must survive loading, validation and clipboard errors. Verify post-release keyboard continuation in the integrated console as an open evaluation item.
+
+## Data Annotations
+
+Numbers refer to the component map. References G1–G6 identify dependencies in Feasibility and Phasing. Public contracts named there are proposals at the design revision reviewed during discovery.
+
+| UI element | Source type and data | Dependency |
+| --- | --- | --- |
+| 1 · Inventory | **API** supplies tenant-scoped allocation identity, address, project, pool, attachment and DNS facts. **User input** supplies search, status filter and view choice. | G1. Render the returned FQDN. Tenant aliases and client-side name construction are outside the design. |
+| 2 · Details and workload entry | **API** supplies the same allocation and its relationship to the workload. **Computed** selection identifies the allocation by ID. **Static** labels distinguish workload DNS, allocation DNS and attachment. | G1. **Allocated** and **In use** describe the IP. A lookup failure for attachment data cannot establish that it is detached. |
+| 3 · Evidence and copy | **API** supplies DNS state, FQDN and safe reason. **Unknown** is the final representation of conflict versus submission error. **Computed** chooses the copy target from this evidence and the browser reports clipboard success. | G1, G2. Never infer name ownership from free text, IP status or a client DNS lookup. |
+| 4 · Release | **User input** confirms the selected allocation. **API** checks eligibility and scope, performs release and retains authoritative publication history. **Computed** clears hidden selection. | G3. A tenant's current status can explain the warning. The backend decides whether an owned name needs withdrawal. |
+| 5 · Tenant settings | **Configuration** supplies enabled state and assigned suffix through an authorized **API** read. Login domains have their own source and purpose. | G4. Missing read access, a failed request, or a missing DNS binding cannot establish an absent suffix. |
+| 6 · Provider editor | **API** supplies registered domains and persisted tenant settings. **User input** selects enablement and domain. **Computed** compares saved and proposed values and enables Save for a valid change. | G4. Submit changed writable leaves. Read back the assigned suffix from the service. |
+| 7 · Operations | **User input** supplies lookup or filters. **API** returns scoped, paginated work with persisted identities, former destinations and outcomes. | G5, G6. The demo's combined search is local fixture behavior. |
+| 8 · Operation details | **API** supplies the stored work, original allocation identity, desired state and actual evidence. **Static** labels explain observation and outcome. | G3, G5. A missing observation remains unknown. Keep persisted timestamps and identity through release and reuse. |
+
+## Persona-Specific Views
+
+| Role | Entry and action | Permission boundary |
+| --- | --- | --- |
+| Tenant User | Networking → External IPs or the attached workload. Read publication evidence, copy a value, and release an eligible detached reservation when authorized. | Tenant-scoped read and existing resource-action authorization. |
+| Tenant Admin | Tenant DNS settings. Read the assigned suffix and naming state alongside a separately labeled identity-domain group. | Scoped settings read. The assigned domain is provider-managed. |
+| Cloud Provider Admin | Selected tenant → DNS settings. Choose a registered domain, enable, suspend or move naming. | Requires tenant settings write and access to allowed domain choices. Domain registration is a separate grant. |
+| Cloud Infrastructure Admin | Infrastructure → DNS operations. Find failed or outstanding work for a specific name and former zone. Infrastructure staff also administer publication domains with the appropriate grant. | Operations diagnostics and domain administration are independently authorized. Tenant data and reasons stay within the caller's scope. |
+
+The prototype's role switch, scenarios and reset control are study tools. Production uses the signed-in user's grants and the console's existing navigation.
+
+## Accessibility Requirements
+
+Use semantic table headers, description terms, headings and visible text for statuses. Associate validation and reason text with their controls. Decorative icons can be hidden from assistive technologies when adjacent text communicates their meaning. Translate labels, guidance and feedback. Announce copy and save outcomes without moving the user away from their task. On clipboard denial, leave the full value selectable and explain how to copy it manually.
+
+Verify keyboard access, focus order and visibility, name and role, and asynchronous feedback in the implemented console. WCAG 2.2 criteria 1.3.1, 1.4.1, 2.1.1, 2.4.3, 2.4.7, 4.1.2 and 4.1.3 give reviewers concrete checks. The feature PRD supplies no numbered NFRs, formal accessibility target, supported browser matrix, numeric console response time or DNS propagation SLA. The prototype evidence covers desktop and narrow-screen Chromium. [WCAG 2.2](https://www.w3.org/TR/WCAG22/)
+
+## Acceptance Criteria
+
+These identifiers are local to the handoff. H-01 through H-04 correspond to the four prototype journeys.
+
+### H-01 · Inspect a detached reservation
+
+**Given** a tenant has a detached reservation with an assigned name, **when** the user finds it in table or card view and opens it, **then** the full FQDN, DNS publication, IPv4, allocation state and detached attachment can be distinguished and the details heading receives focus.
+
+**Trace** · Journey 1, D1–D3, IC-3/7
+
+### H-02 · Read settings before the first allocation
+
+**Given** a tenant has zero allocations, an assigned suffix and disabled naming, **when** the Tenant Admin opens settings, **then** the actual assigned suffix and Disabled are visible in the DNS group. Login domains are separately labeled. The view is read-only.
+
+**Trace** · Journey 2, D1/D4, IC-2
+
+### H-03 · Review a domain move
+
+**Given** a provider can edit tenant settings, **when** the provider chooses a different registered domain, **then** both suffixes and the possible interruption are visible before Save. Cancel restores the persisted state. A successful Save shows the new assignment.
+
+**Trace** · Journey 3, D4, IC-1/2, EVL-3
+
+### H-04 · Find the original withdrawal
+
+**Given** a submitted owned publication is withdrawn and the IP is released or reused, **when** the infrastructure admin looks up the operation, **then** the original work ID, former allocation, destination, outcome and last observation remain identifiable independently of current inventory.
+
+**Trace** · Journey 4, D4, IC-4/5, EVL-10
+
+### H-05 · Follow the allocation’s name
+
+**Given** an independent allocation moves to another VM or an automatic allocation belongs to a VM or standalone bare-metal instance, **when** the tenant inspects the allocation, **then** the returned external FQDN matches the allocation's naming rule. A separate reservation retains its name across reattachment. Internal VM DNS can be disabled.
+
+**Trace** · D1–D3, IC-3
+
+### H-06 · Interpret the publication evidence
+
+**Given** Fulfillment returns known or missing DNS evidence, **when** the tenant reads the allocation, **then** apply the evidence matrix, preserve the IPv4, and show a tenant-safe reason where available. Source submission remains Publication requested through an independent lookup or a provider-only failure.
+
+**Trace** · D5/D6, IC-3/6/7
+
+### H-07 · Use the IP after a claim conflict
+
+**Given** another allocation already holds the candidate FQDN, **when** the losing tenant opens details and uses the primary action, **then** the candidate is identified as held by another allocation and Copy IP address copies the visible IPv4. Clipboard denial allows manual copy.
+
+**Trace** · D2/D5, EVL-2
+
+### H-08 · Understand a submission failure
+
+**Given** OSAC observes a submission failure on an attached allocation, **when** the tenant opens details, **then** the submission reason, IPv4 and attachment are visible. The user can distinguish this failure from a competing claim and use the address.
+
+**Trace** · D5, IC-3/7
+
+### H-09 · Cancel or filter a pending release
+
+**Given** an eligible reservation has an open release confirmation, **when** the user cancels or filters the allocation out, **then** neither action releases it. Filtering it out closes details. Restoring the row requires a fresh selection before confirming release.
+
+**Trace** · D4, EVL-1
+
+### H-10 · Release a name the allocation never owned
+
+**Given** an allocation never owned a publication for its pending, disabled, failed or contested name, **when** the reservation is released, **then** release creates no withdrawal for that name. In a conflict the other owner's claim survives.
+
+**Trace** · D2/D4, IC-4, EVL-10
+
+### H-11 · Preserve earlier owned work
+
+**Given** a domain move left withdrawal work for the old owned FQDN, and the new FQDN is contested, **when** the tenant releases the allocation and an admin inspects both names, **then** the original old-zone work ID and evidence survive. No withdrawal is created for the contested new FQDN.
+
+**Trace** · D2/D4, IC-4/5, EVL-10
+
+### H-12 · Suspend and resume naming
+
+**Given** a provider controls the selected tenant, **when** the provider enables, disables or re-enables naming, **then** save requires a valid change and a domain for enablement. Disable preserves suffix and attachments and withdraws owned names. Re-enabling under the same suffix restores names for surviving allocations.
+
+**Trace** · D1/D4, IC-2/4
+
+### H-13 · Interpret withdrawal evidence
+
+**Given** a withdrawal is submitted, fails, or is authoritatively confirmed, **when** the admin inspects its outcome, **then** the UI distinguishes all three outcomes based on evidence for that specific owned name and zone. Shared publisher health cannot establish removal.
+
+**Trace** · D4/D6, IC-5
+
+### H-14 · Enforce access at the service
+
+**Given** a user lacks a cross-tenant read, settings write or operations grant, **when** a protected view or action is requested directly, **then** the service enforces scope. The console handles denial without exposing another tenant's data, privileged actions or raw provider diagnostics.
+
+**Trace** · IC-1/2/5/7, discovery NFRs
+
+## Feasibility and Phasing
+
+The reviewed frontend has the allocation list, card, IP status and attached-VM section. Its pinned bindings lack the proposed DNS resources. The service owns naming, claims and persisted work. The operator reports submission of its source, and the DNS publisher reconciles that source at the configured authority. The frontend reads the public contract. [Frontend baseline](https://github.com/osac-project/osac/tree/26d4c2b9cc05c77bcb7c9c7ce3df9ed6cd3886a6/osac-ui) · [Proposed API extensions](https://github.com/osac-project/enhancement-proposals/blob/4a1540ad6a9e3f0e4e67e27a080c34a6e9d20559/enhancements/OSAC-6156-externalip-dns/design.md#api-extensions)
+
+| Dependency | Support at the reviewed design | Work for OSAC-8573 |
+| --- | --- | --- |
+| G1 · Allocation DNS and entry points | Supported by proposed ExternalIPs Get/List (IC-3) and UI mapping (IC-7). List/create routes existed in the reviewed frontend. | Map its optional DNS name, state and reason once the approved bindings arrive. Reuse inventory details in place and identify the corresponding allocation from a workload. |
+| G2 · Conflict classification | Needs a stable distinction between OSAC claim conflict and source-submission failure. The final machine-readable representation is unverified against the technical design. | Agree the public discriminator and tenant-safe reasons with the API and CLI owners (IC-3/6/7). Keep a generic Failed fallback when only the state is known. |
+| G3 · Owned withdrawal | Supported by persisted ownership, original publication revision and destination (IC-4/5). | Reuse release authorization and public outcomes. Service reconciliation must preserve prior work against its original ID, revision and zone. Releasing an allocation must never act on a different owner's record. |
+| G4 · Settings and domains | Supported by proposed TenantDNSSettings Get/Update (IC-2) and DNSPublicationDomains (IC-1). | Bind the enablement setting, registered domain ID and returned suffix. Map registration, listing, inspection and deletion separately. Surface rejection when a domain is still referenced, including by outstanding cleanup. |
+| G5 · Operations and evidence | Supported by proposed ExternalIPDNSOperations List/Get (IC-5). Confirmation depends on per-name authoritative evidence. | Wire filters, work-ID lookup, permissions, last observed reason and time. Keep awaiting confirmation available indefinitely when evidence is absent. Map investigation of failed submissions alongside withdrawals. |
+| G6 · Former allocation ID lookup | Needs backend support if global former-ID search is retained. An indexed or server-side filter for this key is unverified against the technical design. | Confirm supported lookup before advertising it. Use tenant, zone, FQDN, outcome and exact work ID within the proposed contract. A client search of a single page cannot answer a global query. |
+
+**0.6 scope.** Carry all four journeys into UI design. Runtime publication evidence ends at source submission. Domain registration and failed-submission investigation remain in the feature scope, with detailed screen mapping due in OSAC-8573. Discoverability improvements deferred in evaluation remain follow-ups. These dependencies establish no additional release phase.
+
+**Release qualification.** For independent reservations, automatic VM addresses and automatic standalone bare-metal addresses, QE checks the expected IPv4 A record and ownership TXT evidence at the authority, resolution from a client on the intended network, and cleanup of the owned name after withdrawal. Keep these observations in release evidence. A successful lookup leaves the runtime label at **Publication requested** under D5/D6.
+
+## Open Questions
+
+- Which public value will distinguish a known claim conflict from a submission failure across UI and CLI? The two recovery actions require a stable classification that works across locales.
+- How will OSAC-8573 map the attached-workload entry and in-place selection into console navigation, including the destination when the user closes details? The reviewed router had inventory and create routes.
+- What lookup can production support for a former allocation ID across paginated operations? Prototype search accepts it. The proposed filters cover tenant, zone, FQDN and outcome, plus Get by work ID.
+- Which screens and grants will support domain registration and investigation of failed submissions outside these four walkthroughs? The technical design includes both duties. Confirm production loading, denial, save-error and keyboard behavior when the bindings are available.
+
+## Deferred Findings
+
+The researcher confirmed all eleven Minor ratings and deferred these refinements on 2026-12-02. The four earlier repairs, EVL-1, EVL-2, EVL-3 and EVL-10, are reflected in the acceptance criteria. [Walkthrough results](#walkthrough-results)
+
+| Finding | Deferred refinement |
+| --- | --- |
+| EVL-4 | Add field labels to narrow-screen cleanup rows. |
+| EVL-5 | Bring the selected evidence into view when opening details on mobile. |
+| EVL-6 | Make the detached state explicit in the inventory where the prototype uses a dash. |
+| EVL-7 | Include the reservation name in the release receipt. |
+| EVL-8 | Give infrastructure staff more diagnostic detail for a failed withdrawal. |
+| EVL-9 | Explain why the assigned suffix remains visible while naming is disabled. |
+| EVL-11 | Place copy confirmation inside the visible conflict panel. |
+| EVL-12 | Improve where keyboard navigation resumes after a released row disappears. |
+| EVL-13 | Add a dedicated IPv4 copy action for a submission failure. |
+| EVL-14 | Mention former allocation ID in the cleanup search instructions if production supports it. |
+| EVL-15 | Mention outstanding cleanup of an earlier name in the tenant's release confirmation. |
+
+## Research Context
+
+- Discovery revision 1 used the UX task, feature decisions and reviewed console source. No participant research was available. The discovery brief supplies the user needs and the evidence for the role and data mapping. [UX task](https://redhat.atlassian.net/browse/OSAC-8572)
+- The starting PRD merged in #572. The amended requirements, decisions D1–D6 and implementation contracts IC-1 through IC-7 are pinned to the revision used in discovery. Design PR #578 was open at ingest. Reconcile any subsequent contract changes during UI design. [Starting PRD](https://github.com/osac-project/enhancement-proposals/pull/572) · [Amended PRD](https://github.com/osac-project/enhancement-proposals/blob/4a1540ad6a9e3f0e4e67e27a080c34a6e9d20559/enhancements/OSAC-6156-externalip-dns/prd.md) · [Clarifications](https://github.com/osac-project/enhancement-proposals/blob/4a1540ad6a9e3f0e4e67e27a080c34a6e9d20559/enhancements/OSAC-6156-externalip-dns/clarifications.md) · [Design](https://github.com/osac-project/enhancement-proposals/blob/4a1540ad6a9e3f0e4e67e27a080c34a6e9d20559/enhancements/OSAC-6156-externalip-dns/design.md)
+- Prototype iteration 3 and evaluation revision 3 used fixtures in the existing console. Three independent heuristic inspections and 47 fresh Chromium captures covered 1440 × 900 and 390 × 844. All four authorized repairs held. The evaluation found eleven Minor issues and zero Major or Critical issues. Live authorization, real DNS and assistive-technology conformance remain implementation and qualification work. [Deferred findings](#deferred-findings)
+
+### Walkthrough results
+
+| Scenario on the evaluated prototype | Observed outcome |
+| --- | --- |
+| Search while release confirmation is open | Filtering out the reservation closed its details. Clearing the filter required a fresh selection before release. |
+| Copy the address after a conflict | The tenant saw that another allocation held the proposed name. Chromium read the displayed IPv4 back from the clipboard after **Copy IP address**. |
+| Move the tenant to another domain | The provider saw the current and proposed suffixes before Save on desktop and mobile. The read-only tenant view reflected the saved value. |
+| Release a reservation | An owned, submitted publication produced a searchable withdrawal. A fresh losing claim produced zero withdrawals for the released allocation. |
+| Release after a domain move and a new conflict | The old FQDN kept the same withdrawal work ID and observation time across release. Searching for the newly contested FQDN returned zero matches. |
+
+These results came from local fixtures. The four repairs correspond to EVL-1, EVL-2, EVL-3 and EVL-10. [Release qualification](#feasibility-and-phasing) describes the separate checks against the DNS authority and a client resolver.
+
+---
+
+## Provenance
+
+Authored: handoff @ ux-design 0.5.0 - 760cf64, workspace main @ 26d4c2b9c
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"760cf64","source_repo":"26d4c2b9c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":280,"main_ref":"main","phases":["handoff"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
