@@ -232,11 +232,13 @@ by fact, with no placement data on the volume record:
   owning ComputeInstance's `status.hub` (replacing random hub selection
   for owned volumes), so the Volume CR is co-located with the CI CR.
   The reconcile requeues fail-closed while the owner's hub is not yet
-  assigned. A private `supplied_hub` field on the record is the
-  fallback for owner kinds whose hub cannot be calculated — it is
-  ignored when the owner kind is calculable (a ComputeInstance owner
-  resolves its hub from the owner's status; a supplied hub for such
-  volumes is never consulted).
+  assigned. Private `disk_key` and `supplied_hub` fields on the record
+  support this resolution: `disk_key` identifies which of the owner's
+  disks the volume is, and `supplied_hub` is the fallback for owner
+  kinds whose hub cannot be calculated — it is ignored when the owner
+  kind is calculable (a ComputeInstance owner resolves its hub from
+  the owner's status; a supplied hub for such volumes is never
+  consulted).
 - **Target cluster:** the operator's configured remote cluster — the
   same single target cluster the VM itself is placed on. Never
   represented on the Volume; multi-cluster placement is the §4.8
@@ -791,11 +793,12 @@ No new RPCs. The Volumes service (`List`, `Get`, `Create`, `Update`,
 - **Public Volume Create/Update:** requests containing `spec.owner` are
   rejected with `InvalidArgument` — owner is system-managed.
 - **Private Volume Create (operator path):** accepts the owner arm,
-  `disk_image`, `disk_key`, and `supplied_hub` (Amendment 1). The owner
-  arm and `disk_key` are required for owned volumes; `disk_image` is
-  required for boot disks (resolved to canonical form at the boundary);
-  `supplied_hub` is required only for owner kinds whose hub cannot be
-  calculated. The call is
+  `disk_image`, `disk_key`, and `supplied_hub` (Amendment 1). These
+  fields are accepted only on the private (system) path — they do not
+  exist on the public proto type. The owner arm and `disk_key` are
+  required for owned volumes; `disk_image` is required for boot disks
+  (resolved to canonical form at the boundary); `supplied_hub` is
+  required only for owner kinds whose hub cannot be calculated. The call is
   **create-or-fail** (Amendment 1): a duplicate name returns
   `AlreadyExists` uniformly for every caller; no caller-based behavior
   split. Create never mutates. Crash recovery and retries are
