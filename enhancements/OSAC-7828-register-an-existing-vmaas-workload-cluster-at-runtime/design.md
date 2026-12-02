@@ -3,7 +3,7 @@ title: register-an-existing-vmaas-workload-cluster-at-runtime
 authors:
   - Ygal Blum
 creation-date: 2026-11-30
-last-updated: 2026-12-01
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7828
 prd:
@@ -41,8 +41,8 @@ owns VMaaS registration status.
 - All capabilities share the registration name, `shared` tenant, and
   `spec.source_hub`. VMaaS and MaaS Hub use the same `spec.secret` field
   for a typed kubeconfig Secret in the provider `system` scope. On a
-  combined record, both use the referenced Secret. Rotate the kubeconfig
-  data in that Secret and keep the reference immutable.
+  combined record, both read candidates from that Secret. Rotate its
+  kubeconfig data and keep the reference immutable.
 - `global.services.vmaas.enabled` and `global.services.maas.enabled` each
   control their own capabilities. Create requires all requested capabilities
   to be enabled. On an existing record, a capability-specific Update
@@ -67,17 +67,26 @@ owns VMaaS registration status.
    and CDI, and check required permissions for VM/VMI, console,
    namespace and storage operations. A dedicated target with provider
    networking enabled reports `PrerequisitesMissing`.
-3. Re-read the source Secret before activating the credential and retry if
-   it changed during verification. On first activation, the selected Hub
-   waits for the watches to sync and commits the pinned UID through
-   Fulfillment feedback before enabling VM operations. Fulfillment accepts
-   this commit only while the record still declares VMaaS and is eligible
-   for activation. The Hub records the pinned UID in CR status and requires
-   later credentials to match it. The operator keeps the approved client
-   in memory. The Fulfillment Secret is the persisted kubeconfig. CR status
-   records the active revision and verification time. A rejected candidate
-   leaves the approved client in use.
-4. The operator owns the CR's `VMaaSAvailable` and
+3. Sync the candidate's watches and re-read the source Secret. Retry if
+   the source revision changed. The operator atomically saves the kubeconfig,
+   source revision, cluster UID, and verification time in a named Kubernetes
+   Secret in the WorkloadCluster CR's namespace. Set the CR owner reference
+   and tenant annotation. Remove the Secret if VMaaS is removed from a
+   combined record. Failed validation or watch sync preserves the approved
+   revision. Use `resourceVersion` for updates and re-read the Secret if
+   the write outcome is uncertain.
+4. On first activation, the Hub saves the credential before committing the
+   pinned UID through Fulfillment feedback. Fulfillment accepts the commit
+   while the registration declares VMaaS and remains eligible for activation.
+   The Hub records the committed UID in CR status before enabling VM operations.
+   If a restart interrupts this handoff, read the registration to recover the
+   committed UID. Validate the current candidate for an uncommitted registration.
+5. On startup, revalidate the saved credential against the pinned UID and sync
+   its watches to restore service. If the saved credential is missing or unusable,
+   verify the current Fulfillment candidate. Require each candidate to match
+   the pinned UID after first activation.
+   Refresh the saved verification time after a successful active check.
+6. The operator owns the CR's `VMaaSAvailable` and
    `VMaaSCredentialsReady` conditions. `VMaaSAvailable` describes the
    active target and becomes true after first activation and watch sync.
    `VMaaSCredentialsReady` reports the fetched revision's result. A
@@ -85,9 +94,8 @@ owns VMaaS registration status.
    reasons such as `InvalidKubeconfig`, `ClusterUnreachable`,
    `InsufficientAccess`, `ClusterIdentityMismatch`, and
    `TargetConnectionUnavailable`. If fetching the source fails, report
-   `CredentialUnavailable` and keep checking any active client. On startup,
-   fetch and verify the source credential again. A failed active check
-   withdraws the target and retains the UID.
+   `CredentialUnavailable` and keep checking the saved credential.
+   A failed active check withdraws the target and retains the pinned UID.
 
 On a combined record, MaaS Hub observation rechecks the same source Secret
 through the OSAC-6488 rotation flow and reconnects its watch in place.
@@ -127,60 +135,55 @@ callers receive `PermissionDenied`.
   Apply the canonical networking Hub check and report a Hub conflict as a
   placement error.
   Start the Hub manager with an empty workload provider. The operator
-  uses multicluster-runtime's `Engage` hook to attach the verified
-  client and watches under a fixed target key. On rotation, replace
-  that connection in process and cancel the old watches. Hub-local
-  controllers and running VMs keep running. VMaaS reconciliation waits
-  for the new watches to sync, then requeues affected Hub resources.
-  If sync times out, set `VMaaSAvailable=False` with
-  `TargetConnectionUnavailable` and retry. Rejected credentials and
-  timestamp-only updates leave the current connection active.
+  uses multicluster-runtime's `Engage` hook to attach the approved client
+  and watches under a fixed target key. On rotation, keep the active
+  connection until the replacement watches sync and the Secret write succeeds.
+  Ignore candidate watch events before promotion. Then switch connections
+  in process, cancel the old watches, and requeue affected Hub resources.
+  A sync timeout sets `VMaaSCredentialsReady=False` with
+  `TargetConnectionUnavailable`. A healthy active target remains available.
+  Hub-local controllers and running VMs keep running. Timestamp-only
+  updates leave the current connection active.
   [Multicluster-runtime provider API](https://github.com/kubernetes-sigs/multicluster-runtime/blob/v0.25.2/pkg/multicluster/multicluster.go)
 
-  After tenant authorization, the Hub console proxy reads the
-  `WorkloadCluster` CR and fetches its referenced kubeconfig from
-  private `Secrets.Get` for each new session. Fulfillment authorizes
-  that read against the proxy's Hub identity and the registration's
-  Secret reference. VM and tenant-storage jobs use the existing Fulfillment
-  Secret Reader and `osac.service.fulfillment_secret_data` lookup to fetch
-  `data.kubeconfig` at job start. Pass the OSAC Secret ID, pinned UID, and
-  verification time as operator-owned job inputs. Both consumers use the
-  current Secret revision as soon as it passes the kubeconfig and TLS
-  checks in Hub reconciliation and reaches the pinned UID. The Hub's
-  asynchronous credential check governs its own client and status.
-  A bad Secret update, read failure, or target UID mismatch produces a
-  retryable error. A retry reads the current Secret again. Use `no_log` on
-  credential-handling tasks and keep the kubeconfig in the job's execution
-  environment. Missing or unavailable target data, or a target verification
-  older than 15 minutes, blocks target operations with an explicit status
-  or error. The operator retains the last observed VM status and retries
-  on recovery.
-  [AAP Fulfillment Secret Reader](https://github.com/osac-project/osac/blob/161e425c8/osac-aap/collections/ansible_collections/osac/config_as_code/README.md#fulfillment-secret-reader)
+  After tenant authorization, the console proxy reads the WorkloadCluster
+  CR and its named Hub Secret for each new session. Trusted VM and
+  tenant-storage jobs read the same resources at job start through a
+  selected-Hub API credential. Job inputs identify the registration.
+  Both consumers require an available target and a Secret owned by the CR.
+  Read the credential, UID, and verification time from one Secret version.
+  Require verification within 15 minutes and check that both the Secret
+  and the target API report the pinned UID.
+  A failed check or read returns a retryable error. Retries read the current
+  Hub Secret. Use `no_log` on credential tasks and keep the kubeconfig
+  in the job's execution environment. The operator retains the last
+  observed VM status while the target is unavailable.
 - An explicitly registered OSAC Hub can serve as the VMaaS target. Keep its
   existing networking and storage paths. A separate VMaaS cluster retains
   the dedicated-cluster prerequisites and the existing restriction on
   provider networking. Run CaaS and BMaaS Hub controllers in a separate
   operator process when using a dedicated target.
   [Dedicated VMaaS cluster](https://github.com/osac-project/osac/blob/161e425c8/osac-operator/docs/vmaas-dedicated-cluster/README.md)
-- **IC-5 · Installation.** Configure the Hub console proxy's private
-  API identity and attach the Fulfillment Secret Reader credential to the
-  trusted VMaaS job templates. Remove the install-time target inputs from
-  the Helm schema and Enclave Wizard and defer target-side preflight
-  checks to registration. Document registration, readiness errors, and
-  credential rotation.
+- **IC-5 · Installation.** Grant the operator write access to the Hub
+  Secret. Give the console proxy and trusted VMaaS jobs named read access
+  to the CR and Secret in the selected Hub's namespace. Remove the
+  install-time target inputs from the Helm schema and Enclave Wizard.
+  Defer target-side preflight checks to registration. Document registration,
+  readiness errors, and credential rotation.
 
 ## Verification
 
 Exercise registration on an OpenShift Virtualization cluster without ACM
 and on a WorkloadCluster that also declares the MaaS Hub capability.
 Verify pre-activation cancellation, CR placement, and status feedback.
-Check that credential rotation keeps VM operations on the registered target.
+Verify that rejected rotations preserve the approved revision across a Hub
+operator restart and that all VM consumers switch after approval.
 
 ---
 
 ## Provenance
 
 Authored: respond @ design 0.15.0 - 760cf64, workspace main @ 161e425c8
-Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, respond
+Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
