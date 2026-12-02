@@ -23,7 +23,7 @@ Poll for final outcomes within the suite's configured test deadline. Capture las
 | TC-D1-02 | Reconcile existing and new eligible allocations | IC-2, IC-3, IC-4 | critical |
 | TC-D2-01 | Assign stable names across projects and tenants | IC-3, IC-4 | high |
 | TC-D2-02 | Arbitrate simultaneous claims and retry the loser | IC-3, IC-4, IC-6, IC-7 | critical |
-| TC-D3-01 | Coexist with internal DNS disabled and preserve other records | IC-3, IC-4 | critical |
+| TC-D3-01 | Publish independently and preserve other records under the same suffix | IC-3, IC-4 | critical |
 | TC-D3-02 | Deny unauthorized publication sources | IC-4 | critical |
 | TC-D4-01 | Keep a reservation's DNS across detachment and moves | IC-3, IC-4 | critical |
 | TC-D4-02 | Converge after outage, re-enable and same-name/IP reuse | IC-2, IC-3, IC-4, IC-5 | critical |
@@ -110,16 +110,16 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 |---|---|---|
 | IC-3, IC-4 | high | automated |
 
-**Execution:** DB, HUB. **Preconditions:** Use the same readable name in two tenants and in sibling projects named engineering/dev and finance/dev. Create a reservation named `payments-ledger-eu-west-build-000001-abcdefghijklmnopqrstuvwxyz` (63 characters, with a hyphen at position 37).
+**Execution:** DB, HUB. **Preconditions:** Use the same readable name in two tenants and in sibling projects named engineering/dev and finance/dev. Create two differently named reservations concurrently in one previously unused tenant/project pair. Create a reservation named `payments-ledger-eu-west-build-000001-abcdefghijklmnopqrstuvwxyz` (63 characters, with a hyphen at position 37).
 
 ##### Steps
 
 1. Read the assigned FQDNs, repeat reconciliation, and compare a restarted controller's assignments for those same allocations.
-2. Check the original 63-character resource name, resulting first DNS label, visible scope token and full ownership TXT wire name.
+2. Compare the middle label on the two concurrent reservations. In the DB suite, force one token candidate for a new scope to collide with an existing token and repeat assignment with a fresh candidate. Check the 63-character resource name, shortened first label and full ownership TXT wire name.
 
 ##### Expected Results
 
-- Distinct tenant/project scopes yield distinct names across retries. The discriminator omits literal tenant/project names. The readable part of a short name is unchanged.
+- The two reservations in one tenant/project share a single persisted token and middle label. Different tenants and full project paths receive distinct tokens, including after the forced token collision and restart. The discriminator omits literal tenant/project names. The readable part of a short name is unchanged.
 - For the original 63-character `name`, `hashlib.sha256(name.encode("utf-8")).hexdigest()[:10]` returns `8e77a94eaf`. This suffix shortens the readable label. The tenant/project scope token is stored separately. The first label is exactly `payments-ledger-eu-west-build-000001-8e77a94eaf` before and after restart. The complete TXT name fits the DNS wire limit. The stored resource name still equals the original 63-character input.
 
 #### TC-D2-02: Arbitrate simultaneous claims and retry the loser
@@ -134,21 +134,23 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 
 1. Read both proposed FQDNs. Inspect the Services selected by the publisher. Restart reconciliation and repeat the reads.
 2. Release the winner, allow retirement and handoff, then check the waiting allocation through the API, CLI and UI.
+3. In the DB suite, submit concurrent claim requests with the same normalized FQDN, different allocation owners and two registrations for the same suffix in different views. Move the winning owner’s publication to the other view, then replay its old withdrawal.
 
 ##### Expected Results
 
 - Both show the same proposed FQDN. One claimant keeps the name and the other reports Failed with a name conflict. Only the winner supplies a target.
 - The waiting allocation retains its usable IP and requests its original FQDN. Final DNS contains its address alone and its ownership TXT identifies its source.
+- PostgreSQL admits one active owner across the two views. The same owner retains its claim through the view move. The saved withdrawal still names the former view and work ID, and replay preserves the destination work and claim.
 
 ### D3 — Coexistence and ownership
 
-#### TC-D3-01: Coexist with internal DNS disabled and preserve other records
+#### TC-D3-01: Publish independently and preserve other records under the same suffix
 
 | Interface Change | Priority | Automation |
 |---|---|---|
 | IC-3, IC-4 | critical | automated |
 
-**Execution:** VM, DNS. **Preconditions:** Disable internal VM naming. Seed an unrelated corporate A/TXT pair and existing CaaS API and wildcard application records under the test authority.
+**Execution:** VM, DNS. **Preconditions:** Enable only ExternalIP naming. Seed a separately owned A/TXT pair with the same readable first label under another subdomain of the test suffix. Include existing CaaS API and wildcard application records as controls.
 
 ##### Steps
 
@@ -157,8 +159,8 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 
 ##### Expected Results
 
-- The permitted client resolves the allocation to its reserved IP while it exists. The corporate and CaaS controls retain their original values and owners.
-- The ExternalIP uses its external scope label. Reciprocal internal-VM publication belongs to OSAC-8255.
+- The permitted client resolves the allocation to its reserved IP while it exists. The CaaS controls retain their original values and owners.
+- The allocation’s name uses `ext-<scope>`. Publication and withdrawal leave the same-readable-name control’s A/TXT intact.
 
 #### TC-D3-02: Deny unauthorized publication sources
 
@@ -268,11 +270,11 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 ##### Steps
 
 1. Restart the controller after Service creation but before its feedback persists. Reconcile the work twice. Hand the claim to the successor and replay old feedback and deletion.
-2. Read the current allocation and inspect the successor Service and the retired operation.
+2. Read the current allocation and inspect the successor Service and the retired operation. In Envtest, compare the submitted DNSPublication owner reference to the expected ExternalIP kind and immutable ID. Attempt to change that owner on the existing work.
 
 ##### Expected Results
 
-- Exactly one current selected source remains with the successor's target. Stale deletion cannot remove it. Old feedback cannot change its state, attachment, or address.
+- The owner reference matches the trusted allocation. The hub rejects an owner change on existing work. Exactly one current selected source remains with the successor's target. Stale deletion cannot remove it. Old feedback cannot change its state, attachment, or address.
 - Work remains associated with the former generation. This Kubernetes check leaves provider convergence to TC-D4-02.
 
 #### TC-D4-06: Upgrade with existing reservations and drain before rollback
@@ -381,7 +383,7 @@ The [OSAC testing policy](https://github.com/osac-project/osac/blob/main/docs/IN
 |---|---|---|
 | IC-1, IC-3, IC-4, IC-6, IC-7 | critical | manual |
 
-**Execution:** VM, BM, DNS, BROWSER. QE initiates the lab run, reviews the evidence for each allocation mode and records the result. **Preconditions:** Provision the GA Red Hat Operator, a private Infoblox zone and a permitted outside test client. Disable internal VM naming. Seed an unrelated control.
+**Execution:** VM, BM, DNS, BROWSER. QE initiates the lab run, reviews the evidence for each allocation mode and records the result. **Preconditions:** Provision the GA Red Hat Operator, a private Infoblox zone and a permitted outside test client. Enable only ExternalIP naming. Seed an unrelated control.
 
 ##### Steps
 

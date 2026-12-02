@@ -31,7 +31,7 @@ Use one Kubernetes publication interface across supported provider configuration
 
 ### Non-Goals
 
-Guest DNS configuration and internal VM names belong to [OSAC-8255](https://redhat.atlassian.net/browse/OSAC-8255). CaaS retains its cluster API and application names. Custom aliases, IPv6 and tenant-managed records are outside this feature.
+This feature covers names owned by ExternalIP allocations. Guest DNS configuration, CaaS endpoints, custom aliases, IPv6 and tenant-managed records are outside its scope.
 
 ## Proposal
 
@@ -54,7 +54,7 @@ Fulfillment owns assignment and persists unfinished work. The OSAC operator mana
 4. The UI, CLI and API show the allocation’s assigned name and the publication state supported by current evidence. DNS failures leave provisioning, attachment and use by IP independent.
 5. Release, disablement or a domain change starts cleanup. The Cloud Infrastructure Admin can find the work after the original allocation leaves inventory.
 
-A **publication** links one allocation to its DNS name and address in a selected authority. Its **claim** reserves that name against competing allocations in the same authority and view. The **scope token** is the persisted tenant/project discriminator in the name. Fulfillment stores the **work** needed to publish or withdraw the record. Its immutable **work ID** identifies one publication lifetime. Its **revision** increases when desired state changes and stays the same on retry.
+A **name claim** reserves a normalized FQDN for one owner across the OSAC cluster. A **publication** places that name and its address in a specific DNS authority and view. In 0.6 the owner is an ExternalIP allocation. Its name contains a **scope token** shared by allocations in the same tenant and full project path. Fulfillment stores the **work** needed to publish or withdraw the record. Its immutable **work ID** identifies one publication lifetime. Its **revision** increases when desired state changes and stays the same on retry.
 
 The **source** is the Kubernetes object that supplies the name and IPv4 to the Red Hat ExternalDNS **publisher**. In OSAC 0.6, the OSAC operator creates an annotated Service for this purpose.
 
@@ -64,8 +64,8 @@ Proposed interfaces below use the public REST prefix `/api/fulfillment/v1` and t
 
 | ID | Interface and behavior | Decision |
 |---|---|---|
-| IC-1 | `ExternalIPDNSDomains` Create/Get/List/Delete at `/external_ip_dns_domains`. Immutable entries identify canonical authority/view, zone, suffix and hub publisher reference. | D1, D4, D6 |
-| IC-2 | `TenantDNSSettings` Get/Update at `/tenant_dns_settings/{id}`. Fields are `enabled: bool` and `domain_id: string`. Default disabled. Preserve assigned domain on disable. | D1, D4, D5 |
+| IC-1 | `DNSPublicationDomains` Create/Get/List/Delete at `/dns_publication_domains`. Immutable entries identify canonical authority/view, zone, suffix and hub publisher reference. | D1, D4, D6 |
+| IC-2 | `TenantDNSSettings` Get/Update at `/tenant_dns_settings/{id}`. Fields are `enabled: bool` and `domain_id: string`. The setting controls ExternalIP naming. Default disabled. Preserve the assigned domain on disable. | D1, D4, D5 |
 | IC-3 | `ExternalIPs` Get/List add output-only `status.dns` with `fqdn`, `state` and `reason`. Allocation state and address retain their existing meanings. | D1–D6 |
 | IC-4 | Fulfillment requests publication or withdrawal. The hub operator reconciles one source per publication lifetime and returns feedback for the work ID and revision. | D1–D6 |
 | IC-5 | Provider-authorized `ExternalIPDNSOperations` Get/List at `/external_ip_dns_operations`. Filter by tenant, zone, FQDN and outcome. Include former domain, allocation ID, reason and observation time. | D4, D5 |
@@ -78,14 +78,14 @@ Reject invalid suffixes with `InvalidArgument`. Enabling requires a registered d
 
 | Resource | Fields and types | Ownership and validation |
 |---|---|---|
-| IC-1 · public `ExternalIPDNSDomain` | `id: string`, `metadata: Metadata`. The required string fields in the spec are `authority_view_id`, `zone`, `suffix`, `publisher_ref`. | An infrastructure admin supplies the immutable spec on Create. The authority/view ID identifies the same DNS namespace across registrations that can write the same records. The zone and suffix are normalized DNS names. The suffix must equal or lie beneath the zone at a label boundary. The publisher reference names the configured ExternalDNS resource on the networking hub. It contains no credentials. |
-| IC-4 · private work and hub `ExternalIPDNSPublication.spec` | `work_id`, `allocation_id`, `domain_id`, `publisher_ref`, `fqdn` and `ipv4` are required strings. `revision: int64` starts at 1. `desired_presence` is an enum with values Present and Absent. The namespaced CRD uses the corresponding camelCase JSON fields. | Fulfillment writes desired state from the claim and the saved domain. IDs are nonempty, the FQDN is within the registered suffix, and the address is the allocation's IPv4. The work ID and allocation identity stay fixed. Withdrawal uses the original domain and publisher even after the tenant moves. |
+| IC-1 · public `DNSPublicationDomain` | `id: string`, `metadata: Metadata`. The required string fields in the spec are `authority_view_id`, `zone`, `suffix`, `publisher_ref`. | An infrastructure admin supplies the immutable spec on Create. The authority/view ID identifies the same DNS namespace across registrations that can write the same records. The zone and suffix are normalized DNS names. The suffix must equal or lie beneath the zone at a label boundary. The publisher reference names the configured ExternalDNS resource on the networking hub. It contains no credentials. |
+| IC-4 · private work and hub `DNSPublication.spec` | `work_id`, `domain_id`, `publisher_ref`, `fqdn` and `ipv4` are required strings. The required `owner` reference has string fields `kind` and `id`. `revision: int64` starts at 1. `desired_presence` is an enum with values Present and Absent. The namespaced CRD uses the corresponding camelCase JSON fields. | Fulfillment writes desired state from the claim and the saved domain. IDs are nonempty, the FQDN is within the registered suffix, and the address is the allocation's IPv4. The work ID and owner reference are immutable. Fulfillment sets the owner from the trusted allocation (`kind: ExternalIP` and its immutable ID). Withdrawal uses the saved FQDN, domain and publisher even after the tenant moves. |
 | IC-4 · hub `status` and private feedback | The operator reports `observedRevision: int64`, `sourceOutcome` (Applied, Withdrawn or Failed), `reason: string` and `observedAt: metav1.Time` through the CRD status subresource. Private feedback carries the work ID, matching revision, outcome, reason and a protobuf `Timestamp`. | The operator owns observations. Fulfillment accepts feedback only for the current work ID and revision and updates DNS fields only. An absent observation leaves work pending. Applied and Withdrawn describe the Service operation. |
 | IC-5 · public `ExternalIPDNSOperation` | The work ID is the resource `id: string`. Each read returns saved `tenant_id`, `allocation_id`, `domain_id`, `zone` and `fqdn` strings, `revision: int64`, the desired-presence enum, and an outcome enum (Pending, SourceSubmitted, SourceFailed, CleanupAwaitingConfirmation or CleanupConfirmed). A successful Service withdrawal yields CleanupAwaitingConfirmation. CleanupConfirmed requires evidence of authoritative removal for that publication. `reason: string` and `observed_at: google.protobuf.Timestamp` describe the latest observation when present. | Fulfillment derives this output-only view from persisted work and feedback. Get and List enforce the provider's scope before applying filters. The saved domain, zone and FQDN remain readable after allocation release or a domain move. |
 
 ## UX Alignment
 
-The console's existing External IPs table and details page read allocation data independently of attachment data. Use the same DNS labels and reasons in all three interfaces.
+The existing External IPs table and details page read allocation data independently of attachment data. Label the field **External IP DNS name** wherever an attached VM and its reservation appear together. Use the same status labels and reasons across interfaces. [UX specification task](https://redhat.atlassian.net/browse/OSAC-8572) · [UI design task](https://redhat.atlassian.net/browse/OSAC-8573)
 
 | UI field | Proposed proto field | Rendering |
 |---|---|---|
@@ -106,9 +106,13 @@ The UI consumes generated public bindings through its pinned API baseline. [Exis
 
 **Assign the name.** Use the immutable reservation name or the trusted owning VM or bare-metal instance name. Persist it before its owner disappears. Backfill existing allocations from stored creator, owner and project metadata. Exclude system NAT reservations and automatic cluster endpoints. Leave ambiguous legacy origins visible to administrators for investigation.
 
-Use `<readable>.ext-<scope>.<suffix>`. Persist one opaque, unique scope token per tenant and full project path. For labels over 48 characters, take the first 37 characters and trim trailing hyphens. Append a hyphen and the first ten lowercase hexadecimal digits of SHA-256 over the full original resource name in UTF-8. Validate the complete ownership TXT name against DNS wire limits. Keep the original resource name.
+Use `<readable>.ext-<scope>.<suffix>`. On first use, Fulfillment generates a random, DNS-safe token of ten lowercase base32 characters and persists it against the tenant and full project path. PostgreSQL enforces uniqueness on the tenant/path pair and separately on the token. Concurrent assignments for one pair use the winning row. A token collision with another pair retries generation. Thus `build-07.ext-k4m7s2vd3a.apps.example.com` and `payments.ext-k4m7s2vd3a.apps.example.com` can belong to the same project. The provider selects the registered suffix. OSAC assigns the `ext-<scope>` label.
 
-**Request publication.** Fulfillment writes a proposed `ExternalIPDNSPublication` resource to the hub for each work ID. Its spec holds the allocation ID, revision, publisher reference, FQDN, IPv4 address and desired presence. Its status records the observed revision and source outcome.
+The tenant/project identity is stored separately from the DNS label. Each publication saves its assigned FQDN for the entire lifetime of that work. A later change to a naming policy can use the domain-move procedure to publish a new name and withdraw the saved one.
+
+For readable labels over 48 characters, take the first 37 characters and trim trailing hyphens. Append a hyphen and the first ten lowercase hexadecimal digits of SHA-256 over the full original resource name in UTF-8. Validate the complete ownership TXT name against DNS wire limits. Keep the original resource name.
+
+**Request publication.** ExternalIP reconciliation determines eligibility, formats the FQDN, and supplies the reserved IPv4 and immutable owner reference. Fulfillment validates the name against the registered domain, acquires the private `DNSNameClaim`, and projects one `DNSPublication` to the hub per work ID. The publication controller consumes the supplied FQDN and address and reports the observed revision and source outcome. Fulfillment uses the saved owner to route the result to the allocation.
 
 The Cloud Infrastructure Admin configures the publisher's `spec.source.service.serviceType: [ClusterIP]`, selects OSAC's label and allows hostname annotations. The 1.3.12 Service filter defaults to `LoadBalancer`. The OSAC operator creates a labeled, selectorless headless Service. It sets `external-dns.alpha.kubernetes.io/hostname` to the FQDN and `external-dns.alpha.kubernetes.io/target` to the allocated IPv4. The Service survives moves and detachment. [Operator Service filter](https://github.com/openshift/external-dns-operator/blob/e04ebcb341cd0c4bb47e30b657cf2979846e0e9f/api/v1beta1/externaldns_types.go#L517-L541) · [Service source](https://github.com/openshift/external-dns/blob/dcf21fb2300736122b156d0977d34cf4ec7f9779/source/service.go#L456-L505)
 
@@ -118,7 +122,7 @@ In 0.6, the UI, CLI and API keep `Publication requested` after successful submis
 
 **Guard rails.**
 
-1. Acquire the normalized FQDN in its effective DNS authority/view with an atomic PostgreSQL uniqueness constraint. Domain aliases share that key. The loser retains its proposed name and retries.
+1. Enforce one active `DNSNameClaim` per normalized FQDN cluster-wide with an atomic PostgreSQL uniqueness constraint. Registrations in different authorities or views compete for the same FQDN. A losing owner retains its proposed name and retries. If the same owner moves that FQDN between distinct views, retain its claim and track publication and withdrawal against their respective views. Equivalent registrations for the same destination reuse the existing publication when the publisher is unchanged.
 2. Persist work and the desired revision transactionally with each claim transition. Commit retirement before deleting allocation state. Keep the old domain and publisher reachable for retries.
 3. Derive Service names from immutable publication IDs. Make retries idempotent. Use Kubernetes UID preconditions for deletion and discard feedback for an obsolete revision.
 4. Withdraw the old Service before handing the claim to a successor with its own Service name. Replay persisted work after restart. Service deletion confirms submission of cleanup. Authoritative completion needs separate evidence.
@@ -190,7 +194,7 @@ QE runs manual release qualification in the Infoblox lab for detached reservatio
 
 **Runtime status (D5).** Verify that all three interfaces show `Publication requested` after submission, including when DNS publication succeeds and when a provider-only failure is invisible to OSAC. Verify OSAC claim conflicts and submission failures against their observed reasons.
 
-**Release qualification (D6).** Record the selected GA Operator and operand digests, the private Infoblox view and the permitted outside client’s resolver. With internal VM naming off, verify the exact IPv4, ownership TXT, outside resolution and cleanup for a detached reservation and automatic VM and standalone bare-metal allocations. Record customer-visible status separately for each. Document the qualified configurations.
+**Release qualification (D6).** Record the selected GA Operator and operand digests, the private Infoblox view and the permitted outside client’s resolver. With only ExternalIP naming enabled, verify the exact IPv4, ownership TXT, outside resolution and cleanup for a detached reservation and automatic VM and standalone bare-metal allocations. Record customer-visible status separately for each. Document the qualified configurations.
 
 **Replacement ownership.** Exercise both handoff timings in BIND9 CI and the delayed replacement in the selected Infoblox view. If the ownership TXT still identifies the retired Service at the test deadline, the configuration fails the handoff even if the IPv4 is correct. Qualification under D4 requires a supported fix and a passing rerun for that configuration.
 
@@ -217,6 +221,6 @@ Provide an isolated Infoblox zone, restricted publisher credentials and a permit
 ## Provenance
 
 Authored: revise @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
-Phases: draft, revise, revise, revise, revise, revise, respond, revise, revise
+Phases: draft, revise, revise, revise, revise, revise, respond, revise, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
