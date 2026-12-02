@@ -1,0 +1,198 @@
+---
+title: managed-dns-names-for-externalip-allocations
+authors:
+  - tohughes@redhat.com
+creation-date: 2026-12-01
+last-updated: 2026-12-01
+tracking-link:
+  - https://redhat.atlassian.net/browse/OSAC-6156
+  - https://redhat.atlassian.net/browse/OSAC-6159
+prd:
+  - prd.md
+see-also:
+  - /enhancements/OSAC-1433-unified-networking
+---
+
+# Managed DNS names for ExternalIP allocations
+
+## Summary
+
+The Cloud Provider Admin enables ExternalIP naming per tenant and selects the publication domain. Naming covers existing and new IPv4 reservations, including detached reservations, and automatic ExternalIPs for VMs and standalone bare-metal instances. OSAC supplies the hostname and reserved address to the generally available Red Hat OpenShift External DNS Operator. Its publisher reconciles the record with the configured DNS provider. Tenants see the assigned name and publication status. Administrators can investigate conflicts and outstanding cleanup.
+
+Design for [OSAC-6156](https://redhat.atlassian.net/browse/OSAC-6156). See the [approved PRD](https://github.com/osac-project/enhancement-proposals/blob/34cb0be9ece889b93227033bb6f02c462fe83ca9/enhancements/OSAC-6156-externalip-dns/prd.md).
+
+## Motivation
+
+An ExternalIP can exist before any workload uses it. DNS must follow the reservation across attachment changes and across failures of the DNS service.
+
+### Goals
+
+Use one Kubernetes publication interface across supported provider configurations. Keep DNS provider credentials with the Red Hat publisher. Qualify direct storage of records in Infoblox for the initial private-zone deployment.
+
+### Non-Goals
+
+Guest DNS configuration and internal VM names belong to [OSAC-8255](https://redhat.atlassian.net/browse/OSAC-8255). CaaS retains its cluster API and application names. Custom aliases, IPv6 and tenant-managed records are outside this feature.
+
+## Proposal
+
+```mermaid
+flowchart LR
+  A["OSAC UI, CLI and API"] --> F["Fulfillment: new DNS settings, claims and work records"]
+  F --> H["Networking hub: new DNS work controller and Services"]
+  H --> P["Red Hat ExternalDNS publisher"]
+  P --> D["Provider authoritative DNS"]
+  H -->|source and publisher observations| F
+```
+
+Fulfillment owns assignment and persists unfinished work. The OSAC operator manages publication Services. Red Hat's publisher compares those Services with provider records and applies changes.
+
+### Workflow Description
+
+1. The Cloud Infrastructure Admin installs the GA Operator and configures its publisher, provider Secret and allowed zones. The admin registers each allowed publication domain in OSAC. [Supported provider configuration](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html-single/networking_operators/index)
+2. The Cloud Provider Admin selects a domain and enables naming. The Tenant Admin can read both settings before the first allocation and while naming is off.
+3. Fulfillment assigns a name to each eligible allocation. Both privately routed and internet-routable addresses use the selected domain.
+4. The Tenant User reads the name in External IPs, the CLI or the API. DNS failures leave provisioning, attachment and use by IP independent.
+5. Release, disablement or a domain change starts cleanup. The Cloud Infrastructure Admin can find the work after the original allocation leaves inventory.
+
+### API Extensions
+
+Proposed interfaces below use the public REST prefix `/api/fulfillment/v1` and the corresponding gRPC services.
+
+| ID | Interface and behavior | Decision |
+|---|---|---|
+| IC-1 | `ExternalIPDNSDomains` Create/Get/List/Delete at `/external_ip_dns_domains`. Immutable entries identify canonical authority/view, zone, suffix and hub publisher reference. | D1, D4, D6 |
+| IC-2 | `TenantDNSSettings` Get/Update at `/tenant_dns_settings/{id}`. Fields are `enabled: bool` and `domain_id: string`. Default disabled. Preserve assigned domain on disable. | D1, D4, D5 |
+| IC-3 | `ExternalIPs` Get/List add output-only `status.dns` with `fqdn`, `state` and `reason`. Allocation state and address retain their existing meanings. | D1–D6 |
+| IC-4 | Private DNS work and hub reconciliation create or withdraw one selected Service per publication lifetime. Private feedback identifies work ID and revision. | D1–D6 |
+| IC-5 | Provider-authorized `ExternalIPDNSOperations` Get/List at `/external_ip_dns_operations`. Filter by tenant, zone, FQDN and outcome. Include former domain, allocation ID, reason and observation time. | D4, D5 |
+| IC-6 | Extend `osac get externalips` and `osac describe externalip`. Add get/edit for tenant DNS settings, get for operations and create/get/delete for domains. | D1, D2, D4–D6 |
+| IC-7 | Add names and status to External IPs, DNS settings to tenant details, and domain management and cleanup diagnostics to provider administration. | D1, D2, D4–D6 |
+
+Reject invalid suffixes with `InvalidArgument`. Enabling requires a registered domain. Reject removal of a referenced domain with `FailedPrecondition` and identify the affected records for authorized callers.
+
+## UX Alignment
+
+The console's existing External IPs table and details page read allocation data independently of attachment data. Use the same DNS labels and reasons in all three interfaces.
+
+| UI field | Proposed proto field | Rendering |
+|---|---|---|
+| `status.dns.fqdn` | `ExternalIPStatus.dns.fqdn` | Show the assigned name while waiting or in conflict. |
+| `status.dns.state`, `reason` | `ExternalIPStatus.dns.state`, `reason` | Keep DNS status separate from Allocated and Attached. |
+| Tenant settings / provider diagnostics | IC-2 / IC-5 | Gate actions and reads by permission. |
+
+The UI consumes generated public bindings through its pinned API baseline. [Existing allocation hook](https://github.com/osac-project/osac/blob/cb8e5da9d/osac-ui/libs/ui-components/src/api/v1/external-ip-data.ts)
+
+### Implementation Details/Notes/Constraints
+
+**Assign the name.** Use the immutable reservation name or the trusted owning VM or bare-metal instance name. Persist it before its owner disappears. Backfill existing allocations from stored creator, owner and project metadata. Exclude system NAT reservations and automatic cluster endpoints. Leave ambiguous legacy origins visible to administrators for investigation.
+
+Use `<readable>.ext-<scope>.<suffix>`. Persist one opaque, unique scope token per tenant and full project path. For labels over 48 characters, take the first 37 characters and trim trailing hyphens. Append a hyphen and the first ten lowercase hexadecimal digits of SHA-256 over the full original resource name in UTF-8. Validate the complete ownership TXT name against DNS wire limits. Keep the original resource name.
+
+**Request publication.** Fulfillment writes a proposed `ExternalIPDNSPublication` resource to the hub for each work ID. Its spec holds the allocation ID, revision, publisher reference, FQDN, IPv4 address and desired presence. Its status records the observed revision and source outcome.
+
+The Cloud Infrastructure Admin configures the publisher's `spec.source.service.serviceType: [ClusterIP]`, selects OSAC's label and allows hostname annotations. The 1.3.12 Service filter defaults to `LoadBalancer`. The OSAC operator creates a labeled, selectorless headless Service. It sets `external-dns.alpha.kubernetes.io/hostname` to the FQDN and `external-dns.alpha.kubernetes.io/target` to the allocated IPv4. The Service survives moves and detachment. [Operator Service filter](https://github.com/openshift/external-dns-operator/blob/e04ebcb341cd0c4bb47e30b657cf2979846e0e9f/api/v1beta1/externaldns_types.go#L517-L541) · [Service source](https://github.com/openshift/external-dns/blob/dcf21fb2300736122b156d0977d34cf4ec7f9779/source/service.go#L456-L505)
+
+**Interpret feedback.** Report Disabled, Pending, Publication requested, or Failed with an evidenced reason. An OSAC claim collision identifies a conflict. A shared outage appears as publisher diagnostics when the Operator reports it. A successful Service write establishes submission. Version 1.3.12 grants its publisher read-only Service access and exposes publisher-level health. Record-level provider failures and foreign ownership can remain invisible to OSAC. [Publisher permissions](https://github.com/openshift/external-dns-operator/blob/e04ebcb341cd0c4bb47e30b657cf2979846e0e9f/config/rbac/operand_role.yaml) · [Operator status](https://github.com/openshift/external-dns-operator/blob/e04ebcb341cd0c4bb47e30b657cf2979846e0e9f/pkg/operator/controller/externaldns/status.go#L33-L63)
+
+Published requires current evidence of allocation ownership and the expected IP in the selected zone or view. Detected drift clears Published. A foreign record at the expected IP is a conflict.
+
+**Guard rails.**
+
+1. Acquire the normalized FQDN in its effective DNS authority/view with an atomic PostgreSQL uniqueness constraint. Domain aliases share that key. The loser retains its proposed name and retries.
+2. Persist work and the desired revision transactionally with each claim transition. Commit retirement before deleting allocation state. Keep the old domain and publisher reachable for retries.
+3. Derive Service names from immutable publication IDs. Make retries idempotent. Use Kubernetes UID preconditions for deletion and discard feedback for an obsolete revision.
+4. Withdraw the old Service before handing the claim to a successor with its own Service name. Replay persisted work after restart. Service deletion confirms submission of cleanup. Authoritative completion needs separate evidence.
+5. Preserve scope tokens, naming inputs and surviving claim priority across disable/re-enable. Reconcile survivors before admitting new contenders for their names. A domain move retains old cleanup independently.
+6. Apply private feedback with a DNS-only field mask and compare the work revision. An obsolete observation cannot overwrite the current allocation or its networking status.
+
+### Security Considerations
+
+Restrict writes to selected Services to the OSAC controller. Where other identities can create Services, use hub admission to reserve the selection label across watched namespaces. Give each publisher a distinct selector and TXT owner. Tenants cannot set publisher annotations through OSAC.
+
+### Failure Handling and Recovery
+
+| Failure | Recovery | Visible outcome |
+|---|---|---|
+| Source write or deletion fails | Retry the same publication ID. | Pending or Failed with a source error. |
+| DNS access fails after submission | Keep the desired source or its withdrawal in effect. Red Hat retries reconciliation. | Last evidenced state and available publisher health. |
+| Access to the old zone fails | Retain the work, zone reference and publisher. Resume on recovery. | Cleanup remains discoverable after release or migration. |
+| Claim owner releases the name | Reconcile waiting claims after source withdrawal. | The next claimant retries its original name. |
+
+### RBAC / Tenancy
+
+Enforce isolation server-side on Get, List and Update. Tenant Users need allocation read permission. Tenant Admins read their tenant's settings. Provider roles receive separate grants for settings, domain administration and diagnostics. Reject unauthorized writes with `PermissionDenied`. Scope lists before filtering. Stamp hub work with `osac.openshift.io/tenant` and `osac.openshift.io/owner-reference` from trusted allocation metadata.
+
+### Observability and Monitoring
+
+Correlate work ID, revision and publisher in structured logs. Show the last observed reason in diagnostics. Keep Secrets and raw provider errors out of tenant responses.
+
+### Risks and Mitigations
+
+Old authoritative answers can direct clients to a reassigned address during an outage. Cached answers can persist until their TTL expires after deletion. Document both windows.
+
+Recreating a VM with the same name in the same tenant, project and publication domain produces the same FQDN. An allocator that selects the first free address, such as Netris, can also return the just-released IPv4. Detaching and reattaching a surviving reservation keeps its existing Service. [Netris address selection](https://github.com/osac-project/osac/blob/cb8e5da9d3140762fab258f2ca4095f5c4443f69/osac-aap/collections/ansible_collections/osac/templates/roles/netris/tasks/create_external_ip.yaml#L2-L5)
+
+The publisher in 1.3.12 polls every 60 seconds by default. If the old Service disappears and its replacement appears between polls, or while DNS writes are unavailable, the old records can survive the handoff. In a BIND9 check with the pinned publisher and the same FQDN and IPv4, the A record stayed correct while the ownership TXT still named the retired Service after three reconciliations. When the publisher removed the old records first, the TXT named the replacement. Qualify the final address and ownership together. [Publisher defaults](https://github.com/openshift/external-dns/blob/dcf21fb2300736122b156d0977d34cf4ec7f9779/pkg/apis/externaldns/types.go#L329-L332) · [Publisher update logic](https://github.com/openshift/external-dns/blob/dcf21fb2300736122b156d0977d34cf4ec7f9779/plan/plan.go#L219-L229)
+
+### Drawbacks
+
+OSAC can retain unconfirmed cleanup indefinitely with the inspected release. This can prevent removal of the former domain configuration.
+
+## Alternatives (Not Implemented)
+
+- A provider-specific OSAC client duplicates credential handling and assumes access to the provider network.
+- An unreleased upstream controller adds a separate support dependency.
+- Delegating a child zone to CoreDNS moves authoritative records away from Infoblox in the initial deployment.
+
+## Open Questions
+
+### 1. How should 0.6 qualify deployments without per-record feedback?
+
+The proposal verifies publication in CI and qualification. After submission, the UI, CLI and API show Publication requested while record-level feedback is unavailable. D5 requires confirmed Published and a visible distinction between a foreign ownership conflict and a DNS service failure. D6 requires all three allocation paths to reach Published. OSAC detects its own claim collisions. The inspected Operator can report shared publisher outages. A foreign record and an individual provider write failure can both leave the allocation at Publication requested. Cleanup completion can also remain unconfirmed.
+
+The Feature owner and OSAC networking must decide whether 0.6 accepts these runtime limits with independent DNS evidence for release. The current D5/D6 criteria still apply pending that decision. [Approved decisions](https://github.com/osac-project/enhancement-proposals/blob/34cb0be9ece889b93227033bb6f02c462fe83ca9/enhancements/OSAC-6156-externalip-dns/clarifications.md#decision-d5)
+
+## Test Plan
+
+The test runner queries DNS independently of the status available to tenants.
+
+### Unit Tests
+
+Check name shortening, scope separation, eligibility and feedback precedence. Exercise console rendering with a mock transport.
+
+### Integration Tests
+
+Exercise competing claims with PostgreSQL, Service ownership with Envtest, and controller permissions on Kind. Routine CI reads the reserved IPv4 and allocation-specific TXT from authoritative BIND9. Exercise same-name and same-IP reuse both with and without a publisher pass between Services. Both timings require the replacement's address and ownership.
+
+### E2E Tests
+
+QE runs manual release qualification in the Infoblox lab for detached reservations and automatic VM and bare-metal allocations. QE can script DNS lookups and cleanup checks. Resolve each name from a permitted outside client. Compare final ownership and address after delayed cleanup, including same-name and IP reuse. Record any observed interruption against D4.
+
+## Graduation Criteria
+
+Qualify the selected GA Operator and operand digests against private Infoblox with internal VM naming off. Record the provider's actual view and the outside client's resolver. Verify the three lifecycles, shared-zone isolation and cleanup at convergence. Report D5/D6 as unmet wherever the approved evidence is unavailable. Document the qualified configurations separately from Red Hat's supported providers.
+
+## Upgrade / Downgrade Strategy
+
+Migrate storage and install RBAC before enabling naming. Existing tenants start disabled. Enabling enumerates existing allocations. Before downgrade, disable publication and drain outstanding work while the writer retains zone access. Retain work and configuration if cleanup remains unconfirmed.
+
+## Version Skew Strategy
+
+Roll out additive APIs before new controllers and clients. Old clients ignore DNS fields. New clients show unavailable on older servers. Enable publication after the server and hub controller agree on the work format.
+
+## Support Procedures
+
+Inspect the tenant setting, source Service and publisher health. Infrastructure admins can trace a work ID to the former zone. During qualification, DNS administrators check the A and ownership TXT in the intended view. A permitted outside client separately checks resolution.
+
+## Infrastructure Needed
+
+Provide an isolated Infoblox zone, restricted publisher credentials and a permitted external test client. Version 1.3.12 uses the grid's default view. An OSAC domain registration cannot select a different view. Confirm the site's actual view before enabling the offering. [Named-view limitation](https://access.redhat.com/solutions/7148259)
+
+---
+
+## Provenance
+
+Authored: revise @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
+Phases: draft, revise, revise, revise, revise, revise
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
