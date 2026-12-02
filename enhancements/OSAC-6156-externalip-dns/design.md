@@ -54,6 +54,8 @@ Fulfillment owns assignment and persists unfinished work. The OSAC operator mana
 4. The Tenant User reads the name in External IPs, the CLI or the API. DNS failures leave provisioning, attachment and use by IP independent.
 5. Release, disablement or a domain change starts cleanup. The Cloud Infrastructure Admin can find the work after the original allocation leaves inventory.
 
+A **publication** links one allocation to its DNS name and address in a selected authority. Its **claim** reserves that name against competing allocations in the same authority and view. The **scope token** is the persisted tenant/project discriminator in the name. Fulfillment stores the **work** needed to publish or withdraw the record. Its immutable **work ID** identifies one publication lifetime. Its **revision** increases when desired state changes and stays the same on retry. The **source** is the allocation-specific Kubernetes Service. The **publisher** is the Red Hat-managed ExternalDNS process that watches selected Services and writes DNS.
+
 ### API Extensions
 
 Proposed interfaces below use the public REST prefix `/api/fulfillment/v1` and the corresponding gRPC services.
@@ -70,6 +72,15 @@ Proposed interfaces below use the public REST prefix `/api/fulfillment/v1` and t
 
 Reject invalid suffixes with `InvalidArgument`. Enabling requires a registered domain. Reject removal of a referenced domain with `FailedPrecondition` and identify the affected records for authorized callers.
 
+#### Proposed resource fields
+
+| Resource | Fields and types | Ownership and validation |
+|---|---|---|
+| IC-1 · public `ExternalIPDNSDomain` | `id: string`, `metadata: Metadata`. The required string fields in the spec are `authority_view_id`, `zone`, `suffix`, `publisher_ref`. | An infrastructure admin supplies the immutable spec on Create. The authority/view ID identifies the same DNS namespace across registrations that can write the same records. The zone and suffix are normalized DNS names. The suffix must equal or lie beneath the zone at a label boundary. The publisher reference names the configured ExternalDNS resource on the networking hub. It contains no credentials. |
+| IC-4 · private work and hub `ExternalIPDNSPublication.spec` | `work_id`, `allocation_id`, `domain_id`, `publisher_ref`, `fqdn` and `ipv4` are required strings. `revision: int64` starts at 1. `desired_presence` is an enum with values Present and Absent. The namespaced CRD uses the corresponding camelCase JSON fields. | Fulfillment writes desired state from the claim and the saved domain. IDs are nonempty, the FQDN is within the registered suffix, and the address is the allocation's IPv4. The work ID and allocation identity stay fixed. Withdrawal uses the original domain and publisher even after the tenant moves. |
+| IC-4 · hub `status` and private feedback | The operator reports `observedRevision: int64`, `sourceOutcome` (Applied, Withdrawn or Failed), `reason: string` and `observedAt: metav1.Time` through the CRD status subresource. Private feedback carries the work ID, matching revision, outcome, reason and a protobuf `Timestamp`. | The operator owns observations. Fulfillment accepts feedback only for the current work ID and revision and updates DNS fields only. An absent observation leaves work pending. Applied and Withdrawn describe the Service operation. |
+| IC-5 · public `ExternalIPDNSOperation` | The work ID is the resource `id: string`. Each read returns saved `tenant_id`, `allocation_id`, `domain_id`, `zone` and `fqdn` strings, `revision: int64`, the desired-presence enum, and an outcome enum (Pending, SourceSubmitted, SourceFailed, CleanupAwaitingConfirmation or CleanupConfirmed). A successful Service withdrawal yields CleanupAwaitingConfirmation. CleanupConfirmed requires evidence of authoritative removal for that publication. `reason: string` and `observed_at: google.protobuf.Timestamp` describe the latest observation when present. | Fulfillment derives this output-only view from persisted work and feedback. Get and List enforce the provider's scope before applying filters. The saved domain, zone and FQDN remain readable after allocation release or a domain move. |
+
 ## UX Alignment
 
 The console's existing External IPs table and details page read allocation data independently of attachment data. Use the same DNS labels and reasons in all three interfaces.
@@ -83,6 +94,13 @@ The console's existing External IPs table and details page read allocation data 
 The UI consumes generated public bindings through its pinned API baseline. [Existing allocation hook](https://github.com/osac-project/osac/blob/cb8e5da9d/osac-ui/libs/ui-components/src/api/v1/external-ip-data.ts)
 
 ### Implementation Details/Notes/Constraints
+
+| Change | Owning paths in the OSAC repository |
+|---|---|
+| Public domain, operation and allocation contracts and private work and feedback contracts | `proto/public/osac/public/v1/` and `proto/private/osac/private/v1/` |
+| API authorization, claims, persisted work and projection to the hub | `fulfillment-service/internal/servers/`, `fulfillment-service/internal/database/migrations/` and `fulfillment-service/internal/controllers/` |
+| Hub work CRD, Service reconciliation, feedback and controller permissions | `osac-operator/api/v1alpha1/`, `osac-operator/internal/controller/` and `osac-operator/config/rbac/` |
+| CLI commands and console views | `fulfillment-service/internal/cmd/cli/`, `osac-ui/libs/ui-components/src/api/v1/` and `osac-ui/libs/ui-components/src/components/` |
 
 **Assign the name.** Use the immutable reservation name or the trusted owning VM or bare-metal instance name. Persist it before its owner disappears. Backfill existing allocations from stored creator, owner and project metadata. Exclude system NAT reservations and automatic cluster endpoints. Leave ambiguous legacy origins visible to administrators for investigation.
 
@@ -125,6 +143,8 @@ Enforce isolation server-side on Get, List and Update. Tenant Users need allocat
 ### Observability and Monitoring
 
 Correlate work ID, revision and publisher in structured logs. Show the last observed reason in diagnostics. Keep Secrets and raw provider errors out of tenant responses.
+
+Count failed Service writes and withdrawals by operation. Count claim conflicts when an allocation enters conflict so each retry does not count as a new incident. From persisted work, report the number of pending cleanups and the age of the oldest, measured from the original withdrawal request. These measurements remain available after allocation release. An administrator can use the work ID in diagnostics to distinguish a failed Service deletion from a successful withdrawal still awaiting authoritative evidence.
 
 ### Risks and Mitigations
 
@@ -170,7 +190,11 @@ QE runs manual release qualification in the Infoblox lab for detached reservatio
 
 ## Graduation Criteria
 
+**Design approval.** The Feature owner and OSAC networking must record how 0.6 will meet D5/D6. Keeping the approved criteria requires a supported runtime signal for the allocation's ownership and address in the selected view, detected drift, and the distinction between foreign ownership and an individual provider failure. Accepting `Publication requested` with independent release evidence requires an approved PRD change and corresponding test assertions. The decision is open.
+
 Qualify the selected GA Operator and operand digests against private Infoblox with internal VM naming off. Record the provider's actual view and the outside client's resolver. Verify the three lifecycles, shared-zone isolation and cleanup at convergence. Report D5/D6 as unmet wherever the approved evidence is unavailable. Document the qualified configurations separately from Red Hat's supported providers.
+
+**Replacement ownership.** Exercise both handoff timings in BIND9 CI and the delayed replacement in the selected Infoblox view. If the ownership TXT still identifies the retired Service at the test deadline, the configuration fails the handoff even if the IPv4 is correct. Qualification under D4 requires a supported fix and a passing rerun for that configuration.
 
 ## Upgrade / Downgrade Strategy
 
@@ -192,7 +216,7 @@ Provide an isolated Infoblox zone, restricted publisher credentials and a permit
 
 ## Provenance
 
-Authored: revise @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
-Phases: draft, revise, revise, revise, revise, revise
+Authored: respond @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
+Phases: draft, revise, revise, revise, revise, revise, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
