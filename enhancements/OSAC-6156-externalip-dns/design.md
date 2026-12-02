@@ -17,7 +17,9 @@ see-also:
 
 ## Summary
 
-The Cloud Provider Admin enables ExternalIP naming per tenant and selects the publication domain. Naming covers existing and new IPv4 reservations, including detached reservations, and automatic ExternalIPs for VMs and standalone bare-metal instances. OSAC supplies the hostname and reserved address to the generally available Red Hat OpenShift External DNS Operator. Its publisher reconciles the record with the configured DNS provider. Tenants see the assigned name and publication status. Administrators can investigate conflicts and outstanding cleanup.
+The Cloud Infrastructure Admin registers the DNS domains available to the OSAC cluster. For each tenant, the Cloud Provider Admin can enable ExternalIP naming and select one registered domain. Tenants can share a domain, use different suffixes within one zone, or use separate DNS zones.
+
+Naming covers existing and new IPv4 reservations, including detached reservations, and automatic ExternalIPs for VMs and standalone bare-metal instances. OSAC supplies the hostname and reserved address to the generally available Red Hat OpenShift External DNS Operator. Its publisher reconciles the record with the configured DNS provider. Tenants see the assigned name and publication status. Administrators can investigate conflicts and outstanding cleanup.
 
 Design for [OSAC-6156](https://redhat.atlassian.net/browse/OSAC-6156). See the [PRD](prd.md).
 
@@ -48,8 +50,8 @@ Fulfillment owns assignment and persists unfinished work. The OSAC operator mana
 
 ### Workflow Description
 
-1. The Cloud Infrastructure Admin installs the GA Operator and configures its publisher, provider Secret and allowed zones. The admin registers each allowed publication domain in OSAC. [Supported provider configuration](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html-single/networking_operators/index)
-2. The Cloud Provider Admin selects a domain and enables naming. The Tenant Admin can read both settings before the first allocation and while naming is off.
+1. The Cloud Infrastructure Admin installs the GA Operator and registers each allowed domain with its configured publisher. One `ExternalDNS` publisher can serve several zones when its provider credentials allow writes to each. For zones that require different credentials, the admin configures separate publishers with their own provider Secrets. [Operator provider and zone settings](https://github.com/openshift/external-dns-operator/blob/e04ebcb341cd0c4bb47e30b657cf2979846e0e9f/api/v1beta1/externaldns_types.go#L53-L103) · [Supported provider configuration](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html-single/networking_operators/index)
+2. The Cloud Provider Admin selects a registered domain in the tenant's DNS settings and enables naming. The Tenant Admin can read both settings before the first allocation and while naming is off.
 3. Fulfillment assigns a name to each eligible allocation. Both privately routed and internet-routable addresses use the selected domain.
 4. The UI, CLI and API show the allocation’s assigned name and the publication state supported by current evidence. DNS failures leave provisioning, attachment and use by IP independent.
 5. Release, disablement or a domain change starts cleanup. The Cloud Infrastructure Admin can find the work after the original allocation leaves inventory.
@@ -222,7 +224,7 @@ Provide an isolated Infoblox zone, restricted publisher credentials and a permit
 
 ## Provenance
 
-Authored: respond @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
-Phases: draft, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, respond
+Authored: revise @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
+Phases: draft, revise, revise, revise, revise, revise, respond, revise, revise, revise, revise, respond, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"cb8e5da9d","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":239,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
