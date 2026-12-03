@@ -41,6 +41,15 @@ class TestPlanWorkflowSecurityTests(unittest.TestCase):
         self.assertEqual(producer["run"], "python .github/scripts/tp_review.py")
         self.assertEqual(producer["if"], "steps.review-scope.outputs.eligible == 'true'")
         self.assertLess(producer_index, upload_index)
+        previous_index = producer_index
+        for name in ("Upload TestPlan response for fork PR", "Check fork response is current",
+                     "Link fork response on the PR"):
+            response_steps = [index for index, step in enumerate(steps) if step.get("name") == name]
+            self.assertEqual(len(response_steps), 1)
+            response_index, = response_steps
+            self.assertLess(previous_index, response_index)
+            self.assertLess(response_index, upload_index)
+            previous_index = response_index
         self.assertEqual(upload["if"], "always()")
         self.assertIs(upload["continue-on-error"], True)
         self.assertEqual(
@@ -73,15 +82,17 @@ class TestPlanWorkflowSecurityTests(unittest.TestCase):
         workflow = yaml.safe_load(
             (REPO_ROOT / ".github/workflows/test-plan-review.yml").read_text()
         )
-        for location in ("before_producer", "other_job"):
+        for location in ("before_producer", "other_job", "Upload TestPlan response for fork PR",
+                         "Check fork response is current", "Link fork response on the PR"):
             mutated = copy.deepcopy(workflow)
             steps = mutated["jobs"]["review"]["steps"]
             upload = next(step for step in steps if step.get("name") == "Upload OTEL traces")
             steps.remove(upload)
-            if location == "before_producer":
+            if location != "other_job":
                 producer_index = next(
                     index for index, step in enumerate(steps)
-                    if step.get("name") == "Run test plan review"
+                    if step.get("name") == ("Run test plan review"
+                                            if location == "before_producer" else location)
                 )
                 steps.insert(producer_index, upload)
             else:

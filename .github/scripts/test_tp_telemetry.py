@@ -1,5 +1,6 @@
 """Mocked tracing regressions; no model, workflow or collector is started."""
 
+import io
 import json
 import os
 import subprocess
@@ -272,6 +273,61 @@ class ReviewTelemetryTests(unittest.TestCase):
                     self.assertEqual(attributes(root)["test_plan.outcome"], "error")
                     self.assertEqual(attributes(root)["error.type"], "publication_error")
 
+    def test_label_timeout_is_nonfatal_sanitized_and_continues_publication(self):
+        for failed_edit in (0, 1):
+            with self.subTest(failed_edit=failed_edit):
+                hooks = TestPlanHooks(repo="test/repo", skills_path="/tmp")
+                for method in ("check_already_scored", "write_context", "build_prompt",
+                               "validate_scores"):
+                    setattr(hooks, method, getattr(self.hooks, method))
+                timeout = subprocess.TimeoutExpired(
+                    ["gh", SENTINELS[0]], 120, output=SENTINELS[1], stderr=SENTINELS[3],
+                )
+                responses = [timeout if index == failed_edit else subprocess.CompletedProcess(
+                    ["gh"], 0, stdout="", stderr="",
+                ) for index in range(2)]
+                warning = io.StringIO()
+                with patch.object(hooks, "_upsert_score_comment"), patch(
+                    "tp_hooks.subprocess.run", side_effect=responses,
+                ) as mutation, patch("sys.stderr", warning):
+                    self.assertIsNone(tp_review.run_review(
+                        hooks, "test-plan-score", "TP-1", {"number": 1},
+                        self.work_dir, model="claude-opus-4-6",
+                    ))
+                self.assertEqual(mutation.call_count, 2)
+                self.assertEqual([call.args[0][-1] for call in mutation.call_args_list],
+                                 ["test-plan-scored", "test-plan-human-sign-off"])
+                self.assertIs(hooks.publication_failed, True)
+                attempt, root = self.spans()
+                self.assertEqual(attempt["status"], {"code": 1})
+                self.assertEqual(attributes(root)["error.type"], "publication_error")
+                kind = "scored" if failed_edit == 0 else "human-sign-off"
+                self.assertEqual(warning.getvalue(),
+                                 f"  [TP-1] WARNING: Score label publication failed (kind={kind})\n")
+                for sentinel in SENTINELS:
+                    self.assertNotIn(sentinel, warning.getvalue())
+
+    def test_early_scope_failure_preserves_preceding_outputs(self):
+        for error_type in (tp_review.scope.ReviewSkipped, tp_review.scope.ReviewReadError):
+            with self.subTest(error_type=error_type):
+                self.work_dir.mkdir(exist_ok=True)
+                previous = {name: "preceding output" for name in (
+                    "verdict.json", "testplan-output.md",
+                )}
+                for name, content in previous.items():
+                    (self.work_dir / name).write_text(content)
+                failure = error_type(SENTINELS[3])
+                self.hooks.check_already_scored.side_effect = failure
+                with self.assertRaises(error_type) as caught:
+                    self.run_review()
+                self.assertIs(caught.exception, failure)
+                for name, content in previous.items():
+                    self.assertTrue((self.work_dir / name).exists())
+                    self.assertEqual((self.work_dir / name).read_text(), content)
+                self.model.assert_not_called()
+                self.hooks.write_context.assert_not_called()
+                self.spans()
+
     def test_currentness_failure_before_publication_preserves_exception_and_trace(self):
         for skill in ("test-plan-score", "test-plan-review"):
             for error_type in (tp_review.scope.ReviewSkipped, tp_review.scope.ReviewReadError):
@@ -503,6 +559,7 @@ class ReviewTelemetryTests(unittest.TestCase):
         self.work_dir = Path(self.temp.name) / "workdir-test-plan-score"
         contender = Mock(wraps=self.hooks)
         contender.apply_labels = Mock()
+        snapshot = tp_review.scope.PullSnapshot("a" * 40, "b" * 40, "main", 1)
 
         def publish(**kwargs):
             trace_path = self.work_dir / "_run/claude-otel.jsonl"
@@ -518,11 +575,19 @@ class ReviewTelemetryTests(unittest.TestCase):
 
         self.hooks.apply_labels.side_effect = publish
         with chdir(self.temp.name), patch.dict(os.environ, {
-            "PR_NUMBER": "2", "PR_HEAD_SHA": "head", "MODE": "score",
+            "PR_NUMBER": "2", "PR_HEAD_SHA": snapshot.head, "MODE": "score",
+            "REVIEW_COMMENT_ID": "", "REVIEW_SCOPE_SNAPSHOT": snapshot.serialize(),
+            "TP_SHADOW": "true",
         }), patch.object(tp_review, "IN_CI", False), patch.object(
+            tp_review, "REPO", "test/repo",
+        ), patch.object(tp_review, "gh", side_effect=AssertionError(
+            "Unexpected GitHub call",
+        )), patch("tp_hooks.subprocess.run", side_effect=AssertionError(
+            "Unexpected GitHub command",
+        )), patch.object(
             tp_review.scope, "load_review_scope", return_value=(
                 {"head": {"ref": "plan"}},
-                tp_review.scope.PullSnapshot("head", "base", "main", 1), [],
+                snapshot, [],
                 {"test plan": "enhancements/example/TestPlan.md"},
             ),
         ), patch.object(
@@ -764,6 +829,25 @@ except RuntimeError as exc:
 
 
 class ReviewSummaryIsolationTests(unittest.TestCase):
+    def test_contention_fixture_isolates_ambient_comment_context(self):
+        snapshot = tp_review.scope.PullSnapshot("a" * 40, "b" * 40, "main", 1)
+        with patch.dict(os.environ, {
+            "REVIEW_COMMENT_ID": "123", "REVIEW_SCOPE_SNAPSHOT": snapshot.serialize(),
+            "TP_SHADOW": "false",
+        }):
+            fixture = ReviewTelemetryTests()
+            try:
+                fixture.setUp()
+                with patch.object(tp_review, "gh", side_effect=AssertionError(
+                    "Unexpected GitHub call",
+                )) as github, patch("tp_hooks.subprocess.run", side_effect=AssertionError(
+                    "Unexpected GitHub command",
+                )):
+                    fixture.test_active_review_rejects_cli_before_it_can_clear_the_work_dir()
+                github.assert_not_called()
+            finally:
+                fixture.doCleanups()
+
     def test_real_hook_summary_does_not_modify_ambient_ci_summary(self):
         with tempfile.TemporaryDirectory() as directory:
             ambient = Path(directory) / "ambient-summary.md"

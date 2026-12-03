@@ -692,7 +692,7 @@ class TestPlanHooks:
             try:
                 self._gh(["pr", "edit", pr_number, "--repo", self.repo,
                           "--add-label", label], check=True)
-            except RuntimeError:
+            except (RuntimeError, subprocess.TimeoutExpired):
                 if not nonfatal:
                     raise
                 kind = "scored" if label_index == 0 else (

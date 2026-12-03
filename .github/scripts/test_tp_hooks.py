@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -220,6 +221,8 @@ class ScoreRecoveryTests(unittest.TestCase):
 
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.work_dir = Path(directory) / "workdir-test-plan-score"
+        self.enterContext(chdir(directory))
         self.enterContext(patch.dict(os.environ, {
             "GITHUB_STEP_SUMMARY": str(Path(directory) / "step-summary.md"),
         }))
@@ -256,19 +259,18 @@ class ScoreRecoveryTests(unittest.TestCase):
 
     def _retry(self, hooks):
         with patch.object(hooks, "_gh", side_effect=self._gh):
-            return hooks.check_already_scored("TP-42", self.TICKET, "resolve", ".")
+            return hooks.check_already_scored("TP-42", self.TICKET, "resolve", self.work_dir)
 
     def _score(self, hooks, verdict):
         rubric = {"verdict": verdict, "scores": {
             "specificity": 2, "grounding": 2, "scope_fidelity": 2,
             "actionability": 2, "consistency": 2,
         }}
-        with tempfile.TemporaryDirectory() as temp, \
-                patch.object(hooks, "_gh", side_effect=self._gh), \
+        with patch.object(hooks, "_gh", side_effect=self._gh), \
                 patch.object(hooks, "write_context"), \
                 patch.object(tp_review, "render_prompt", return_value="rubric"), \
                 patch.object(tp_review, "request_verdict", return_value=(rubric, {})) as model:
-            tp_review.run_review(hooks, "test-plan-score", "TP-42", self.TICKET, Path(temp) / "review",
+            tp_review.run_review(hooks, "test-plan-score", "TP-42", self.TICKET, self.work_dir,
                                  model="fixture")
         return model.call_count
 
@@ -323,8 +325,43 @@ class ScoreRecoveryTests(unittest.TestCase):
         self.assertIsNotNone(self._retry(self._hooks()))
         self.assertEqual(self.writes, ["test-plan-scored", "test-plan-human-sign-off"])
 
+    def test_recovery_timeout_remains_fatal(self):
+        self._score(self._hooks(), "Ready")
+        self.labels.clear()
+        timeout = subprocess.TimeoutExpired(["gh", "dummy-command"], 120)
+        hooks = self._hooks()
+        with patch.object(hooks, "_gh", side_effect=timeout) as mutation:
+            with self.assertRaises(subprocess.TimeoutExpired) as caught:
+                hooks._publish_score_labels("42", "Ready")
+        self.assertIs(caught.exception, timeout)
+        mutation.assert_called_once()
+        self.assertIs(hooks.publication_failed, False)
+
+    def test_failed_same_revision_recovery_preserves_prior_outputs(self):
+        hooks = self._hooks()
+        self._score(hooks, "Ready")
+        with tempfile.TemporaryDirectory() as directory:
+            work_dir = Path(directory) / "review"
+            work_dir.mkdir()
+            for filename in ("verdict.json", "testplan-output.md"):
+                (work_dir / filename).write_text("preceding output")
+            failure = ReviewReadError("dummy read failure")
+            self.labels.clear()
+            self.current.side_effect = failure
+            with patch.object(hooks, "_gh", side_effect=self._gh), patch.object(
+                tp_review, "complete", side_effect=AssertionError("Unexpected model call"),
+            ):
+                with self.assertRaises(ReviewReadError) as caught:
+                    tp_review.run_review(hooks, "test-plan-score", "TP-42", self.TICKET,
+                                         work_dir, model="fixture")
+            self.assertIs(caught.exception, failure)
+            for filename in ("verdict.json", "testplan-output.md"):
+                self.assertTrue((work_dir / filename).exists())
+                self.assertEqual((work_dir / filename).read_text(), "preceding output")
+
     def test_nonfatal_publication_does_not_swallow_currentness_failures(self):
-        for error in (ReviewSkipped("PR moved"), ReviewReadError("invalid PR labels")):
+        for error in (ReviewSkipped("PR moved"), ReviewReadError("invalid PR labels"),
+                      subprocess.TimeoutExpired(["gh", "dummy-read"], 120)):
             with self.subTest(error=type(error)):
                 self.labels.clear()
                 self.writes.clear()
@@ -591,6 +628,32 @@ class ApplyRespondTests(unittest.TestCase):
                     ticket={"_ep_slug": "osac-42"},
                 )
         gh.assert_not_called()
+
+
+class ScoreRecoveryIsolationTests(unittest.TestCase):
+    def test_recovery_fixture_preserves_ambient_workdir_and_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ambient = Path(directory)
+            (ambient / "workdir-test-plan-score").mkdir()
+            (ambient / "workdir-test-plan-score" / "keep.txt").write_text("preceding output")
+            summary = ambient / "summary.md"
+            summary.write_text("preceding summary\n")
+            before = {str(path.relative_to(ambient)): path.read_bytes()
+                      for path in ambient.rglob("*") if path.is_file()}
+            with chdir(ambient), patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
+                fixture = ScoreRecoveryTests()
+                try:
+                    fixture.setUp()
+                    with patch("tp_hooks.subprocess.run", side_effect=AssertionError(
+                        "Unexpected GitHub command",
+                    )):
+                        fixture.test_score_entrypoint_uses_live_labels_and_keeps_the_base_only_skip()
+                finally:
+                    fixture.doCleanups()
+                self.assertEqual(Path.cwd(), ambient)
+            after = {str(path.relative_to(ambient)): path.read_bytes()
+                     for path in ambient.rglob("*") if path.is_file()}
+            self.assertEqual(after, before)
 
 
 if __name__ == "__main__":

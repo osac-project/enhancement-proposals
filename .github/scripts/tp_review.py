@@ -310,10 +310,11 @@ def request_verdict(prompt_text, *, max_tokens, model, complete_fn=None,
 def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model, after_review=None):
     """Run with exclusive use of work_dir, from the skip check through tracing."""
     with ReviewTrace(work_dir, skill_name, model) as telemetry:
+        owned_outputs = set()
         try:
             result = _run_review(
                 hooks, skill_name, ticket_key, ticket, work_dir,
-                model=model, telemetry=telemetry,
+                model=model, telemetry=telemetry, owned_outputs=owned_outputs,
             )
             if after_review is not None:
                 after_review()
@@ -321,16 +322,16 @@ def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model, after_
         except (scope.ReviewSkipped, scope.ReviewReadError) as error:
             if isinstance(error, scope.ReviewSkipped):
                 telemetry.root.outcome = "stale"
-            for filename in ("verdict.json", "testplan-output.md"):
+            for output in owned_outputs:
                 try:
-                    (Path(work_dir) / filename).unlink(missing_ok=True)
+                    output.unlink(missing_ok=True)
                 except OSError:
                     pass
             raise
 
 
 def _run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model,
-                telemetry):
+                telemetry, owned_outputs):
     ticket = {**ticket, "_skill_name": skill_name}
     if skill_name == "test-plan-score":
         already_scored = hooks.check_already_scored(
@@ -379,7 +380,9 @@ def _run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model,
     telemetry.root.error_category = "validation_error"
     if skill_name == "test-plan-score":
         verdict["_cost_summary"] = summary
-        (work_dir / "verdict.json").write_text(json.dumps(verdict, indent=2))
+        output_path = work_dir / "verdict.json"
+        output_path.write_text(json.dumps(verdict, indent=2))
+        owned_outputs.add(output_path)
         _, errors = hooks.validate_scores(
             ticket_key=ticket_key, ticket=ticket, mode="resolve",
             work_dir=work_dir,
@@ -387,7 +390,9 @@ def _run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model,
         if errors:
             raise RuntimeError("Invalid score output: " + "; ".join(errors))
     else:
-        (work_dir / "testplan-output.md").write_text(output.strip() + "\n")
+        output_path = work_dir / "testplan-output.md"
+        output_path.write_text(output.strip() + "\n")
+        owned_outputs.add(output_path)
         _, errors = hooks.validate_testplan_output(
             ticket_key=ticket_key, ticket=ticket, mode="resolve",
             work_dir=work_dir,
