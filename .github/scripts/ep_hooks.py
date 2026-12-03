@@ -137,16 +137,19 @@ class EPHooks:
             message,
         ])
 
-    def post_progress_placeholder(self, ticket_key, skill_name):
-        """Attempt progress publication and return the exact body for recovery."""
+    def post_progress_placeholder(self, ticket_key, skill_name, *, snapshot=None):
+        """Attempt to record the run start and return the exact body for recovery."""
         if self.shadow:
-            print(f"  [{ticket_key}] SHADOW: would post status 'Review in progress'")
+            print(f"  [{ticket_key}] SHADOW: would post review start receipt")
             return None
+        message = "Check the **Actions** tab for the run outcome."
+        if snapshot is not None:
+            message = (
+                f"This receipt is for PR head `{snapshot.head}` "
+                f"against base commit `{snapshot.base}`. {message}"
+            )
         body = self._status_body(
-            skill_name, "Analyzing changes…", "Review in progress",
-            "The automated review is analyzing the updated document. This "
-            "comment will be replaced with the full results (scores, findings, "
-            "and structural notes) as soon as the run completes.",
+            skill_name, "Start receipt", "Started", message,
             marker=f"<!-- ep-review-pending:{uuid4()} -->",
         )
         try:
@@ -157,7 +160,7 @@ class EPHooks:
             print(f"  [{ticket_key}] status comment failed (ignored): {e}",
                   file=sys.stderr)
         else:
-            print(f"  [{ticket_key}] Posted status 'Review in progress'")
+            print(f"  [{ticket_key}] Posted review start receipt")
         # GitHub can accept a write before the caller loses its acknowledgement.
         # Recovery still needs to find this exact body and verify the PR state.
         return body

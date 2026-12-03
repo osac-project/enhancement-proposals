@@ -740,12 +740,15 @@ class ProgressPlaceholderTests(unittest.TestCase):
             getattr(hooks, method_name)("EP-1", "prd-review")
         return captured, mock_gh
 
-    def test_placeholder_body_has_tag_no_sha_no_label(self):
+    def test_placeholder_without_snapshot_has_no_revision_or_label(self):
         captured, _ = self._run("post_progress_placeholder", shadow=False)
         self.assertIn("<!-- ep-review-bot:prd-review -->", captured["body"])
         self.assertNotIn("<!-- sha:", captured["body"])
         self.assertNotIn("label", captured)
-        self.assertIn("in progress", captured["body"].lower())
+        self.assertIn("**Status:** Started", captured["body"])
+        self.assertIn("Actions", captured["body"])
+        self.assertNotIn("PR head", captured["body"])
+        self.assertNotIn("base commit", captured["body"])
         self.assertIn("<!-- ep-review-pending:", captured["body"])
 
     def test_placeholder_shadow_makes_no_gh_calls(self):

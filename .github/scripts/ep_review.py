@@ -248,9 +248,8 @@ def review_pr(pr_number, head_sha, shadow, skip_logistics):
                         ignore_dangling_symlinks=True)
         exclude_own_slug_from_reference_library(work_dir, filenames)
 
-        # Show immediate feedback on the PR while the (slow) review runs; the
-        # final apply_labels upsert updates this same comment in place.
-        pending = hooks.post_progress_placeholder(ticket_key, skill_name)
+        # A stale run can leave this receipt in place. Only describe its start.
+        pending = hooks.post_progress_placeholder(ticket_key, skill_name, snapshot=snapshot)
 
         print(f"\nRunning {skill_name}...")
         try:

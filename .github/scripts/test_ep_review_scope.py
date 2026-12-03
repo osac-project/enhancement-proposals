@@ -466,6 +466,79 @@ class PublicationTests(unittest.TestCase):
                 hooks.post_progress_placeholder("EP-42", "prd-review")
         write.assert_not_called()
 
+    def test_ep_start_receipt_survives_stale_run_and_ineligible_revision(self):
+        for next_head, next_base, stale_reason in (
+            (NEW_SHA, BASE, "PR head moved"),
+            (HEAD, NEW_SHA, "PR base changed"),
+        ):
+            with self.subTest(stale_reason=stale_reason), tempfile.TemporaryDirectory() as temp:
+                summary = Path(temp) / "summary"
+                environment = {"PR_NUMBER": NUMBER, "PR_HEAD_SHA": HEAD, "EP_REVIEW_SHADOW": "false",
+                               "GITHUB_STEP_SUMMARY": str(summary)}
+                published = []
+                current = pr(1)
+
+                def metadata_api(args):
+                    if args == ["api", f"repos/{REPO}/pulls/{NUMBER}"]:
+                        return json.dumps(current)
+                    if args == ["api", f"repos/{REPO}/pulls/{NUMBER}/files?per_page=100",
+                                "--paginate", "--slurp"]:
+                        files = [change(PRD)]
+                        if current["changed_files"] == 2:
+                            files.append(change(f"{OTHER_EP}/design.md"))
+                        return json.dumps([files])
+                    self.fail(f"Unexpected metadata command: {args}")
+
+                def hook_api(args, check=False):
+                    nonlocal current
+                    self.assertTrue(check)
+                    if args[0] == "api" and "issues/42/comments?" in args[1]:
+                        return ""
+                    if args[:2] == ["pr", "comment"]:
+                        published.append(Path(args[args.index("--body-file") + 1]).read_text())
+                        return ""
+                    if args[:2] == ["pr", "diff"]:
+                        current = pr(2, head=next_head, base=next_base)
+                        return "diff"
+                    self.fail(f"Unexpected hook command: {args}")
+
+                def read_review_context(hooks, skill_name, skill_path, ticket_key, ticket, work_dir):
+                    hooks.write_pr_context(ticket_key, ticket, "resolve", work_dir)
+
+                with mock.patch.dict(os.environ, environment, clear=True), \
+                        mock.patch.object(ep_review, "REPO", REPO), \
+                        mock.patch.object(ep_review, "gh", side_effect=metadata_api), \
+                        mock.patch.object(ep_review, "Path", side_effect=lambda path: Path(temp) / path), \
+                        mock.patch.object(ep_review.shutil, "copytree"), \
+                        mock.patch.object(EPHooks, "_gh", side_effect=hook_api) as hook_calls, \
+                        mock.patch.object(ep_review, "run_review", side_effect=read_review_context) as review, \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    ep_review.main()
+                    os.environ["PR_HEAD_SHA"] = next_head
+                    ep_review.main()
+
+                self.assertEqual(review.call_count, 1)
+                self.assertEqual([call.args[0][:2] for call in hook_calls.call_args_list], [
+                    ["api", f"repos/{REPO}/issues/{NUMBER}/comments?per_page=100"],
+                    ["pr", "comment"],
+                    ["pr", "diff"],
+                ])
+                self.assertEqual(len(published), 1)
+                body = published[0]
+                self.assertIn("**Status:** Started", body)
+                self.assertIn(f"PR head `{HEAD}`", body)
+                self.assertIn(f"base commit `{BASE}`", body)
+                self.assertIn("Actions", body)
+                self.assertIn("<!-- ep-review-bot:prd-review -->", body)
+                self.assertIn("<!-- ep-review-pending:", body)
+                for absent in ("in progress", "will be replaced", "<!-- sha:", "**Verdict:**"):
+                    self.assertNotIn(absent, body)
+                for report in (output.getvalue(), summary.read_text()):
+                    self.assertIn(f"SKIPPED automated document review for head {HEAD}", report)
+                    self.assertIn(stale_reason, report)
+                    self.assertIn(f"SKIPPED automated document review for head {next_head}", report)
+                    self.assertIn("span multiple feature directories", report)
+
     def test_ep_read_failure_only_recovers_this_runs_pending_comment(self):
         timeout = subprocess.TimeoutExpired("gh", 120)
         current = json.dumps(pr(1))
@@ -557,7 +630,7 @@ class PublicationTests(unittest.TestCase):
                         with self.assertRaisesRegex(SystemExit, "^GitHub command failed while reading PR metadata$"):
                             ep_review.main()
 
-                self.assertEqual("Posted status 'Review in progress'" in output.getvalue(),
+                self.assertEqual("Posted review start receipt" in output.getvalue(),
                                  progress == "acknowledged" and state != "shadow")
                 if state in {"pending", "patch failure"} and recheck == current:
                     self.assertEqual(len(patches), 1)
