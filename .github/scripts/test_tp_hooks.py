@@ -1,12 +1,15 @@
 import base64
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import tp_review
+from ep_review_scope import PullSnapshot, ReviewReadError, ReviewSkipped
 from tp_hooks import SCORE_COMMENT_TAG, TestPlanHooks
 
 
@@ -185,7 +188,7 @@ class TestPlanCommentTests(unittest.TestCase):
         self.assertFalse(captured["path"].exists())
 
     def test_same_sha_is_skipped_and_changed_sha_is_scored(self):
-        body = f"{self.body}\n<!-- sha:abc12345 -->"
+        body = f"{self.body}<!-- sha:abc12345 -->"
         existing = self._comment(23, body)
         def fake_gh(args, check=False):
             if "issues/42/comments?per_page=100" in args[1]:
@@ -204,8 +207,199 @@ class TestPlanCommentTests(unittest.TestCase):
                 mode="resolve", work_dir=tempfile.gettempdir(),
             )
 
-        self.assertEqual(same_sha, "Already scored at SHA abc12345")
+        self.assertIn("labels need manual verification", same_sha)
         self.assertIsNone(changed_sha)
+
+
+class ScoreRecoveryTests(unittest.TestCase):
+    HEAD = "a" * 40
+    BASE = "b" * 40
+    SNAPSHOT = PullSnapshot(HEAD, BASE, "main", 1)
+    TICKET = {"headRefOid": HEAD}
+
+    def setUp(self):
+        self.comment = None
+        self.labels = set()
+        self.writes = []
+        self.fail_label = None
+        self.current = Mock(side_effect=lambda: {"labels": [{"name": name} for name in self.labels]})
+
+    def _gh(self, args, check=False):
+        if args[0] == "api" and "issues/42/comments?" in args[1]:
+            return TestPlanCommentTests._metadata_response(self.comment) if self.comment else ""
+        if args[:2] == ["api", "repos/test/repo/issues/comments/17"]:
+            return TestPlanCommentTests._response(self.comment)
+        if args[:2] == ["pr", "comment"]:
+            self.assertTrue(check)
+            body = Path(args[args.index("--body-file") + 1]).read_text()
+            self.comment = TestPlanCommentTests._comment(17, body)
+            self.writes.append("comment")
+            return ""
+        if args[:2] == ["pr", "edit"]:
+            self.assertTrue(check)
+            label = args[args.index("--add-label") + 1]
+            self.writes.append(label)
+            if label == self.fail_label:
+                raise RuntimeError("label write failed")
+            self.labels.add(label)
+            return ""
+        self.fail(f"Unexpected offline command: {args}")
+
+    def _hooks(self, *, snapshot=None, shadow=False):
+        return TestPlanHooks(repo="test/repo", skills_path="/tmp", shadow=shadow,
+                             ensure_current=self.current, review_snapshot=snapshot or self.SNAPSHOT)
+
+    def _retry(self, hooks):
+        with patch.object(hooks, "_gh", side_effect=self._gh):
+            return hooks.check_already_scored("TP-42", self.TICKET, "resolve", ".")
+
+    def _score(self, hooks, verdict):
+        rubric = {"verdict": verdict, "scores": {
+            "specificity": 2, "grounding": 2, "scope_fidelity": 2,
+            "actionability": 2, "consistency": 2,
+        }}
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(hooks, "_gh", side_effect=self._gh), \
+                patch.object(hooks, "write_context"), \
+                patch.object(tp_review, "render_prompt", return_value="rubric"), \
+                patch.object(tp_review, "request_verdict", return_value=(rubric, {})) as model:
+            tp_review.run_review(hooks, "test-plan-score", "TP-42", self.TICKET, Path(temp) / "review",
+                                 model="fixture")
+        return model.call_count
+
+    def test_interrupted_score_is_repaired_once_without_comment_or_model_retry(self):
+        policy = ["test-plan-scored", "test-plan-human-sign-off"]
+        for interrupted in range(len(policy)):
+            with self.subTest(label=policy[interrupted]):
+                self.comment = None
+                self.labels.clear()
+                self.writes.clear()
+                self.fail_label = policy[interrupted]
+                with self.assertRaisesRegex(RuntimeError, "label write failed"):
+                    self._score(self._hooks(), "Ready")
+                self.assertEqual(self.writes, ["comment", *policy[:interrupted + 1]])
+                self.assertEqual(self.labels, set(policy[:interrupted]))
+                self.assertIn("test-plan-review-bot:result:v1", self.comment["body"])
+                self.fail_label = None
+                self.writes.clear()
+
+                self.assertEqual(self._score(self._hooks(), "Ready"), 0)
+                self.assertEqual(self.writes, policy[interrupted:])
+                self.assertEqual(self.labels, set(policy))
+                self.writes.clear()
+                self.assertEqual(self._score(self._hooks(), "Ready"), 0)
+                self.assertEqual(self.writes, [])
+
+    def test_label_policy_is_shared_for_first_score_and_retry(self):
+        for verdict, expected in (("Revise", ["test-plan-scored"]),
+                                  ("Rework", ["test-plan-scored", "test-plan-rubric-fail"])):
+            with self.subTest(verdict=verdict):
+                self.comment = None
+                self.labels.clear()
+                self.writes.clear()
+                self.assertEqual(self._score(self._hooks(), verdict), 1)
+                self.assertEqual(self.writes, ["comment", *expected])
+                self.labels.clear()
+                self.writes.clear()
+                self.assertEqual(self._score(self._hooks(), verdict), 0)
+                self.assertEqual(self.writes, expected)
+
+    def test_invalid_model_verdict_cannot_publish(self):
+        with self.assertRaisesRegex(ValueError, "verdict must be"):
+            self._score(self._hooks(), "Needs discussion")
+        self.assertEqual(self.writes, [])
+
+    def test_only_a_canonical_exact_revision_record_can_repair_labels(self):
+        self._score(self._hooks(), "Ready")
+        canonical = self.comment["body"]
+        self.labels.clear()
+        self.writes.clear()
+        cases = (
+            (canonical, "another-bot[bot]", None),
+            (canonical.replace("## Test Plan Review:", "## Status:"), BOT, None),
+            (canonical.replace(SCORE_COMMENT_TAG, "<!-- another status -->"), BOT, None),
+            (canonical.replace(" Ready -->", " Unknown -->"), BOT, "manual verification"),
+            (f"## Test Plan Review: TP-42\n{SCORE_COMMENT_TAG}\n<!-- sha:{self.HEAD[:8]} -->",
+             BOT, "manual verification"),
+            (f"## Test Plan Review: TP-42\n<!-- sha:{self.HEAD[:8]} -->",
+             BOT, "manual verification"),
+        )
+        for body, login, expected in cases:
+            with self.subTest(login=login, expected=expected):
+                self.comment = TestPlanCommentTests._comment(17, body, login=login)
+                outcome = self._retry(self._hooks())
+                if expected:
+                    self.assertIn(expected, outcome)
+                else:
+                    self.assertIsNone(outcome)
+                self.assertEqual(self.writes, [])
+        self.comment = TestPlanCommentTests._comment(17, canonical)
+        self.assertIn("manual verification", self._retry(
+            self._hooks(snapshot=PullSnapshot(self.HEAD, "c" * 40, "main", 1)),
+        ))
+        self.assertEqual(self.writes, [])
+
+    def test_score_entrypoint_uses_live_labels_and_keeps_the_base_only_skip(self):
+        for shadow, manual, base, expected in (
+            (False, False, self.BASE, ["test-plan-human-sign-off"]),
+            (False, True, self.BASE, ["reaction", "test-plan-human-sign-off"]),
+            (True, False, self.BASE, []),
+            (False, False, "c" * 40, []),
+        ):
+            with self.subTest(shadow=shadow, manual=manual, base=base):
+                self.comment = None
+                self.labels.clear()
+                self._score(self._hooks(), "Ready")
+                self.labels = {"test-plan-scored"}
+                self.writes.clear()
+                path = "enhancements/example/TestPlan.md"
+
+                def gh(args, check=True):
+                    if args == ["api", "repos/test/repo/pulls/42"]:
+                        return json.dumps({
+                            "head": {"sha": self.HEAD, "repo": {"full_name": "test/repo"}},
+                            "base": {"sha": base, "ref": "main"}, "changed_files": 1,
+                            "labels": [{"name": name} for name in self.labels],
+                        })
+                    if args == ["api", "repos/test/repo/pulls/42/files?per_page=100",
+                                "--paginate", "--slurp"]:
+                        return json.dumps([[{"filename": path, "status": "modified", "changes": 1}]])
+                    if args == ["api", "repos/test/repo/issues/comments/123/reactions",
+                                "-f", "content=eyes", "--silent"]:
+                        self.writes.append("reaction")
+                        return ""
+                    if args == ["api", "-X", "GET", f"repos/test/repo/contents/{path}?ref={self.HEAD}"]:
+                        return json.dumps({"encoding": "base64", "content": "cGxhbg==", "sha": "blob"})
+                    if args[:3] == ["api", "-X", "GET"] and not check:
+                        return ""
+                    self.fail(f"Unexpected offline read: {args}")
+
+                env = {"PR_NUMBER": "42", "PR_HEAD_SHA": self.HEAD, "MODE": "score",
+                       "TP_SHADOW": str(shadow).lower()}
+                if manual:
+                    env["REVIEW_COMMENT_ID"] = "123"
+                with patch.dict(os.environ, env, clear=True), patch.object(tp_review, "REPO", "test/repo"), \
+                        patch.object(tp_review, "gh", side_effect=gh), \
+                        patch.object(TestPlanHooks, "_gh", side_effect=self._gh), \
+                        patch.object(tp_review, "request_verdict", side_effect=AssertionError("model retry")):
+                    tp_review.main()
+                self.assertEqual(self.writes, expected)
+
+    def test_no_retry_writes_when_shadow_or_currentness_is_unavailable(self):
+        self._score(self._hooks(), "Ready")
+        self.labels.clear()
+        self.writes.clear()
+        self.assertIsNotNone(self._retry(self._hooks(shadow=True)))
+        for error in (ReviewReadError("GitHub unavailable"), ReviewSkipped("PR moved")):
+            with self.subTest(error=error):
+                self.current.side_effect = error
+                with self.assertRaises(type(error)):
+                    self._retry(self._hooks())
+        self.current.side_effect = None
+        self.current.return_value = {"labels": None}
+        with self.assertRaisesRegex(ReviewReadError, "invalid PR labels"):
+            self._retry(self._hooks())
+        self.assertEqual(self.writes, [])
 
 
 class ApplyScoreTests(unittest.TestCase):

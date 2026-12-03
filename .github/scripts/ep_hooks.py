@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import quote
+from uuid import uuid4
 
 from comment_upsert import find_bot_comment, write_comment
 from ep_review_scope import ReviewReadError, ReviewSkipped
@@ -124,53 +125,61 @@ class EPHooks:
             self._gh, self.repo, pr_number, body, comment_id,
         )
 
-    def _post_status(self, ticket_key, skill_name, title, status, message):
-        """Upsert a short status comment (in-progress or failed) that shares
-        the final review's header and hidden tag, so the update reads as one
-        comment evolving. It deliberately carries no `<!-- sha:XXXX -->` marker
-        and adds no reviewed label, so check_pr_state doesn't see it as
-        "already reviewed at this SHA" and the real review still runs."""
-        if self.shadow:
-            print(f"  [{ticket_key}] SHADOW: would post status '{status}'")
-            return
-        pr_number = ticket_key.replace("EP-", "")
-        tag = self._comment_tag(skill_name)
-        marker = "AI Design Review:" if skill_name == "design-review" else "AI EP Review:"
-        body = "\n".join([
-            f"## {marker} {title}",
-            tag,
+    def _status_body(self, skill_name, title, status, message, *, marker=""):
+        heading = "AI Design Review:" if skill_name == "design-review" else "AI EP Review:"
+        return "\n".join([
+            f"## {heading} {title}",
+            self._comment_tag(skill_name),
+            marker,
             "",
             f"**Status:** {status}",
             "",
             message,
         ])
-        # The progress/failure comment is cosmetic — never let a comment API
-        # hiccup abort the actual review, which runs after this returns.
+
+    def post_progress_placeholder(self, ticket_key, skill_name):
+        """Post a progress comment and return its exact body for recovery."""
+        if self.shadow:
+            print(f"  [{ticket_key}] SHADOW: would post status 'Review in progress'")
+            return None
+        body = self._status_body(
+            skill_name, "Analyzing changes…", "Review in progress",
+            "The automated review is analyzing the updated document. This "
+            "comment will be replaced with the full results (scores, findings, "
+            "and structural notes) as soon as the run completes.",
+            marker=f"<!-- ep-review-pending:{uuid4()} -->",
+        )
         try:
-            self._upsert_comment(pr_number, tag, body)
-            print(f"  [{ticket_key}] Posted status '{status}'")
+            self._upsert_comment(ticket_key.replace("EP-", ""), self._comment_tag(skill_name), body)
         except (ReviewSkipped, ReviewReadError):
             raise
         except Exception as e:
             print(f"  [{ticket_key}] status comment failed (ignored): {e}",
                   file=sys.stderr)
+            return None
+        print(f"  [{ticket_key}] Posted status 'Review in progress'")
+        return body
 
-    def post_progress_placeholder(self, ticket_key, skill_name):
-        """Show immediate "in progress" feedback before the (slow) review runs;
-        apply_labels later updates this same comment with the full results."""
-        self._post_status(
-            ticket_key, skill_name, "Analyzing changes…", "Review in progress",
-            "The automated review is analyzing the updated document. This "
-            "comment will be replaced with the full results (scores, findings, "
-            "and structural notes) as soon as the run completes.")
-
-    def post_failure_note(self, ticket_key, skill_name):
-        """Replace an in-progress placeholder with a failure note so the comment
-        doesn't sit on "in progress" after an errored run."""
-        self._post_status(
-            ticket_key, skill_name, "Review failed", "Failed",
+    def post_failure_note(self, ticket_key, skill_name, pending_body):
+        """Replace only the unchanged, bot-owned placeholder from this run."""
+        if self.shadow or not pending_body:
+            return False
+        pr_number = ticket_key.replace("EP-", "")
+        pending = find_bot_comment(
+            self._gh, self.repo, pr_number, self.bot_login, self._comment_tag(skill_name),
+        )
+        if not pending or pending.get("body") != pending_body:
+            return False
+        comment_id = pending.get("id")
+        if type(comment_id) is not int or comment_id <= 0:
+            return False
+        body = self._status_body(
+            skill_name, "Review failed", "Failed",
             "The automated review encountered an error and did not complete. "
             "It will retry on the next push.")
+        self.ensure_current()
+        write_comment(self._gh, self.repo, pr_number, body, comment_id)
+        return True
 
     @staticmethod
     def _sanitize_text(text, max_len=500):
@@ -207,10 +216,9 @@ class EPHooks:
             existing_comment = find_bot_comment(
                 self._gh, self.repo, pr_number, self.bot_login, tag,
             )
-            # An in-progress placeholder carries the tag but no SHA marker,
-            # so the head[:8] check below still lets the real review run.
+            # A progress placeholder carries the tag but no scored SHA marker.
             existing = existing_comment.get("body", "") if existing_comment else ""
-            if existing and head and head[:8] in existing:
+            if head and f"<!-- sha:{head[:8]} -->" in existing:
                 return f"Already reviewed at SHA {head[:8]}"
         return None
 

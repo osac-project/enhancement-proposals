@@ -720,8 +720,7 @@ class UpsertCommentTests(unittest.TestCase):
 
 
 class ProgressPlaceholderTests(unittest.TestCase):
-    """post_progress_placeholder()/post_failure_note() must upsert a minimal
-    comment carrying the tag but NO sha marker and NO reviewed label."""
+    """Progress and failure statuses carry the tag, with no score or label."""
 
     def _run(self, method_name, shadow):
         from pathlib import Path
@@ -747,21 +746,14 @@ class ProgressPlaceholderTests(unittest.TestCase):
         self.assertNotIn("<!-- sha:", captured["body"])
         self.assertNotIn("label", captured)
         self.assertIn("in progress", captured["body"].lower())
-
-    def test_failure_note_body_has_tag_no_sha_no_label(self):
-        captured, _ = self._run("post_failure_note", shadow=False)
-        self.assertIn("<!-- ep-review-bot:prd-review -->", captured["body"])
-        self.assertNotIn("<!-- sha:", captured["body"])
-        self.assertNotIn("label", captured)
-        self.assertIn("failed", captured["body"].lower())
+        self.assertIn("<!-- ep-review-pending:", captured["body"])
 
     def test_placeholder_shadow_makes_no_gh_calls(self):
         _, mock_gh = self._run("post_progress_placeholder", shadow=True)
         mock_gh.assert_not_called()
 
     def test_status_comment_failure_is_swallowed(self):
-        """A gh failure while publishing the progress/failure comment must not
-        propagate — the comment is cosmetic and the review must still run."""
+        """A failed progress write leaves nothing eligible for recovery."""
         from unittest.mock import patch
 
         hooks = EPHooks(repo="test/repo", skills_path="/tmp", shadow=False)
@@ -770,9 +762,9 @@ class ProgressPlaceholderTests(unittest.TestCase):
             raise RuntimeError("gh api exploded")
 
         with patch.object(hooks, "_gh", side_effect=boom):
-            # Must not raise.
-            hooks.post_progress_placeholder("EP-1", "prd-review")
-            hooks.post_failure_note("EP-1", "prd-review")
+            pending = hooks.post_progress_placeholder("EP-1", "prd-review")
+            self.assertIsNone(pending)
+            self.assertFalse(hooks.post_failure_note("EP-1", "prd-review", pending))
 
 
 class FetchFileAtRefTests(unittest.TestCase):

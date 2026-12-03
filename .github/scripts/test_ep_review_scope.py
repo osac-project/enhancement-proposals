@@ -466,28 +466,96 @@ class PublicationTests(unittest.TestCase):
                 hooks.post_progress_placeholder("EP-42", "prd-review")
         write.assert_not_called()
 
-    def test_ep_review_currentness_error_does_not_post_failure_note(self):
-        gh = github([[change(PRD)]])
-        env = {"PR_NUMBER": NUMBER, "PR_HEAD_SHA": HEAD}
-        with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(ep_review, "REPO", REPO), \
-                mock.patch.object(ep_review, "gh", gh), \
-                mock.patch.object(ep_review, "EPHooks") as hooks, \
-                mock.patch.object(ep_review, "Path") as path, \
-                mock.patch.object(ep_review.shutil, "copytree"), \
-                mock.patch.object(ep_review, "exclude_own_slug_from_reference_library"), \
-                mock.patch.object(ep_review, "run_review") as review:
-            path.return_value.exists.return_value = False
-            hooks.return_value.check_pr_state.return_value = None
+    def test_ep_read_failure_only_recovers_this_runs_pending_comment(self):
+        timeout = subprocess.TimeoutExpired("gh", 120)
+        for state, recheck in (
+            ("pending", json.dumps(pr(1))),
+            ("pending", timeout),
+            ("pending", json.dumps(pr(1, head=NEW_SHA))),
+            ("pending", json.dumps(pr(1, base=NEW_SHA))),
+            ("final", json.dumps(pr(1))),
+            ("another run", json.dumps(pr(1))),
+            ("missing", json.dumps(pr(1))),
+            ("different author", json.dumps(pr(1))),
+            ("legitimate skip", json.dumps(pr(1))),
+            ("shadow", json.dumps(pr(1))),
+            ("patch failure", json.dumps(pr(1))),
+        ):
+            gh = github([[change(PRD)]])
+            env = {"PR_NUMBER": NUMBER, "PR_HEAD_SHA": HEAD,
+                   "EP_REVIEW_SHADOW": "true" if state == "shadow" else "false"}
+            with self.subTest(state=state, recheck=recheck), \
+                    mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(ep_review, "REPO", REPO), \
+                    mock.patch.object(ep_review, "gh", gh), \
+                    mock.patch.object(ep_review, "Path") as path, \
+                    mock.patch.object(ep_review.shutil, "copytree"), \
+                    mock.patch.object(ep_review, "exclude_own_slug_from_reference_library"), \
+                    mock.patch.object(ep_review, "run_review") as review:
+                path.return_value.exists.return_value = False
 
-            def lose_connection(hook, *args):
-                gh.side_effect = subprocess.TimeoutExpired("gh", 120)
-                hooks.call_args.kwargs["ensure_current"]()
+                def lose_connection(hook, *args):
+                    if state == "legitimate skip":
+                        raise scope.ReviewSkipped("PR head moved")
+                    gh.reset_mock()
+                    gh.side_effect = [timeout, recheck]
+                    hook.ensure_current()
 
-            review.side_effect = lose_connection
-            with self.assertRaisesRegex(SystemExit, "GitHub command failed while reading PR metadata"):
-                ep_review.main()
-        hooks.return_value.post_failure_note.assert_not_called()
+                review.side_effect = lose_connection
+                published = {}
+                patches = []
+                owner = {"login": "github-actions[bot]"}
+                comment = {"id": 17, "user": owner, "created_at": "2026-09-14T00:00:00Z"}
+
+                def comment_api(args, check=False):
+                    self.assertTrue(check)
+                    if args[0] == "api" and "issues/42/comments?" in args[1]:
+                        if not published or state == "missing":
+                            return ""
+                        return json.dumps({**comment, "candidate_kind": "preferred"})
+                    if args[:2] == ["api", f"repos/{REPO}/issues/comments/17"]:
+                        body = published["body"]
+                        if state == "final":
+                            body = "## AI EP Review: complete\n<!-- ep-review-bot:prd-review -->"
+                        elif state == "another run":
+                            body = body.replace("ep-review-pending:", "ep-review-pending:other-")
+                        detail = {**comment, "body": body}
+                        if state == "different author":
+                            detail["user"] = {"login": "another-bot[bot]"}
+                        return json.dumps(detail)
+                    if args[:2] == ["pr", "comment"]:
+                        self.assertEqual(published, {})
+                        published["body"] = Path(args[args.index("--body-file") + 1]).read_text()
+                        return ""
+                    if args[:4] == ["api", "--method", "PATCH", f"repos/{REPO}/issues/comments/17"]:
+                        self.assertEqual(gh.call_count, 2)  # Original failure and fresh recheck.
+                        bodyfile = args[args.index("-F") + 1].removeprefix("body=@")
+                        patches.append(Path(bodyfile).read_text())
+                        if state == "patch failure":
+                            raise RuntimeError("API write failed")
+                        return ""
+                    self.fail(f"Unexpected offline command: {args}")
+
+                with mock.patch.object(EPHooks, "_gh", side_effect=comment_api) as comment_calls:
+                    if state == "legitimate skip":
+                        ep_review.main()
+                    else:
+                        with self.assertRaisesRegex(SystemExit, "^GitHub command failed while reading PR metadata$"):
+                            ep_review.main()
+
+                if state in {"pending", "patch failure"} and recheck == json.dumps(pr(1)):
+                    self.assertEqual(len(patches), 1)
+                    failure_body = patches[0]
+                    self.assertIn("**Status:** Failed", failure_body)
+                    self.assertNotIn("ep-review-pending:", failure_body)
+                    self.assertNotIn("<!-- sha:", failure_body)
+                else:
+                    self.assertEqual(patches, [])
+                commands = [call.args[0][:2] for call in comment_calls.call_args_list]
+                self.assertEqual(commands.count(["pr", "comment"]), 0 if state == "shadow" else 1)
+                self.assertEqual(commands.count(["api", "--method"]), len(patches))
+                if state == "shadow":
+                    comment_calls.assert_not_called()
 
     def test_tp_stale_model_result_never_reaches_score_or_response_hooks(self):
         for skill in ("test-plan-score", "test-plan-review"):
@@ -528,7 +596,7 @@ class PublicationTests(unittest.TestCase):
                         mock.patch.object(hooks, "_gh") as gh_write, \
                         mock.patch("tp_hooks.write_comment") as comment:
                     with self.assertRaisesRegex(scope.ReviewReadError, "PR metadata"):
-                        hooks.apply_labels("TP-42", {"scores": {}}, "resolve", work_dir,
+                        hooks.apply_labels("TP-42", {"scores": {}, "verdict": "Revise"}, "resolve", work_dir,
                                            ticket={"_skill_name": skill})
                 gh_write.assert_not_called()
                 comment.assert_not_called()

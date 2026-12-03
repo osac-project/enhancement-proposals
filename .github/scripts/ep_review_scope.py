@@ -76,8 +76,9 @@ def read_snapshot(gh, repo, pr_number):
 
 
 def require_current(gh, repo, pr_number, expected):
-    _, live = read_snapshot(gh, repo, pr_number)
+    pr, live = read_snapshot(gh, repo, pr_number)
     _check_snapshot(live, expected)
+    return pr
 
 
 def _check_snapshot(live, expected):

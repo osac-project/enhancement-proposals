@@ -250,21 +250,26 @@ def review_pr(pr_number, head_sha, shadow, skip_logistics):
 
         # Show immediate feedback on the PR while the (slow) review runs; the
         # final apply_labels upsert updates this same comment in place.
-        hooks.post_progress_placeholder(ticket_key, skill_name)
+        pending = hooks.post_progress_placeholder(ticket_key, skill_name)
 
         print(f"\nRunning {skill_name}...")
         try:
             run_review(hooks, skill_name, skill_path, ticket_key, ticket_base, work_dir)
-        except (scope.ReviewSkipped, scope.ReviewReadError):
+        except scope.ReviewSkipped:
             raise
         except Exception as e:
-            ensure_current()
+            if pending:
+                try:
+                    if not hooks.post_failure_note(ticket_key, skill_name, pending):
+                        print(f"  [{skill_name}] No matching pending review comment", file=sys.stderr)
+                except Exception:
+                    print(f"  [{skill_name}] Could not safely update the pending review comment",
+                          file=sys.stderr)
+            if isinstance(e, scope.ReviewReadError):
+                raise
             print(f"  [{skill_name}] failed: {e}", file=sys.stderr)
             import traceback
             traceback.print_exc()
-            # Replace the in-progress placeholder so the comment doesn't sit on
-            # "in progress" after an errored run.
-            hooks.post_failure_note(ticket_key, skill_name)
             if IN_CI:
                 sys.exit(1)
 

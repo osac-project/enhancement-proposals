@@ -396,7 +396,7 @@ def review_pr(pr_number, head_sha, mode, shadow, model):
     ep_slug = top_level_enhancement_dir(testplan_path)
 
     def ensure_current():
-        scope.require_current(gh, REPO, pr_number, snapshot)
+        return scope.require_current(gh, REPO, pr_number, snapshot)
 
     if os.environ.get("REVIEW_COMMENT_ID"):
         ensure_current()
@@ -429,6 +429,7 @@ def review_pr(pr_number, head_sha, mode, shadow, model):
         shadow=shadow,
         pr_data=pr_data,
         ensure_current=ensure_current,
+        review_snapshot=snapshot,
     )
     ticket_key = f"TP-{pr_number}"
     print(f"EP slug: {ep_slug}, branch: {pr.get('head', {}).get('ref', '')}")
