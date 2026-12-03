@@ -125,7 +125,11 @@ and Machine work with the imager's default disk and filesystem selection.
 2. Provision a BMI with that image, an SSH public key, and user data. Inspect the template lookup, Operating System and Instance requests, and the installed guest through a provider-authorized test access path.
 3. Provision another BMI at the same site with the same image. Compare the OS definitions, then delete the first BMI.
 4. Through the Fulfillment API, try creating an `http-url` DiskImage with a missing or invalid URL or a missing or malformed digest.
-5. Register a valid `registry` DiskImage and select it in a NICo-backed BMI create request. Select the HTTP URL image in an instance create request for a provisioning path that supports registry images only.
+5. Select a valid `registry` DiskImage in a NICo-backed BMI create request.
+   Repeat with a legacy `registry` DiskImage whose `source_ref` is an HTTPS
+   URL, and supply `imageChecksum` in the tenant template parameters.
+6. Select the HTTP URL image in an instance create request for a provisioning
+   path that supports registry images only.
 
 ##### Expected Results
 
@@ -136,9 +140,10 @@ and Machine work with the imager's default disk and filesystem selection.
 - The guest boots the selected OS, accepts the supplied SSH key, and applies the user data. The installation artifact agrees with the DiskImage URL and digest.
 - The two NICo Instances reference different Operating System definitions. Deleting the first BMI removes its definition after its Instance is gone and preserves the second definition.
 - Fulfillment accepts the valid registry DiskImage and rejects the invalid DiskImage create requests.
-- For a NICo-backed BMI using a registry image, BMF reports a provider-neutral
-  provisioning failure before launching AAP. A registry-only instance Create
-  rejects the HTTP URL image.
+- Fulfillment excludes the tenant-supplied checksum from the NICo image
+  inputs. BMF reports a provider-neutral provisioning failure for both
+  registry images before launching AAP.
+- A registry-only instance Create rejects the HTTP URL image.
 
 ### PRD / Cloud Provider Admin catalog and Tenant User provision/release stories
 

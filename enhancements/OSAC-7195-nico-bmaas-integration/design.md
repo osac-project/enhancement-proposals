@@ -238,14 +238,13 @@ tenant org and `PROVIDER_ADMIN` in the org that owns the Machines (§4.7).
   CLI) and an immutable SHA-256 digest field. On DiskImage creation with this
   source type, Fulfillment Service requires a valid HTTP(S) URL in `source_ref`
   and a digest of 64 hex characters.
-- BMF checks the resolved DiskImage against its configured backend before
-  launching provisioning. A NICo-backed BareMetalInstance requires a
-  `SOURCE_TYPE_HTTP_URL` DiskImage. BMF reports an incompatible image through
-  the BMI's provisioning status.
-- When an `http-url` DiskImage is used for provisioning a BareMetalInstance,
-  Fulfillment Service sets `imageURL` from `DiskImage.spec.source_ref` and
-  `imageChecksum` from the SHA-256 digest in the BareMetalInstance's
-  `spec.templateParameters`.
+- Before launching AAP for NICo, BMF requires an HTTP(S) `imageURL` and a
+  SHA-256 `imageChecksum`. BMF reports an incompatible image through the BMI's
+  provisioning status.
+- Fulfillment Service supplies this pair in `spec.templateParameters` from the
+  resolved `SOURCE_TYPE_HTTP_URL` DiskImage. It uses `source_ref` for `imageURL`
+  and the registered SHA-256 digest for `imageChecksum`. Tenant template
+  parameters cannot supply or replace the pair for NICo provisioning.
 
 ## 4.4 Scalability and Performance
 
@@ -394,4 +393,4 @@ Final: respond @ design 0.16.0 - 29c032b, workspace main @ 678b9bb94
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.16.0","ai_workflows":"29c032b","source_repo":"678b9bb94","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.16.0","ai_workflows":"29c032b","source_repo":"678b9bb94","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
