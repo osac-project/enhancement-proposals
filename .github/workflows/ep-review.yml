@@ -6,7 +6,7 @@ on:
     paths:
       - 'enhancements/**/[pP][rR][dD].[mM][dD]'
       - 'enhancements/**/[dD][eE][sS][iI][gG][nN].[mM][dD]'
-      - 'enhancements/**/[rR][eE][aA][dD][mM][eE].[mM][dD]'
+      - 'enhancements/*/[rR][eE][aA][dD][mM][eE].[mM][dD]'
 
   issue_comment:
     types: [created]
@@ -59,7 +59,10 @@ jobs:
             base_ref=$EVENT_PR_BASE_REF
             base_sha=$EVENT_PR_BASE_SHA
           elif [[ "${{ github.event_name }}" == "issue_comment" ]]; then
-            PR_JSON=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$EVENT_ISSUE_NUMBER")
+            if ! PR_JSON=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$EVENT_ISSUE_NUMBER" 2>/dev/null); then
+              echo "::error::GitHub command failed while resolving PR metadata"
+              exit 1
+            fi
             pr_number=$EVENT_ISSUE_NUMBER
             head_sha=$(jq -er .head.sha <<< "$PR_JSON")
             base_ref=$(jq -er .base.ref <<< "$PR_JSON")
@@ -161,16 +164,19 @@ jobs:
           echo "$osac_sha" > "$EP_REVIEW_SKILLS_PATH/reference/osac-context-sha.txt"
 
       - name: Stage enhancement-proposals content for skill lookups
-        # Keep the review code at the trusted workflow revision. Stage only
-        # reference data from the PR's validated base, which may be older.
+        # The full checkout fetched upstream branch tips. Use the base
+        # branch tip for comparison data, and keep the recorded PR base in
+        # the eligibility snapshot.
         if: steps.review-scope.outputs.eligible == 'true'
         env:
           EP_REVIEW_SKILLS_PATH: ${{ github.workspace }}/osac-ai-skills
         run: |
           set -euo pipefail
+          reference_sha="$(git rev-parse --verify "refs/remotes/origin/${PR_BASE_REF}^{commit}")"
           reference="$EP_REVIEW_SKILLS_PATH/enhancement-proposals"
           mkdir -p "$reference"
-          git archive "$PR_BASE_SHA" guidelines enhancements | tar -x -C "$reference"
+          git archive "$reference_sha" guidelines enhancements | tar -x -C "$reference"
+          echo "Enhancement proposals reference commit: $reference_sha" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Set up GCP credentials
         if: steps.review-scope.outputs.eligible == 'true'

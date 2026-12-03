@@ -34,17 +34,12 @@ SYSTEM_PROMPT = (
 
 
 def gh(args, check=True):
-    result = subprocess.run(
-        ["gh"] + args, capture_output=True, text=True, timeout=120
-    )
-    if result.returncode != 0:
-        msg = f"gh {' '.join(args[:3])}... failed: {result.stderr[:300]}"
-        if check and IN_CI:
-            raise RuntimeError(msg)
+    try:
+        return scope.run_gh(args)
+    except subprocess.CalledProcessError:
         if check:
-            print(f"gh error: {msg}", file=sys.stderr)
+            raise
         return ""
-    return result.stdout
 
 
 def fetch_pr_file(head_repo, head_sha, path, *, required=False):
@@ -389,6 +384,8 @@ def main():
         review_pr(pr_number, resolved_head_sha, mode, shadow, model)
     except scope.ReviewSkipped as skip:
         scope.report_skip(resolved_head_sha, skip)
+    except scope.ReviewReadError as error:
+        sys.exit(str(error))
 
 
 def review_pr(pr_number, head_sha, mode, shadow, model):
@@ -442,7 +439,7 @@ def review_pr(pr_number, head_sha, mode, shadow, model):
         if mode == "respond" and not shadow and pr_data["head_repo"] != REPO:
             ensure_current()
             scope.set_output("response_snapshot", snapshot.serialize())
-    except scope.ReviewSkipped:
+    except (scope.ReviewSkipped, scope.ReviewReadError):
         raise
     except Exception as exc:
         print(f"  [{skill_name}] failed: {exc}", file=sys.stderr)

@@ -85,10 +85,28 @@ class ScopeTests(unittest.TestCase):
                 self.assertEqual(documents, {"test plan": PLAN, "PRD": PRD, "design": DESIGN})
 
     def test_legacy_readme_counts_as_design_in_an_enhancement(self):
-        legacy = f"{EP}/nested/ReAdMe.mD"
+        legacy = f"{EP}/ReAdMe.mD"
         gh = github([[change(legacy), change("README.md"), change("docs/enhancements/design.md")]])
         _, _, _, documents = self.load(gh, "ep")
         self.assertEqual(documents, {"design": legacy})
+
+    def test_nested_readmes_do_not_conflict_with_design_or_select_an_ep(self):
+        nested = [change(f"{directory}/examples/ReAdMe.mD") for directory in (EP, OTHER_EP)]
+        _, _, _, documents = self.load(github([[change(DESIGN), *nested]]), "ep")
+        self.assertEqual(documents, {"design": DESIGN})
+        with self.assertRaisesRegex(scope.ReviewSkipped, "no changed PRD or design"):
+            self.load(github([nested]), "ep")
+
+    def test_readme_rename_uses_destination_to_determine_review_kind(self):
+        legacy = f"{EP}/ReAdMe.md"
+        case_rename = change(legacy, "renamed", changes=0, previous_filename=f"{EP}/README.md")
+        _, _, _, documents = self.load(github([[case_rename]]), "ep")
+        self.assertEqual(documents, {"design": legacy})
+
+        nested = change(f"{EP}/examples/README.md", "renamed", changes=0,
+                        previous_filename=f"{EP}/docs/README.md")
+        _, _, _, documents = self.load(github([[change(DESIGN), nested]]), "ep")
+        self.assertEqual(documents, {"design": DESIGN})
 
     def test_deleted_unchanged_and_rename_source_do_not_count(self):
         gh = github([[
@@ -182,8 +200,12 @@ class ScopeTests(unittest.TestCase):
     def test_failed_pagination_cannot_supply_a_partial_result(self):
         error = subprocess.CalledProcessError(1, "gh", output=json.dumps([[change(PLAN)]]))
         gh = mock.Mock(side_effect=[json.dumps(pr(1)), error])
-        with self.assertRaisesRegex(scope.ReviewSkipped, "could not read valid changed-file pages"):
+        with self.assertRaisesRegex(scope.ReviewReadError, "GitHub command failed while reading changed-file pages"):
             self.load(gh)
+
+    def test_successful_command_with_invalid_json_still_skips(self):
+        with self.assertRaisesRegex(scope.ReviewSkipped, "could not read valid PR metadata"):
+            self.load(mock.Mock(return_value="{"))
 
 
 class EntryPointTests(unittest.TestCase):
@@ -307,8 +329,44 @@ class EntryPointTests(unittest.TestCase):
         self.assertIn("&lt;img&gt;", summary)
         self.assertNotIn("<img>", summary)
 
+    def test_required_read_failures_exit_nonzero_without_skip_or_outputs(self):
+        env = {"PR_NUMBER": NUMBER, "PR_HEAD_SHA": HEAD, "GITHUB_REPOSITORY": REPO,
+               "GITHUB_STEP_SUMMARY": str(self.summary), "GITHUB_OUTPUT": str(self.outputs),
+               "REVIEW_COMMENT_ID": "123", "MODE": "respond",
+               "REVIEW_RESPONSE_SNAPSHOT": scope.PullSnapshot(HEAD, BASE, "main", 1).serialize()}
+        metadata = subprocess.CompletedProcess("gh", 0, json.dumps(pr(1)), "")
+        pages = subprocess.CompletedProcess("gh", 0, json.dumps([[change(PLAN)]]), "")
+        failed = subprocess.CalledProcessError(1, "gh", output=pages.stdout,
+                                               stderr="raw upstream diagnostic")
+        for module, mode in ((scope, "ep"), (scope, "tp"), (scope, "check-response"),
+                             (ep_review, "ep"), (tp_review, "tp")):
+            successful_reads = ([],) if mode == "check-response" else ([], [metadata], [metadata, pages])
+            for responses in successful_reads:
+                expected = "changed-file pages" if len(responses) == 1 else "PR metadata"
+                with self.subTest(module=module.__name__, mode=mode, expected=expected), \
+                        mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.object(sys, "argv", ["ep_review_scope.py", mode]), \
+                        mock.patch.object(subprocess, "run", side_effect=[*responses, failed]) as run, \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    with self.assertRaises(SystemExit) as error:
+                        module.main()
+                    self.assertEqual(error.exception.code, f"GitHub command failed while reading {expected}")
+                    self.assertNotIn("SKIPPED", output.getvalue())
+                    self.assertEqual(run.call_count, len(responses) + 1)
+                    self.assertFalse(self.summary.exists())
+                    self.assertFalse(self.outputs.exists())
+
 
 class PublicationTests(unittest.TestCase):
+    SIZE_REFUSAL = (
+        "could not find pull request diff: HTTP 406: Sorry, the diff exceeded the "
+        "maximum number of lines (20000) (https://api.github.com/repos/test/repo/pulls/42)"
+    )
+    FILE_LIMIT_REFUSAL = (
+        "could not find pull request diff: HTTP 406: Sorry, the diff exceeded the "
+        "maximum number of files (300). (https://api.github.com/repos/test/repo/pulls/42)"
+    )
+
     def test_ep_context_reads_content_from_the_actual_head_repository(self):
         hooks = EPHooks(REPO, "/tmp/skills", head_repo="contributor/repo")
         with mock.patch.object(hooks, "_gh", return_value="Y29udGVudA==") as gh:
@@ -327,6 +385,63 @@ class PublicationTests(unittest.TestCase):
                 hooks.write_pr_context("EP-42", {}, "resolve", Path(temp))
             self.assertFalse((Path(temp) / ".context/pr-diff.txt").exists())
 
+    def test_ep_size_refusal_uses_sha_pinned_full_content(self):
+        full_text = subprocess.CompletedProcess("gh", 0, "Y29udGVudA==", "")
+        ticket = {"_skill_name": "design-review", "design_doc_paths": [DESIGN], "headRefOid": HEAD}
+        for message in (self.SIZE_REFUSAL, self.FILE_LIMIT_REFUSAL):
+            refusal = subprocess.CompletedProcess("gh", 1, "partial diff", message)
+            current = mock.Mock()
+            hooks = EPHooks(REPO, "/tmp/skills", ensure_current=current)
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as temp, \
+                    mock.patch.object(subprocess, "run", side_effect=[refusal, full_text]) as run:
+                hooks.write_pr_context("EP-42", ticket, "resolve", Path(temp))
+                diff = (Path(temp) / ".context/pr-diff.txt").read_text()
+                self.assertIn("diff size limit", diff)
+                self.assertIn("PR head SHA", diff)
+                self.assertNotIn("partial diff", diff)
+                self.assertIn("content", (Path(temp) / ".context/design-full.txt").read_text())
+                self.assertEqual(current.call_count, 2)
+                self.assertIn(f"ref={HEAD}", run.call_args.args[0])
+
+    def test_ep_size_refusal_still_requires_full_content(self):
+        refusal = subprocess.CompletedProcess("gh", 1, "", self.SIZE_REFUSAL)
+        missing = subprocess.CompletedProcess("gh", 1, "", "HTTP 404: not found")
+        hooks = EPHooks(REPO, "/tmp/skills")
+        ticket = {"_skill_name": "prd-review", "prd_doc_paths": [PRD], "headRefOid": HEAD}
+        with tempfile.TemporaryDirectory() as temp, \
+                mock.patch.object(subprocess, "run", side_effect=[refusal, missing]) as run:
+            with self.assertRaisesRegex(RuntimeError, "Could not fetch any PRD document"):
+                hooks.write_pr_context("EP-42", ticket, "resolve", Path(temp))
+            self.assertFalse((Path(temp) / ".context/prd-full.txt").exists())
+            self.assertIn(f"ref={HEAD}", run.call_args.args[0])
+
+    def test_ep_size_refusal_does_not_allow_a_stale_snapshot(self):
+        refusal = subprocess.CompletedProcess("gh", 1, "", self.SIZE_REFUSAL)
+        current = mock.Mock(side_effect=[None, scope.ReviewSkipped("PR head moved")])
+        hooks = EPHooks(REPO, "/tmp/skills", ensure_current=current)
+        with tempfile.TemporaryDirectory() as temp, \
+                mock.patch.object(subprocess, "run", return_value=refusal) as run:
+            with self.assertRaisesRegex(scope.ReviewSkipped, "PR head moved"):
+                hooks.write_pr_context("EP-42", {}, "resolve", Path(temp))
+            self.assertFalse((Path(temp) / ".context/pr-diff.txt").exists())
+        run.assert_called_once()
+
+    def test_ep_diff_rejects_other_refusals_and_command_failures(self):
+        errors = [
+            subprocess.CompletedProcess("gh", 1, "", "HTTP 406: unsupported media type"),
+            subprocess.CompletedProcess("gh", 1, "", self.SIZE_REFUSAL.replace("HTTP 406", "HTTP 500")),
+            subprocess.CompletedProcess("gh", 1, "partial diff", "HTTP 500: upstream error"),
+            subprocess.TimeoutExpired("gh", 120),
+        ]
+        hooks = EPHooks(REPO, "/tmp/skills")
+        for result in errors:
+            with self.subTest(result=result), tempfile.TemporaryDirectory() as temp, \
+                    mock.patch.object(subprocess, "run", side_effect=[result]) as run:
+                with self.assertRaisesRegex(scope.ReviewReadError, "^GitHub command failed while reading the PR diff$"):
+                    hooks.write_pr_context("EP-42", {}, "resolve", Path(temp))
+                self.assertFalse((Path(temp) / ".context/pr-diff.txt").exists())
+            run.assert_called_once()
+
     def test_ep_result_stops_after_a_head_move_during_comment_lookup(self):
         expectation = scope.PullSnapshot(HEAD, BASE, "main", 1)
         gh = github([[change(PRD)]], after=pr(1, head=NEW_SHA))
@@ -339,6 +454,40 @@ class PublicationTests(unittest.TestCase):
                 hooks.apply_labels("EP-42", {"scores": {}}, "resolve", Path("."))
         write.assert_not_called()
         gh_write.assert_not_called()
+
+    def test_ep_progress_currentness_error_is_not_a_cosmetic_failure(self):
+        gh = mock.Mock(side_effect=subprocess.TimeoutExpired("gh", 120))
+        snapshot = scope.PullSnapshot(HEAD, BASE, "main", 1)
+        hooks = EPHooks(REPO, "/tmp/skills",
+                        ensure_current=lambda: scope.require_current(gh, REPO, NUMBER, snapshot))
+        with mock.patch.object(hooks, "_find_comment_id", return_value="1"), \
+                mock.patch("ep_hooks.write_comment") as write:
+            with self.assertRaisesRegex(scope.ReviewReadError, "PR metadata"):
+                hooks.post_progress_placeholder("EP-42", "prd-review")
+        write.assert_not_called()
+
+    def test_ep_review_currentness_error_does_not_post_failure_note(self):
+        gh = github([[change(PRD)]])
+        env = {"PR_NUMBER": NUMBER, "PR_HEAD_SHA": HEAD}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(ep_review, "REPO", REPO), \
+                mock.patch.object(ep_review, "gh", gh), \
+                mock.patch.object(ep_review, "EPHooks") as hooks, \
+                mock.patch.object(ep_review, "Path") as path, \
+                mock.patch.object(ep_review.shutil, "copytree"), \
+                mock.patch.object(ep_review, "exclude_own_slug_from_reference_library"), \
+                mock.patch.object(ep_review, "run_review") as review:
+            path.return_value.exists.return_value = False
+            hooks.return_value.check_pr_state.return_value = None
+
+            def lose_connection(hook, *args):
+                gh.side_effect = subprocess.TimeoutExpired("gh", 120)
+                hooks.call_args.kwargs["ensure_current"]()
+
+            review.side_effect = lose_connection
+            with self.assertRaisesRegex(SystemExit, "GitHub command failed while reading PR metadata"):
+                ep_review.main()
+        hooks.return_value.post_failure_note.assert_not_called()
 
     def test_tp_stale_model_result_never_reaches_score_or_response_hooks(self):
         for skill in ("test-plan-score", "test-plan-review"):
@@ -361,6 +510,28 @@ class PublicationTests(unittest.TestCase):
                         tp_review.run_review(hooks, skill, "TP-42", {}, work_dir, model="test")
                 publish.assert_not_called()
                 self.assertEqual(list(work_dir.iterdir()), [])
+
+    def test_tp_read_failure_at_publication_stops_score_and_response_writes(self):
+        snapshot = scope.PullSnapshot(HEAD, BASE, "main", 1)
+        for skill in ("test-plan-score", "test-plan-review"):
+            with self.subTest(skill=skill), tempfile.TemporaryDirectory() as temp:
+                work_dir = Path(temp)
+                (work_dir / "testplan-output.md").write_text("revised plan")
+                gh = mock.Mock(side_effect=subprocess.TimeoutExpired("gh", 120))
+                hooks = TestPlanHooks(
+                    REPO, "/tmp/skills",
+                    pr_data={"head_repo": REPO, "head_branch": "proposal",
+                             "testplan_path": PLAN, "testplan_sha": "blob"},
+                    ensure_current=lambda: scope.require_current(gh, REPO, NUMBER, snapshot),
+                )
+                with mock.patch.object(hooks, "_find_score_comment", return_value=None), \
+                        mock.patch.object(hooks, "_gh") as gh_write, \
+                        mock.patch("tp_hooks.write_comment") as comment:
+                    with self.assertRaisesRegex(scope.ReviewReadError, "PR metadata"):
+                        hooks.apply_labels("TP-42", {"scores": {}}, "resolve", work_dir,
+                                           ticket={"_skill_name": skill})
+                gh_write.assert_not_called()
+                comment.assert_not_called()
 
     def test_fork_response_cli_suppresses_link_when_head_changes(self):
         snapshot = scope.PullSnapshot(HEAD, BASE, "main", 1)

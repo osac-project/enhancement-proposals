@@ -6,10 +6,11 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import Counter
 from dataclasses import asdict, dataclass
 
-from ep_paths import top_level_enhancement_dir
+from ep_paths import is_legacy_design, top_level_enhancement_dir
 
 
 FILE_LIMIT = 3000  # GitHub exposes at most this many files in a PR.
@@ -26,6 +27,10 @@ class ReviewSkipped(Exception):
         self.paths = paths
 
 
+class ReviewReadError(RuntimeError):
+    """A required GitHub read failed, leaving review eligibility unknown."""
+
+
 @dataclass(frozen=True)
 class PullSnapshot:
     head: str
@@ -37,10 +42,21 @@ class PullSnapshot:
         return json.dumps(asdict(self), separators=(",", ":"))
 
 
+def run_gh(args):
+    return subprocess.run(["gh", *args], check=True, capture_output=True,
+                          text=True, timeout=120).stdout
+
+
 def _read_json(gh, args, description):
     try:
-        return json.loads(gh(args))
-    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+        raw = gh(args)
+    except (OSError, RuntimeError, subprocess.SubprocessError, UnicodeError):
+        # A failed pagination command can still have emitted earlier pages.
+        # Discard its output and keep raw GitHub diagnostics out of the log.
+        raise ReviewReadError(f"GitHub command failed while reading {description}") from None
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
         raise ReviewSkipped(f"could not read valid {description} from GitHub") from None
 
 
@@ -118,7 +134,7 @@ def document_kind(path):
     if not slug:
         return None
     name = path.rsplit("/", 1)[-1].lower()
-    if name in {"design.md", "readme.md"}:
+    if name == "design.md" or is_legacy_design(path):
         return "design"
     if name == "prd.md":
         return "PRD"
@@ -221,22 +237,20 @@ def main():
     pr_number = os.environ["PR_NUMBER"]
     head = os.environ["PR_HEAD_SHA"]
 
-    def gh(args):
-        return subprocess.run(["gh", *args], check=True, capture_output=True,
-                              text=True, timeout=120).stdout
-
     try:
         if mode == "check-response":
             snapshot = PullSnapshot(**json.loads(os.environ["REVIEW_RESPONSE_SNAPSHOT"]))
-            require_current(gh, repo, pr_number, snapshot)
+            require_current(run_gh, repo, pr_number, snapshot)
         else:
             _, snapshot, _, _ = load_review_scope(
-                gh, repo, pr_number, head, mode, base=expected_base(),
+                run_gh, repo, pr_number, head, mode, base=expected_base(),
             )
             set_output("snapshot", snapshot.serialize())
     except ReviewSkipped as skip:
         report_skip(head, skip)
         return
+    except ReviewReadError as error:
+        sys.exit(str(error))
     set_output("eligible", "true")
 
 

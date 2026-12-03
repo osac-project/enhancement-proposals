@@ -137,7 +137,7 @@ CANONICAL_FILENAMES = ep_paths.CANONICAL_FILENAMES
 # than CANONICAL_FILENAMES above, which must stay narrower (see its comment).
 # REVIEWABLE_EP_BASENAMES is Phase B's separate concept: "does this file's
 # *content* need eyes on it," which README.md clearly does too (see AGENTS.md's
-# ep-review workflow, which dispatches a review for `enhancements/**/README.md`
+# EP review workflow, which dispatches a review for `enhancements/*/README.md`
 # exactly like design.md). Using CANONICAL_FILENAMES for the guards below let a
 # PR rename an arbitrary, never-reviewed file straight to README.md with zero
 # content diff and still classify LOGISTICS_ONLY — a security re-review
@@ -500,12 +500,15 @@ def _introduces_new_reviewable_identity(f):
     basename = _basename(f["filename"])
     if basename not in REVIEWABLE_EP_BASENAMES:
         return False
+    if basename == "readme.md" and not ep_paths.is_legacy_design(f["filename"]):
+        return False
 
     status = f.get("status")
     if status in _IDENTITY_PRESERVING_STATUSES:
         return False
-    if status == "renamed" and _basename(f.get("previous_filename")) == basename:
-        return False
+    previous = f.get("previous_filename")
+    if status == "renamed" and _basename(previous) == basename:
+        return basename == "readme.md" and not ep_paths.is_legacy_design(previous)
     return True
 
 

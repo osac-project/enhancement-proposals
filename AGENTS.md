@@ -49,7 +49,7 @@ Hooks:
 
 ### Automated EP Review
 
-`.github/workflows/ep-review.yml` runs an AI-assisted review (`.github/scripts/ep_review.py`) on PRs and can be re-triggered by commenting `/review-ep`. It dispatches a `prd-review` skill for changed `prd.md` files and an `ep-review` skill for design documents. The workflow and `detect_skills()` recognize `design.md`, `Design.md`, `DESIGN.md`, and `enhancements/**/README.md`.
+`.github/workflows/ep-review.yml` runs an AI-assisted review (`.github/scripts/ep_review.py`) on PRs and can be re-triggered by commenting `/review-ep`. It dispatches `prd-review` for changed `prd.md` files and `design-review` for changed `design.md` files or legacy `enhancements/<feature>/README.md` files. Document filenames match case-insensitively.
 
 ### Review Requirements
 

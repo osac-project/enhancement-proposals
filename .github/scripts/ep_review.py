@@ -11,7 +11,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -19,21 +18,13 @@ import ep_classify
 import ep_paths
 import ep_review_scope as scope
 from ep_hooks import EPHooks
+from ep_review_scope import run_gh as gh
 from ep_skill_config import build_skill_config
 
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "osac-project/enhancement-proposals")
 SKILLS_PATH = os.environ.get("EP_REVIEW_SKILLS_PATH", "/opt/skills")
 IN_CI = os.environ.get("GITHUB_ACTIONS") == "true"
-
-
-def gh(args):
-    result = subprocess.run(
-        ["gh"] + args, capture_output=True, text=True, timeout=120
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"gh {' '.join(args[:3])}... failed: {result.stderr[:300]}")
-    return result.stdout
 
 
 def design_doc_filenames(files):
@@ -179,6 +170,8 @@ def main():
         review_pr(pr_number, head_sha, shadow, skip_logistics)
     except scope.ReviewSkipped as skip:
         scope.report_skip(head_sha, skip)
+    except scope.ReviewReadError as error:
+        sys.exit(str(error))
 
 
 def review_pr(pr_number, head_sha, shadow, skip_logistics):
@@ -262,7 +255,7 @@ def review_pr(pr_number, head_sha, shadow, skip_logistics):
         print(f"\nRunning {skill_name}...")
         try:
             run_review(hooks, skill_name, skill_path, ticket_key, ticket_base, work_dir)
-        except scope.ReviewSkipped:
+        except (scope.ReviewSkipped, scope.ReviewReadError):
             raise
         except Exception as e:
             ensure_current()

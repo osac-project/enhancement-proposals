@@ -58,7 +58,10 @@ jobs:
             head_sha=$EVENT_PR_HEAD_SHA
             head_repo=$EVENT_PR_HEAD_REPO
           elif [[ "${{ github.event_name }}" == "issue_comment" ]]; then
-            PR_JSON=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$EVENT_ISSUE_NUMBER")
+            if ! PR_JSON=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$EVENT_ISSUE_NUMBER" 2>/dev/null); then
+              echo "::error::GitHub command failed while resolving PR metadata"
+              exit 1
+            fi
             pr_number=$EVENT_ISSUE_NUMBER
             head_sha=$(jq -er .head.sha <<< "$PR_JSON")
             head_repo=$(jq -r '.head.repo.full_name // ""' <<< "$PR_JSON")
