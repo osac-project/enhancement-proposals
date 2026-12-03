@@ -100,8 +100,9 @@ rather than excluding unrelated NICo consumers.
 4. BMF uses its NICo management client to read Machine power state and handle
    power on, power off, and reboot. The configured identity must have both
    roles described in §4.7.
-5. On deletion, BMF runs the AAP deprovisioning job. AAP deletes the owned
-   Instance and waits for NICo to finish sanitizing the Machine and make it
+5. On deletion, BMF cancels any recorded provisioning job that is still running
+   and waits for it to stop before starting deprovisioning. AAP deletes the
+   owned Instance and waits for NICo to sanitize the Machine and mark it
    available.
 6. After the job succeeds, `UnassignHost` clears the Machine's claim label
    when it matches the BMI UID.
@@ -272,6 +273,14 @@ Instance, even after a pool selector change. BMF retains ownership after an
 installation failure so deletion can release the host even if provisioning never
 completes. The deletion finalizer remains until release is observed.
 
+If BMF cannot tell whether NICo created the Instance, it keeps the Machine
+claimed and leaves the finalizers in place. If the NICo REST API cannot confirm
+the result, the Cloud Infrastructure Admin checks the site workflow and Core
+allocation before BMF retries or releases the Machine.
+
+A NICo power request can still run after the REST call times out. BMF releases
+the Machine only once that request can no longer change its power.
+
 ## 4.7 RBAC / Tenancy
 
 The Cloud Infrastructure Admin allocates one NICo tenant to OSAC. BMF and AAP
@@ -359,6 +368,8 @@ None.
 - [NICo infra-controller repository](https://github.com/dsx-ai-factory/infra-controller)
 - [NICo organization roles in Keycloak](https://github.com/dsx-ai-factory/infra-controller/blob/v2.3.5/docs/configuration/tenant-management-keycloak.md#how-nico-derives-orgs-and-roles)
 - [NICo Machine power control](https://github.com/dsx-ai-factory/infra-controller/blob/v2.3.5/rest-api/openapi/spec.yaml#L11972-L12027)
+- [NICo Machine power workflow timeout behavior](https://github.com/dsx-ai-factory/infra-controller/blob/v2.5.0-rc.1/rest-api/api/pkg/api/handler/util/common/grpcproxy.go#L201-L223)
+- [NICo Instance create recovery](https://github.com/dsx-ai-factory/infra-controller/blob/v2.5.0-rc.1/rest-api/api/pkg/api/handler/instance.go#L2108-L2198)
 - [NICo live Tray power endpoint](https://github.com/dsx-ai-factory/infra-controller/blob/v2.5.0-rc.1/rest-api/openapi/spec.yaml#L17557-L17571)
 - [NICo v2.3.5 Tray power endpoint](https://github.com/dsx-ai-factory/infra-controller/blob/v2.3.5/rest-api/openapi/spec.yaml#L15936-L15957)
 - [NICo v2.4.0 Tray power endpoint](https://github.com/dsx-ai-factory/infra-controller/blob/v2.4.0/rest-api/openapi/spec.yaml#L16325-L16346)
