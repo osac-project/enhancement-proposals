@@ -17,7 +17,7 @@ repos:
       name: Validate enhancement-proposals naming convention
       entry: .github/scripts/check_ep_naming.py
       language: script
-      files: ^enhancements/
+      files: ^enhancements/|\.md$
 
 - repo: https://github.com/adrienverge/yamllint.git
   rev: v1.35.1

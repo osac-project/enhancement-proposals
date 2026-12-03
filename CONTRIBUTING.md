@@ -40,7 +40,11 @@ exact substring match on the key, not a sortable one.
 ## Enforcement
 
 A CI check validates any `enhancements/*` directory and
-`prd.md`/`design.md` file that is newly added in a pull request. Directories
+`prd.md`/`design.md` file that is newly added in a pull request. It also
+rejects new proposal documents (`prd.md`, `design.md`, `testplan.md`,
+`clarifications.md`, `ui-design.md`, `ux-design.md`) outside an
+`enhancements/OSAC-NNNN-feature-slug/` directory, such as a top-level
+release directory like `0.4/`. Directories
 and files that already existed before the PR — either at the PR's base
 commit, or currently on the PR's base branch — are not re-validated. This
 means an unrelated, still-non-compliant directory merged by someone else's

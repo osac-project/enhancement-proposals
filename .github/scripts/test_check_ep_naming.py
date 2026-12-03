@@ -288,6 +288,60 @@ class ValidatePathsTests(unittest.TestCase):
         self.assertEqual(violations, [])
 
 
+    def test_new_proposal_outside_enhancements_is_flagged(self):
+        # Regression for enhancement-proposals#392: a PRD merged under a
+        # top-level 0.4/ directory because the naming check only looked
+        # at enhancements/.
+        violations = self._validate(
+            paths=[
+                "0.4/OSAC-6488-import-hub-clusters/prd.md",
+                "0.4/OSAC-6488-import-hub-clusters/clarifications.md",
+            ],
+            base_sha="abc123",
+            existing_at_base=set(),
+        )
+        self.assertEqual(len(violations), 2)
+        self.assertIn("0.4/OSAC-6488-import-hub-clusters/prd.md", violations[0])
+        self.assertIn("enhancements/OSAC-<jira-key>-<slug>/", violations[0])
+
+    def test_new_proposal_directly_under_enhancements_is_flagged(self):
+        violations = self._validate(
+            paths=["enhancements/design.md"],
+            base_sha="abc123",
+            existing_at_base=set(),
+        )
+        self.assertEqual(len(violations), 1)
+
+    def test_proposal_filename_match_is_case_insensitive(self):
+        violations = self._validate(
+            paths=["0.4/OSAC-1-x/Design.md"],
+            base_sha="abc123",
+            existing_at_base=set(),
+        )
+        self.assertEqual(len(violations), 1)
+
+    def test_grandfathered_proposal_outside_enhancements_is_not_flagged(self):
+        violations = self._validate(
+            paths=["legacy/prd.md"],
+            base_sha="abc123",
+            existing_at_base={"legacy/prd.md"},
+        )
+        self.assertEqual(violations, [])
+
+    def test_non_proposal_markdown_outside_enhancements_is_not_flagged(self):
+        violations = self._validate(
+            paths=["README.md", "guidelines/design_template.md", "NEW.md"],
+            base_sha="abc123",
+            existing_at_base=set(),
+        )
+        self.assertEqual(violations, [])
+
+    def test_proposal_outside_enhancements_advisory_without_base_sha(self):
+        with redirect_stderr(io.StringIO()):
+            violations = cen.validate_paths(["0.4/OSAC-1-x/prd.md"], None)
+        self.assertEqual(violations, [])
+
+
 class MainTests(unittest.TestCase):
     def test_clean_input_returns_zero(self):
         env = {cen.BASE_SHA_ENV_VAR: "abc123"}
