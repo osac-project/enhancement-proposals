@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Validate enhancements/ directory and file naming for paths new to a PR.
 
+Also rejects new proposal documents (prd.md, design.md, testplan.md, ...)
+placed anywhere other than an enhancements/<KEY>-<slug>/ directory, e.g. a
+top-level 0.4/OSAC-NNNN-slug/prd.md.
+
 Directories and files that already existed at the PR base branch are
 grandfathered — this only enforces the naming convention on new work.
 
@@ -36,6 +40,16 @@ import sys
 from ep_paths import NAME_RE, top_level_enhancement_dir
 
 CHECKED_FILENAMES = frozenset({"prd.md", "design.md"})
+
+# Documents that only belong inside an enhancements/<KEY>-<slug>/ directory.
+PROPOSAL_FILENAMES = frozenset({
+    "prd.md",
+    "design.md",
+    "testplan.md",
+    "clarifications.md",
+    "ui-design.md",
+    "ux-design.md",
+})
 
 BASE_SHA_ENV_VAR = "PRE_COMMIT_PR_BASE_SHA"
 LIVE_BASE_REF_ENV_VAR = "PRE_COMMIT_LIVE_BASE_REF"
@@ -126,6 +140,17 @@ def validate_paths(
     for path in paths:
         dir_name = top_level_enhancement_dir(path)
         if dir_name is None:
+            basename = path.rsplit("/", 1)[-1]
+            if (
+                basename.lower() in PROPOSAL_FILENAMES
+                and not is_grandfathered(path, base_sha, live_base_ref)
+            ):
+                violations.append(
+                    f"{path}: proposal documents must live in an "
+                    "enhancements/OSAC-<jira-key>-<slug>/ directory (e.g. "
+                    f"enhancements/OSAC-1110-storage-tier-api/{basename}) "
+                    "— see CONTRIBUTING.md"
+                )
             continue
 
         dir_path = f"enhancements/{dir_name}"
