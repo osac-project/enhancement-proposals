@@ -156,17 +156,19 @@ existing BMaaS behavior when provider networking is disabled.
 
 ### 4.1.2 Mapping BareMetalInstanceTypes to NICo Instance Types
 
-NICo Instance Types group Machines with compatible hardware at a site. The
-administrator associates Machines with the Instance Type in NICo and sets the
-`instanceTypeId` key in the OSAC BareMetalInstanceType's private
-`spec.host_label_selector.match_labels` to that NICo type's UUID.
+NICo Instance Types group Machines with compatible hardware at a single site.
+The administrator associates Machines with the type in NICo and sets
+`instanceTypeId` in the OSAC BareMetalInstanceType's private
+`spec.host_label_selector.match_labels` to the NICo type's UUID. The offering
+selects both hardware and site. To offer the same hardware at two sites,
+configure a separate OSAC type for each site.
 
 During free host selection BMF uses the UUID as the `instanceTypeId` filter on
 NICo's Machine list. From those results it selects a Ready, unassigned Machine
 that matches the installation pool labels and has no BMF claim.
 
-AAP uses the reads the `machineId` from the BareMetalInstance
-`spec.externalHostID` for Instance creation.
+AAP uses the Machine ID in `spec.externalHostID` as `machineId` for Instance
+creation.
 
 ### 4.1.3 Mapping DiskImages to NICo Operating Systems
 
@@ -177,8 +179,9 @@ using the Machine's site ID and finds the exact name `qcow-image`. If the
 template is missing, the job fails before creating the Instance.
 
 AAP creates one Operating System definition per BMI in OSAC's NICo tenant
-using `POST /v2/org/{org}/nico/operating-system`. Retries look up the
-definition by name and reuse it.
+using `POST /v2/org/{org}/nico/operating-system`. The BMI owns the definition,
+so AAP can remove it during deprovisioning. Retries look up the definition by
+name and reuse it.
 
 | Field | Value |
 |-------|-------|
@@ -246,9 +249,10 @@ tenant org and `PROVIDER_ADMIN` in the org that owns the Machines (§4.7).
 
 ## 4.4 Scalability and Performance
 
-Load comes from inventory reads and per-Instance provisioning polls. Each BMI
-adds one Operating System definition whose metadata syncs to the Machine's
-site. Hardware capacity and installation time remain NICo constraints.
+Load comes from inventory reads and per-Instance provisioning polls. An
+Operating System definition syncs its boot parameters and image reference to
+the Machine's site. Image cache reuse during provisioning is unverified.
+Hardware capacity and installation time remain NICo constraints.
 
 ## 4.5 Security Considerations
 
@@ -386,8 +390,8 @@ None.
 ## Provenance
 
 Authored: draft @ design 0.15.0 - 7653641, workspace main @ fb227b4fd
-Final: revise @ design 0.15.0 - 760cf64, workspace main @ 678b9bb94
+Final: respond @ design 0.16.0 - 29c032b, workspace main @ 678b9bb94
 
-> Context changed between draft and revise.
+> Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"678b9bb94","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.16.0","ai_workflows":"29c032b","source_repo":"678b9bb94","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","manual-edit","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->

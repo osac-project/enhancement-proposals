@@ -98,14 +98,15 @@ URLs and digests. The provider has capacity for the selected type.
 
 **Steps:** Submit a BMI using the selected BareMetalInstanceType. Inspect the
 projected selector, BMF's Machine query and claim, and the AAP Instance request.
-In the component fixture, use two NICo type UUIDs and include a Machine of
-the requested type outside the pool.
+In the component fixture, use two NICo type UUIDs for the same hardware at two
+sites. Include a Machine of the requested type outside the pool.
 
 **Expected:** Fulfillment projects the private `instanceTypeId` selector. BMF
 filters the Machine list by that UUID and claims an available Machine inside
-the pool. AAP sends the claimed `machineId` as the placement field. The
-provider run verifies that the resulting Instance uses a Machine assigned to
-the requested NICo type and matches the OSAC hardware offering.
+the pool at the selected type's site. AAP sends the claimed `machineId` and
+uses the `osac-provisioning` VPC from that Machine's site. The provider run
+verifies that the resulting Instance uses a Machine assigned to the requested
+NICo type and matches the OSAC hardware offering.
 
 #### TC-IMAGE-01: Selected DiskImage determines the installed OS
 
