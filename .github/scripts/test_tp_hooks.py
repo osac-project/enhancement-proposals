@@ -219,6 +219,10 @@ class ScoreRecoveryTests(unittest.TestCase):
     TICKET = {"headRefOid": HEAD}
 
     def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {
+            "GITHUB_STEP_SUMMARY": str(Path(directory) / "step-summary.md"),
+        }))
         self.comment = None
         self.labels = set()
         self.writes = []
@@ -276,16 +280,17 @@ class ScoreRecoveryTests(unittest.TestCase):
                 self.labels.clear()
                 self.writes.clear()
                 self.fail_label = policy[interrupted]
-                with self.assertRaisesRegex(RuntimeError, "label write failed"):
-                    self._score(self._hooks(), "Ready")
-                self.assertEqual(self.writes, ["comment", *policy[:interrupted + 1]])
-                self.assertEqual(self.labels, set(policy[:interrupted]))
+                hooks = self._hooks()
+                self.assertEqual(self._score(hooks, "Ready"), 1)
+                self.assertIs(hooks.publication_failed, True)
+                self.assertEqual(self.writes, ["comment", *policy])
+                self.assertEqual(self.labels, set(policy) - {policy[interrupted]})
                 self.assertIn("test-plan-review-bot:result:v1", self.comment["body"])
                 self.fail_label = None
                 self.writes.clear()
 
                 self.assertEqual(self._score(self._hooks(), "Ready"), 0)
-                self.assertEqual(self.writes, policy[interrupted:])
+                self.assertEqual(self.writes, [policy[interrupted]])
                 self.assertEqual(self.labels, set(policy))
                 self.writes.clear()
                 self.assertEqual(self._score(self._hooks(), "Ready"), 0)
@@ -304,6 +309,33 @@ class ScoreRecoveryTests(unittest.TestCase):
                 self.writes.clear()
                 self.assertEqual(self._score(self._hooks(), verdict), 0)
                 self.assertEqual(self.writes, expected)
+
+    def test_recovery_label_failure_remains_fatal_and_retryable(self):
+        self._score(self._hooks(), "Ready")
+        self.labels.clear()
+        self.writes.clear()
+        self.fail_label = "test-plan-scored"
+        with self.assertRaisesRegex(RuntimeError, "label write failed"):
+            self._retry(self._hooks())
+        self.assertEqual(self.writes, ["test-plan-scored"])
+        self.fail_label = None
+        self.writes.clear()
+        self.assertIsNotNone(self._retry(self._hooks()))
+        self.assertEqual(self.writes, ["test-plan-scored", "test-plan-human-sign-off"])
+
+    def test_nonfatal_publication_does_not_swallow_currentness_failures(self):
+        for error in (ReviewSkipped("PR moved"), ReviewReadError("invalid PR labels")):
+            with self.subTest(error=type(error)):
+                self.labels.clear()
+                self.writes.clear()
+                self.current.side_effect = [{"labels": []}, error]
+                hooks = self._hooks()
+                with patch.object(hooks, "_gh", side_effect=self._gh):
+                    with self.assertRaises(type(error)) as caught:
+                        hooks._publish_score_labels("42", "Ready", nonfatal=True)
+                self.assertIs(caught.exception, error)
+                self.assertEqual(self.writes, ["test-plan-scored"])
+                self.assertIs(hooks.publication_failed, False)
 
     def test_invalid_model_verdict_cannot_publish(self):
         with self.assertRaisesRegex(ValueError, "verdict must be"):
@@ -448,7 +480,7 @@ class ApplyScoreTests(unittest.TestCase):
             ),
         ) as run, patch("sys.stderr", warning):
             self.assertIsNone(hooks.apply_labels(
-                "TP-42", {"verdict": "Unknown"}, "resolve", "/tmp",
+                "TP-42", {"verdict": "Revise"}, "resolve", "/tmp",
             ))
         run.assert_called_once()
         command, = run.call_args.args

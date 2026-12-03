@@ -39,7 +39,7 @@ class TestPlanWorkflowSecurityTests(unittest.TestCase):
         producer_index, = producers
         producer = steps[producer_index]
         self.assertEqual(producer["run"], "python .github/scripts/tp_review.py")
-        self.assertNotIn("if", producer)
+        self.assertEqual(producer["if"], "steps.review-scope.outputs.eligible == 'true'")
         self.assertLess(producer_index, upload_index)
         self.assertEqual(upload["if"], "always()")
         self.assertIs(upload["continue-on-error"], True)
@@ -61,8 +61,7 @@ class TestPlanWorkflowSecurityTests(unittest.TestCase):
             ("if: always()", "if: failure() # if: always()"),
             ("continue-on-error: true", "continue-on-error: false # continue-on-error: true"),
             ("retention-days: 90", "retention-days: 1 # retention-days: 90"),
-            ("- name: Run test plan review",
-             "- name: Run test plan review\n        if: ${{ false }}"),
+            ("if: steps.review-scope.outputs.eligible == 'true'", "if: ${{ false }}"),
         ):
             with self.subTest(original=original), patch.object(
                 Path, "read_text", return_value=workflow.replace(original, replacement),

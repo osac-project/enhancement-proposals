@@ -65,7 +65,7 @@ class _Span:
         return self
 
     def __exit__(self, exc_type, exc, traceback):
-        if exc_type is not None:
+        if exc_type is not None and self.outcome != "stale":
             self.outcome = "error"
             if issubclass(exc_type, (KeyboardInterrupt, SystemExit)):
                 self.outcome = "cancelled"

@@ -52,9 +52,8 @@ class ReviewTelemetryTests(unittest.TestCase):
                 {"input_tokens": 10, "output_tokens": 5},
             ),
         ))
-        self.latest_pr = self.enterContext(patch.object(
-            tp_review, "get_pull_request", return_value={"head": {"sha": "head"}},
-        ))
+        self.current = self.hooks.ensure_current
+        self.current.return_value = None
         self.enterContext(patch.dict(os.environ, {
             "TRACE_TEST_SECRET": SENTINELS[4],
             "GOOGLE_APPLICATION_CREDENTIALS": SENTINELS[0],
@@ -273,6 +272,25 @@ class ReviewTelemetryTests(unittest.TestCase):
                     self.assertEqual(attributes(root)["test_plan.outcome"], "error")
                     self.assertEqual(attributes(root)["error.type"], "publication_error")
 
+    def test_currentness_failure_before_publication_preserves_exception_and_trace(self):
+        for skill in ("test-plan-score", "test-plan-review"):
+            for error_type in (tp_review.scope.ReviewSkipped, tp_review.scope.ReviewReadError):
+                with self.subTest(skill=skill, error_type=error_type):
+                    failure = error_type(SENTINELS[3])
+                    self.current.side_effect = [None, failure]
+                    with self.assertRaises(error_type) as caught:
+                        self.run_review(skill)
+                    self.assertIs(caught.exception, failure)
+                    self.hooks.apply_labels.assert_not_called()
+                    attempt, root = self.spans()
+                    self.assertEqual(attempt["status"], {"code": 1})
+                    if error_type is tp_review.scope.ReviewSkipped:
+                        self.assertEqual(attributes(root)["test_plan.outcome"], "stale")
+                        self.assertNotIn("error.type", attributes(root))
+                    else:
+                        self.assertEqual(root["status"], {"code": 2})
+                        self.assertEqual(attributes(root)["error.type"], "publication_error")
+
     def test_span_times_share_an_epoch_anchor_and_monotonic_offsets(self):
         with patch("tp_telemetry.time.time_ns", side_effect=[1000, 900, 800, 700]) as wall, patch(
             "tp_telemetry.time.monotonic_ns", side_effect=[100, 110, 120, 140, 150],
@@ -392,10 +410,14 @@ class ReviewTelemetryTests(unittest.TestCase):
         self.assertEqual(attributes(root)["error.type"], "validation_error")
 
     def test_stale_and_skipped_runs_do_not_publish(self):
-        self.latest_pr.return_value = {"head": {"sha": "new-head"}}
-        self.run_review()
+        failure = tp_review.scope.ReviewSkipped(SENTINELS[3])
+        self.current.side_effect = failure
+        with self.assertRaises(tp_review.scope.ReviewSkipped) as caught:
+            self.run_review()
+        self.assertIs(caught.exception, failure)
         self.assertEqual(attributes(self.spans()[-1])["test_plan.outcome"], "stale")
         self.hooks.apply_labels.assert_not_called()
+        self.current.side_effect = None
         self.work_dir = Path(self.temp.name) / "skipped"
         self.hooks.check_already_scored.return_value = "already scored"
         self.model.reset_mock()
@@ -426,9 +448,13 @@ class ReviewTelemetryTests(unittest.TestCase):
         with chdir(self.temp.name), patch.dict(os.environ, {
             "PR_NUMBER": "2", "PR_HEAD_SHA": "head", "MODE": "score",
         }), patch.object(tp_review, "IN_CI", False), patch.object(
-            tp_review, "get_changed_files", return_value=[{
-                "filename": "enhancements/example/TestPlan.md", "status": "added",
-            }],
+            tp_review.scope, "load_review_scope", return_value=(
+                {"head": {"ref": "plan"}},
+                tp_review.scope.PullSnapshot("head", "base", "main", 1), [],
+                {"test plan": "enhancements/example/TestPlan.md"},
+            ),
+        ), patch.object(
+            tp_review.scope, "require_current", return_value=None,
         ), patch.object(tp_review, "fetch_pr_documents", return_value={}), patch.object(
             tp_review, "TestPlanHooks", return_value=contender,
         ):
