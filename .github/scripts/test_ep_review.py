@@ -336,15 +336,17 @@ class SkipLogisticsGatingTests(unittest.TestCase):
         "number": 999,
         "title": "OSAC-1: housekeeping",
         "body": "",
-        "author": {"login": "someone"},
+        "user": {"login": "someone"},
         "labels": [],
-        "headRefOid": "deadbeef",
+        "head": {"sha": "a" * 40},
+        "base": {"sha": "b" * 40, "ref": "main"},
+        "changed_files": 1,
     })
 
     def setUp(self):
         env = {
             "PR_NUMBER": "999",
-            "PR_HEAD_SHA": "deadbeef",
+            "PR_HEAD_SHA": "a" * 40,
             "EP_REVIEW_SHADOW": "true",
         }
         self._env_patch = mock.patch.dict(os.environ, env, clear=False)
@@ -354,8 +356,10 @@ class SkipLogisticsGatingTests(unittest.TestCase):
 
     def _run_main(self, files, skip_logistics, already_reviewed=None):
         os.environ["EP_REVIEW_SKIP_LOGISTICS"] = "true" if skip_logistics else "false"
-        with mock.patch.object(er, "gh", return_value=self.PR_JSON) as mock_gh, \
-             mock.patch.object(er, "get_changed_files", return_value=files), \
+        def gh(args):
+            return json.dumps([files]) if "--paginate" in args else self.PR_JSON
+
+        with mock.patch.object(er, "gh", side_effect=gh) as mock_gh, \
              mock.patch.object(er, "EPHooks") as mock_hooks_cls, \
              mock.patch.object(er, "run_review") as mock_run_review, \
              mock.patch("shutil.copytree"):

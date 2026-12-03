@@ -17,6 +17,8 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+import ep_review_scope as scope
+from ep_paths import top_level_enhancement_dir
 from tp_hooks import TestPlanHooks
 from tp_model import complete
 
@@ -45,51 +47,6 @@ def gh(args, check=True):
     return result.stdout
 
 
-def get_pull_request(pr_number):
-    raw = gh(["api", f"repos/{REPO}/pulls/{pr_number}"])
-    if not raw.strip():
-        raise RuntimeError(f"Could not fetch PR #{pr_number}")
-    return json.loads(raw)
-
-
-def get_changed_files(pr_number):
-    """Read PR file metadata as JSON lines, including patches when available."""
-    raw = gh([
-        "api", f"repos/{REPO}/pulls/{pr_number}/files", "--paginate", "--jq",
-        ".[] | {filename, status, patch, additions, deletions, changes}",
-    ])
-    return [json.loads(line) for line in raw.splitlines() if line.strip()]
-
-
-TESTPLAN_PATTERN = re.compile(
-    r"enhancements/([A-Za-z0-9][A-Za-z0-9._-]*)/(TestPlan|testplan)\.md"
-)
-
-
-def find_testplan_path(files):
-    """Pick the testplan this PR is about.
-
-    A PR can touch several enhancement directories, for example when it also
-    fixes cross-links in an existing design. The file list is alphabetical, so
-    returning the first match would score the wrong testplan. Prefer a testplan
-    the PR adds, then the one with the most changed lines.
-    """
-    candidates = []
-    for file in files:
-        match = TESTPLAN_PATTERN.fullmatch(file.get("filename", ""))
-        if not match or match.group(1) in {".", ".."}:
-            continue
-        if file.get("status") == "removed":
-            continue
-        candidates.append((match.group(1), file["filename"], file))
-    if not candidates:
-        return None, None
-    added = [item for item in candidates if item[2].get("status") == "added"]
-    pool = added or candidates
-    slug, path, _ = max(pool, key=lambda item: item[2].get("changes", 0))
-    return slug, path
-
-
 def fetch_pr_file(head_repo, head_sha, path, *, required=False):
     endpoint = (
         f"repos/{head_repo}/contents/{quote(path, safe='/')}"
@@ -108,7 +65,7 @@ def fetch_pr_file(head_repo, head_sha, path, *, required=False):
     return {"content": content, "sha": payload.get("sha")}
 
 
-def fetch_pr_documents(pr, ep_slug, testplan_path, head_sha):
+def fetch_pr_documents(pr, ep_slug, testplan_path, head_sha, *, changed_documents=None):
     head = pr.get("head", {})
     head_repo = (head.get("repo") or {}).get("full_name", "")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", head_repo):
@@ -133,14 +90,15 @@ def fetch_pr_documents(pr, ep_slug, testplan_path, head_sha):
         "head_branch": head.get("ref", ""),
         "head_sha": head_sha,
     }
-    for key, candidates in (
-        ("design_content", ("design.md", "Design.md", "DESIGN.md", "README.md")),
-        ("prd_content", ("prd.md",)),
+    changed_documents = changed_documents or {}
+    for kind, key, names in (
+        ("design", "design_content", ("design.md", "Design.md", "DESIGN.md", "README.md")),
+        ("PRD", "prd_content", ("prd.md",)),
     ):
-        for filename in candidates:
-            document = fetch_pr_file(
-                head_repo, head_sha, f"{base_path}/{filename}"
-            )
+        changed_path = changed_documents.get(kind)
+        candidates = [changed_path] if changed_path else [f"{base_path}/{name}" for name in names]
+        for path in candidates:
+            document = fetch_pr_file(head_repo, head_sha, path, required=bool(changed_path))
             if document:
                 documents[key] = document["content"]
                 break
@@ -378,14 +336,7 @@ def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model):
                 f"Vertex AI response ended early: {usage['stop_reason']}"
             )
 
-    latest_pr = get_pull_request(ticket["number"])
-    latest_sha = latest_pr.get("head", {}).get("sha", "")
-    if ticket.get("headRefOid") and latest_sha != ticket["headRefOid"]:
-        print(
-            f"Stale run: PR head moved from {ticket['headRefOid'][:8]} to "
-            f"{latest_sha[:8]} during review — skipping result"
-        )
-        return
+    hooks.ensure_current()
 
     summary = usage_summary(usage)
     print(f"  [{skill_name}] {summary}")
@@ -409,6 +360,7 @@ def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model):
             raise RuntimeError("Invalid revised test plan: " + "; ".join(errors))
         verdict = {"_cost_summary": summary}
 
+    hooks.ensure_current()
     hooks.apply_labels(
         ticket_key=ticket_key,
         verdict=verdict,
@@ -433,33 +385,34 @@ def main():
     if shadow:
         print("SHADOW MODE: will run but not post/commit")
 
-    pr = get_pull_request(pr_number)
-    head_sha = pr.get("head", {}).get("sha", "")
-    if resolved_head_sha and head_sha != resolved_head_sha:
-        print(
-            f"Stale run: PR head moved from {resolved_head_sha[:8]} to "
-            f"{head_sha[:8]} — aborting"
-        )
-        return
+    try:
+        review_pr(pr_number, resolved_head_sha, mode, shadow, model)
+    except scope.ReviewSkipped as skip:
+        scope.report_skip(resolved_head_sha, skip)
 
-    files = get_changed_files(pr_number)
-    ep_slug, testplan_path = find_testplan_path(files)
-    if not ep_slug:
-        print("Could not detect a TestPlan.md path in the PR — skipping")
-        return
-    if any(
-        file.get("filename") == testplan_path and file.get("status") == "removed"
-        for file in files
-    ):
-        print("TestPlan.md was removed at the PR head — skipping")
-        return
 
-    pr_data = fetch_pr_documents(pr, ep_slug, testplan_path, head_sha)
+def review_pr(pr_number, head_sha, mode, shadow, model):
+    pr, snapshot, _, documents = scope.load_review_scope(
+        gh, REPO, pr_number, head_sha, "tp", preflight=scope.expected_preflight(),
+    )
+    testplan_path = documents["test plan"]
+    ep_slug = top_level_enhancement_dir(testplan_path)
+
+    def ensure_current():
+        scope.require_current(gh, REPO, pr_number, snapshot)
+
+    if os.environ.get("REVIEW_COMMENT_ID"):
+        ensure_current()
+        scope.acknowledge_comment(gh, REPO)
+
+    pr_data = fetch_pr_documents(
+        pr, ep_slug, testplan_path, head_sha, changed_documents=documents,
+    )
     ticket = {
         "number": int(pr_number),
         "title": pr.get("title", ""),
         "body": pr.get("body", ""),
-        "author": pr.get("user", {}).get("login", "unknown"),
+        "author": (pr.get("user") or {}).get("login", "unknown"),
         "headRefOid": head_sha,
         "labels": [label.get("name", "") for label in pr.get("labels", [])],
         "_ep_slug": ep_slug,
@@ -478,15 +431,19 @@ def main():
         skills_path=os.environ.get("TP_REVIEW_SKILLS_PATH", "/opt/test-plan-skills"),
         shadow=shadow,
         pr_data=pr_data,
+        ensure_current=ensure_current,
     )
     ticket_key = f"TP-{pr_number}"
     print(f"EP slug: {ep_slug}, branch: {pr.get('head', {}).get('ref', '')}")
 
     try:
-        run_review(
-            hooks, skill_name, ticket_key, ticket,
-            Path(f"workdir-{skill_name}"), model=model,
-        )
+        work_dir = Path(f"workdir-{skill_name}")
+        run_review(hooks, skill_name, ticket_key, ticket, work_dir, model=model)
+        if mode == "respond" and not shadow and pr_data["head_repo"] != REPO:
+            ensure_current()
+            scope.set_output("response_snapshot", snapshot.serialize())
+    except scope.ReviewSkipped:
+        raise
     except Exception as exc:
         print(f"  [{skill_name}] failed: {exc}", file=sys.stderr)
         if IN_CI:

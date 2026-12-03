@@ -17,6 +17,7 @@ from pathlib import Path
 
 import ep_classify
 import ep_paths
+import ep_review_scope as scope
 from ep_hooks import EPHooks
 from ep_skill_config import build_skill_config
 
@@ -31,55 +32,16 @@ def gh(args):
         ["gh"] + args, capture_output=True, text=True, timeout=120
     )
     if result.returncode != 0:
-        msg = f"gh {' '.join(args[:3])}... failed: {result.stderr[:300]}"
-        if IN_CI:
-            raise RuntimeError(msg)
-        print(f"gh error: {msg}", file=sys.stderr)
+        raise RuntimeError(f"gh {' '.join(args[:3])}... failed: {result.stderr[:300]}")
     return result.stdout
 
 
-def get_changed_files(pr_number):
-    """Return the full per-file detail (filename, status, previous_filename,
-    patch, additions, deletions, changes) for every file changed in the PR —
-    the raw shape the GitHub "pulls/*/files" API already returns, just no
-    longer narrowed to filenames only. ep_classify.classify_logistics_only
-    needs status/patch; Phase A's filename-only consumers (detect_skills,
-    ep_paths, pr_enhancement_slugs) get a `[f["filename"] for f in files]`
-    view instead — see filenames_only() below.
-
-    Emitting one JSON object per line (rather than a single array) lets
-    --paginate's multiple pages concatenate safely without needing --slurp.
-    """
-    raw = gh(["api", f"repos/{REPO}/pulls/{pr_number}/files",
-              "--paginate", "--jq",
-              ".[] | {filename, status, previous_filename, patch, "
-              "additions, deletions, changes}"])
-    files = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if line:
-            files.append(json.loads(line))
-    return files
-
-
-def filenames_only(files):
-    return [f["filename"] for f in files]
-
-
 def design_doc_filenames(files):
-    """Changed-file paths that are Design documents: design.md, or the
-    legacy enhancements/**/README.md format. Same match detect_skills() uses
-    to decide whether design-review runs at all."""
-    return [
-        f for f in files
-        if os.path.basename(f).lower() == "design.md"
-        or (os.path.basename(f).lower() == "readme.md" and f.lower().startswith("enhancements/"))
-    ]
+    return [path for path in files if scope.document_kind(path) == "design"]
 
 
 def prd_doc_filenames(files):
-    """Changed-file paths that are PRD documents: prd.md."""
-    return [f for f in files if os.path.basename(f).lower() == "prd.md"]
+    return [path for path in files if scope.document_kind(path) == "PRD"]
 
 
 def detect_skills(files):
@@ -138,9 +100,9 @@ def build_ticket_base(pr, head_sha, pr_number, files):
         "number": int(pr_number),
         "title": pr.get("title", ""),
         "body": pr.get("body", ""),
-        "author": pr.get("author", {}).get("login", "unknown"),
+        "author": (pr.get("user") or {}).get("login", "unknown"),
         "authorAssociation": "MEMBER",
-        "headRefOid": pr.get("headRefOid", head_sha),
+        "headRefOid": head_sha,
         "labels": [l.get("name", "") for l in pr.get("labels", [])],
         "jira_key": feature_key_result if feature_key_result != "ambiguous" else None,
         "jira_key_ambiguous": feature_key_result == "ambiguous",
@@ -213,21 +175,33 @@ def main():
     if shadow:
         print("SHADOW MODE: review will run but no comment will be posted")
 
-    files = get_changed_files(pr_number)
+    try:
+        review_pr(pr_number, head_sha, shadow, skip_logistics)
+    except scope.ReviewSkipped as skip:
+        scope.report_skip(head_sha, skip)
 
-    if not files:
-        print("No files changed")
-        return
 
-    filenames = filenames_only(files)
+def review_pr(pr_number, head_sha, shadow, skip_logistics):
+    pr, snapshot, files, documents = scope.load_review_scope(
+        gh, REPO, pr_number, head_sha, "ep", base=scope.expected_base(),
+        preflight=scope.expected_preflight(),
+    )
+    head_repo = (pr["head"].get("repo") or {}).get("full_name")
+    if head_repo is not None and (not isinstance(head_repo, str)
+                                  or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", head_repo)):
+        raise scope.ReviewSkipped("GitHub returned an invalid PR head repository")
+    filenames = [file["filename"] for file in files
+                 if file["status"] not in {"removed", "unchanged"}]
+    skills = detect_skills(documents.values())
+    print(f"Detected: {', '.join(name for name, _ in skills)} "
+          f"(from {json.dumps(list(documents.values()))})")
 
-    skills = detect_skills(filenames)
-    if not skills:
-        print("No reviewable docs found in changed files — skipping")
-        return
+    def ensure_current():
+        scope.require_current(gh, REPO, pr_number, snapshot)
 
-    print(f"Detected: {', '.join(s[0] for s in skills)} "
-          f"(from {', '.join(f for f in filenames if f.lower().endswith('.md'))})")
+    if os.environ.get("REVIEW_COMMENT_ID"):
+        ensure_current()
+        scope.acknowledge_comment(gh, REPO)
 
     logistics_verdict = ep_classify.classify_logistics_only(files)
     if skip_logistics:
@@ -236,29 +210,20 @@ def main():
         print(f"Logistics classification: {logistics_verdict} "
               "(EP_REVIEW_SKIP_LOGISTICS is off — full review still runs)")
 
-    pr_raw = gh(["pr", "view", str(pr_number), "--repo", REPO,
-                  "--json", "number,title,body,author,labels,headRefOid"])
-    if not pr_raw.strip():
-        print("Could not fetch PR details", file=sys.stderr)
-        sys.exit(1)
-    pr = json.loads(pr_raw)
-
-    live_sha = pr.get("headRefOid", "")
-    if head_sha and live_sha and live_sha != head_sha:
-        print(f"Stale run: PR head moved from {head_sha[:8]} to {live_sha[:8]} — aborting")
-        return
-
     hooks = EPHooks(
         repo=REPO,
         skills_path=SKILLS_PATH,
         shadow=shadow,
         bot_login="github-actions[bot]",
         reviewed_label="rfe-creator-auto-reviewed",
+        ensure_current=ensure_current,
+        head_repo=head_repo,
     )
 
     ticket_base = build_ticket_base(pr, head_sha, pr_number, filenames)
 
     for skill_name, skill_path in skills:
+        ensure_current()
         ticket_key = f"EP-{pr_number}"
 
         # Same-SHA dedup for both paths. The full-review path runs this again as
@@ -297,7 +262,10 @@ def main():
         print(f"\nRunning {skill_name}...")
         try:
             run_review(hooks, skill_name, skill_path, ticket_key, ticket_base, work_dir)
+        except scope.ReviewSkipped:
+            raise
         except Exception as e:
+            ensure_current()
             print(f"  [{skill_name}] failed: {e}", file=sys.stderr)
             import traceback
             traceback.print_exc()

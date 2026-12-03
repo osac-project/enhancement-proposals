@@ -78,16 +78,22 @@ if path != os.environ.get("EMPTY_DOC"):
         self.assertEqual(staged.returncode, 0, staged.stderr)
         self.assert_lookup_paths(self.skills)
         self.assertIn(SHA, (self.root / "summary.md").read_text())
-        files = [{"filename": f"enhancements/OSAC-1-example/{name}"}
+        files = [{"filename": f"enhancements/OSAC-1-example/{name}",
+                  "status": "added", "changes": 1}
                  for name in ("prd.md", "design.md")]
+        pr = {"head": {"sha": SHA}, "base": {"sha": "b" * 40, "ref": "main"},
+              "changed_files": len(files)}
+
+        def gh(args):
+            return json.dumps([files] if "--paginate" in args else pr)
+
         previous = Path.cwd()
         self.addCleanup(os.chdir, previous)
         os.chdir(self.root)
         with mock.patch.dict(os.environ, {"PR_NUMBER": "1", "PR_HEAD_SHA": SHA,
                                           "EP_REVIEW_SKIP_LOGISTICS": "false"}), \
                 mock.patch.object(ep_review, "SKILLS_PATH", str(self.skills)), \
-                mock.patch.object(ep_review, "get_changed_files", return_value=files), \
-                mock.patch.object(ep_review, "gh", return_value=json.dumps({"headRefOid": SHA})), \
+                mock.patch.object(ep_review, "gh", side_effect=gh), \
                 mock.patch.object(ep_review, "EPHooks") as hooks, \
                 mock.patch.object(ep_review, "run_review") as review:
             hooks.return_value.check_pr_state.return_value = None

@@ -16,6 +16,8 @@ on:
       - '.github/scripts/testdata/**'
       - '.github/scripts/requirements.txt'
       - '.github/workflows/stale.yml'
+      - '.github/workflows/ep-review.yml'
+      - '.github/workflows/test-plan-review.yml'
       - '.github/workflows/test-ep-review.yml'
       - '.github/workflows/review-gate.yml'
       - '.github/workflows/refresh-review-gate.yml'

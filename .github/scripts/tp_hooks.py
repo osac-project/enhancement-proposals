@@ -40,7 +40,7 @@ class TestPlanHooks:
                  bot_login="github-actions[bot]",
                  scored_label="test-plan-scored",
                  workspace_path=None,
-                 ep_repo_path=None, pr_data=None):
+                 ep_repo_path=None, pr_data=None, ensure_current=None):
         self.repo = repo
         self.skills_path = skills_path
         self.shadow = shadow
@@ -49,6 +49,7 @@ class TestPlanHooks:
         self.workspace_path = workspace_path or os.environ.get("WORKSPACE_PATH", "")
         self.ep_repo_path = ep_repo_path or os.environ.get("EP_REPO_PATH", "enhancement-proposals")
         self.pr_data = pr_data or {}
+        self.ensure_current = ensure_current or (lambda: None)
         self._score_comment_cache = {}
 
     def _gh(self, args, check=False):
@@ -104,6 +105,7 @@ class TestPlanHooks:
             existing = self._score_comment_cache.pop(pr_number)
         else:
             existing = self._find_score_comment(pr_number)
+        self.ensure_current()
         return write_comment(
             self._gh,
             self.repo,
@@ -632,15 +634,15 @@ class TestPlanHooks:
         updated = self._upsert_score_comment(pr_number, comment)
         print(f"  [{ticket_key}] {'Updated' if updated else 'Posted'} scoring comment")
 
-        self._gh(["pr", "edit", pr_number, "--repo", self.repo,
-                   "--add-label", self.scored_label])
-
+        labels = [self.scored_label]
         if verdict_str == "Ready":
-            self._gh(["pr", "edit", pr_number, "--repo", self.repo,
-                       "--add-label", "test-plan-human-sign-off"])
+            labels.append("test-plan-human-sign-off")
         elif verdict_str == "Rework":
+            labels.append("test-plan-rubric-fail")
+        for label in labels:
+            self.ensure_current()
             self._gh(["pr", "edit", pr_number, "--repo", self.repo,
-                       "--add-label", "test-plan-rubric-fail"])
+                       "--add-label", label])
 
         print(f"  [{ticket_key}] Score: {total}/10 ({verdict_str})")
 
@@ -681,6 +683,7 @@ class TestPlanHooks:
         import base64
 
         content = base64.b64encode(output.read_bytes()).decode("ascii")
+        self.ensure_current()
         self._gh([
             "api", f"repos/{head_repo}/contents/{testplan_path}", "-X", "PUT",
             "-f", "message=Revise TestPlan.md based on review feedback",

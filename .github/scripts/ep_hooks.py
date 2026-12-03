@@ -12,8 +12,10 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 from comment_upsert import find_bot_comment, write_comment
+from ep_review_scope import ReviewSkipped
 
 PRD_KEYS = {"what", "why", "user_facing_focus", "right_sized", "testability"}
 DESIGN_KEYS = {"feasibility", "testability", "scope", "architecture"}
@@ -45,12 +47,15 @@ PROMPT_INJECTION_BOUNDARY = (
 class EPHooks:
     def __init__(self, repo, skills_path, shadow=False,
                  bot_login="github-actions[bot]",
-                 reviewed_label="rfe-creator-auto-reviewed"):
+                 reviewed_label="rfe-creator-auto-reviewed",
+                 ensure_current=None, head_repo=None):
         self.repo = repo
+        self.head_repo = head_repo or repo
         self.skills_path = skills_path
         self.shadow = shadow
         self.bot_login = bot_login
         self.reviewed_label = reviewed_label
+        self.ensure_current = ensure_current or (lambda: None)
 
     def _gh(self, args, check=False):
         result = subprocess.run(
@@ -91,6 +96,7 @@ class EPHooks:
         which sidesteps shell/JSON escaping of the markdown body.
         """
         comment_id = self._find_comment_id(pr_number, tag)
+        self.ensure_current()
         return write_comment(
             self._gh, self.repo, pr_number, body, comment_id,
         )
@@ -120,6 +126,8 @@ class EPHooks:
         try:
             self._upsert_comment(pr_number, tag, body)
             print(f"  [{ticket_key}] Posted status '{status}'")
+        except ReviewSkipped:
+            raise
         except Exception as e:
             print(f"  [{ticket_key}] status comment failed (ignored): {e}",
                   file=sys.stderr)
@@ -190,7 +198,10 @@ class EPHooks:
         context_dir.mkdir(parents=True, exist_ok=True)
 
         pr_number = ticket_key.replace("EP-", "")
-        diff = self._gh(["pr", "diff", pr_number, "--repo", self.repo])
+        # The PR diff endpoint is live, unlike the SHA-pinned document reads.
+        self.ensure_current()
+        diff = self._gh(["pr", "diff", pr_number, "--repo", self.repo], check=True)
+        self.ensure_current()
         (context_dir / "pr-diff.txt").write_text(diff)
 
         skill_name = ticket.get("_skill_name")
@@ -247,7 +258,7 @@ class EPHooks:
         """Read-only content fetch via the GitHub contents API. Never checks
         out or executes the PR head -- just reads a text blob by SHA."""
         encoded = self._gh([
-            "api", "--method", "GET", f"repos/{self.repo}/contents/{path}",
+            "api", "--method", "GET", f"repos/{self.head_repo}/contents/{quote(path, safe='/')}",
             "-f", f"ref={ref}", "--jq", ".content",
         ]).strip()
         if not encoded or encoded == "null":
@@ -419,6 +430,7 @@ class EPHooks:
             print(f"  [{ticket_key}] No verdict — skipping")
             return
 
+        self.ensure_current()
         ticket = kw.get("ticket") or {}
         head_sha = ticket.get("headRefOid", "")
         jira_key = ticket.get("jira_key")
@@ -517,6 +529,7 @@ class EPHooks:
         updated = self._upsert_comment(pr_number, tag, comment)
         print(f"  [{ticket_key}] {'Updated' if updated else 'Posted'} review comment")
 
+        self.ensure_current()
         self._gh(["pr", "edit", pr_number, "--repo", self.repo,
                    "--add-label", self.reviewed_label],
                   check=True)
@@ -533,6 +546,7 @@ class EPHooks:
         label so re-runs against the same SHA are still recognized as already
         handled by check_pr_state.
         """
+        self.ensure_current()
         pr_number = ticket_key.replace("EP-", "")
         head_sha = ticket.get("headRefOid", "")
         jira_key = ticket.get("jira_key")
@@ -575,6 +589,7 @@ class EPHooks:
         print(f"  [{ticket_key}] {'Updated' if updated else 'Posted'} "
               "logistics-only comment")
 
+        self.ensure_current()
         self._gh(["pr", "edit", pr_number, "--repo", self.repo,
                    "--add-label", self.reviewed_label],
                   check=True)
