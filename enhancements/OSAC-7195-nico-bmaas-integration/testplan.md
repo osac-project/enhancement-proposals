@@ -279,6 +279,8 @@ that meets the version and Flow requirements in design §7.
    actual state.
 4. In the component fixture, associate the Machine with an Instance carrying a
    different BMI UID and repeat a power request.
+5. Restore the owned Instance and change the pool selector to exclude the
+   claimed Machine. Request a power change, then delete the BMI.
 
 ##### Expected Results
 
@@ -295,6 +297,8 @@ that meets the version and Flow requirements in design §7.
 - The same Instance and BMI UID are present after each power operation. BMF
   handles the operations without launching AAP jobs.
 - An Instance with another BMI UID receives no power operation.
+- The selector change leaves the owned Machine eligible for power operations
+  and release. It excludes the Machine from new claims.
 
 ### User direction / Direct BMF inventory client
 
@@ -323,7 +327,10 @@ overlapping BMF reconciliations.
 
 - Selection, assignment, and release call NICo directly from BMF using the configured credentials; no AAP job is launched.
 - The selected Machine matches the configured pool and requested hardware type. An otherwise eligible Machine outside the pool is not selected.
-- One BMI owns the claim after competing reconciliations; repeating assignment for that BMI preserves its claim and the existing pool labels. Metadata assignment creates no NICo Instance and starts no provisioning.
+- After competing reconciliations, `osac.openshift.io/bmi-uid` contains the
+  owning BMI UID. Repeating assignment for that BMI preserves its claim and
+  the existing pool labels. Metadata assignment creates no NICo Instance and
+  starts no provisioning.
 - `UnassignHost` clears only the matching BMI claim. The original Machine becomes eligible for selection again and the pool labels remain in place.
 
 ## Required Boundary Coverage

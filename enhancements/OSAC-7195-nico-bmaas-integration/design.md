@@ -3,7 +3,7 @@ title: nico-bmaas-integration
 authors:
   - ncarboni@redhat.com
 creation-date: 2026-11-20
-last-updated: 2026-12-01
+last-updated: 2026-12-03
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7195
   - https://redhat.atlassian.net/browse/OSAC-7895
@@ -91,9 +91,9 @@ rather than excluding unrelated NICo consumers.
 
 1. `FindFreeHost` selects an available, unclaimed Machine based on the selected
    type (details in §4.1.2).
-2. `AssignHost` rechecks ownership and writes the BMI UID to the Machine's claim
-   label. BMF serializes claim updates across its active reconciliation workers
-   and saves the Machine ID in `spec.externalHostID` before launching AAP.
+2. `AssignHost` rechecks ownership on the Machine selected by the existing BMF
+   allocation flow and sets its `osac.openshift.io/bmi-uid` claim label to the
+   BMI UID.
 3. AAP verifies the claim and prepares the NICo Operating System based on the
    selected DiskImage content (details in §4.1.3). It creates the Instance on
    the claimed Machine with the BMI UID label, SSH keys, and user data.
@@ -103,15 +103,18 @@ rather than excluding unrelated NICo consumers.
 5. On deletion, BMF runs the AAP deprovisioning job. AAP deletes the owned
    Instance and waits for NICo to finish sanitizing the Machine and make it
    available.
-6. After the job succeeds, `UnassignHost` clears the BMI's claim on the Machine.
+6. After the job succeeds, `UnassignHost` clears the Machine's claim label
+   when it matches the BMI UID.
 
 AAP polls `GET /v2/org/{org}/nico/instance/{instanceId}` and completes the
 provisioning job when the Instance's `status` is `Ready`. This criterion applies
 across NICo network modes.
 
-For power operations and deprovisioning, BMF and AAP read the Machine's
-`instanceId` and verify the Instance's BMI UID. BMF also checks the Machine's
-pool labels and claim before a power operation.
+For power operations and deprovisioning, BMF and AAP read the saved Machine's
+`instanceId` and verify the Instance's BMI UID. BMF also verifies the Machine's
+claim before a power operation. The pool selector applies to new claims.
+Power and release remain available for existing allocations after a selector
+change, subject to the same ownership checks.
 
 BMF requests a reboot with `triggerReboot: true` on the tenant's Instance
 `PATCH` endpoint and polls the Instance for `Ready`.
@@ -291,8 +294,8 @@ the authorized sites.
 
 `PROVIDER_ADMIN` lets BMF request Machine power on and off and read observed
 power through the Tray API (§4.1). The NICo role is scoped to the provider org.
-BMF limits its power operations to Machines in the configured pool with an
-allocation owned by the requesting BMI.
+BMF limits power operations to Machines whose claim and attached Instance
+belong to the requesting BMI.
 
 ## 4.8 Extensibility / Future-Proofing
 
