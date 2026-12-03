@@ -24,9 +24,9 @@ OSAC deploys no log store. A Cloud Infrastructure Admin diagnosing a node or OS 
 - Tenant workload logs and all tenant-scoped access — no Tenant Admin or Tenant User query, no tenant route or tenant isolation, and no tenant namespaces inside OSAC-provisioned clusters.
 - Logs from clusters imported through OSAC-6488 — OSAC does not own their lifecycle — and VM guest OS and bare-metal OS or BMC logs.
 - Alerting and dashboards, including log-based alerts — OSAC-6984.
-- Audit logs, traces, and metrics — OSAC-63, OSAC-6978, and OSAC-6980.
+- Audit logs, including audit of log queries, traces, and metrics — OSAC-63, OSAC-6978, and OSAC-6980.
 - Must-gather and diagnostic bundles — OSAC-7262 and PDRIVE-1255.
-- Per-tenant retention, and pipeline health beyond source last-seen — OSAC-6990.
+- Per-tenant retention, and log store capacity and pipeline health beyond source last-seen — OSAC-6990.
 - Guaranteeing that a secret which matches no configured pattern never reaches storage.
 
 ## User Stories
@@ -35,7 +35,7 @@ OSAC deploys no log store. A Cloud Infrastructure Admin diagnosing a node or OS 
 
 - As a Cloud Provider Admin, I want to search the logs of every OSAC control-plane component in one place by time and label through the log query API, so that I can diagnose a cross-component incident without opening each pod's log in turn.
 - As a Cloud Provider Admin, I want to search logs from earlier in the retention window, so that I can investigate what happened before a pod restarted or its node rotated the log.
-- As a Cloud Provider Admin, I want to see when each cluster and collected source last sent a log, so that I can tell a silent collection gap from a quiet period before I conclude a component is healthy.
+- As a Cloud Provider Admin, I want to see when each cluster and collected source last sent a log, so that I can see which sources have gone quiet and how stale their logs are.
 
 ### Cloud Infrastructure Admin
 
@@ -45,5 +45,5 @@ OSAC deploys no log store. A Cloud Infrastructure Admin diagnosing a node or OS 
 
 ## Dependencies
 
-- The existing admin logins identify the two roles: OSAC Keycloak's `cloud-provider-admin` for Cloud Provider Admins, and the OpenShift OAuth group `osac-cloud-infrastructure-admins` for Cloud Infrastructure Admins.
+- Cloud Provider Admins are authorized by the fulfillment database's roles and role bindings (OSAC-3058); the log query API does not use a Keycloak realm role. Cloud Infrastructure Admins authenticate through OpenShift OAuth and the `osac-cloud-infrastructure-admins` group.
 - The OpenShift log sources of the management cluster and every OSAC-provisioned cluster — journald, container runtime logs, and control-plane component logs — must be available for collection; this feature does not add logging to those components.
