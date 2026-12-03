@@ -26,7 +26,7 @@ Feature: delegated tenant context for Cloud Provider Admins. The PRD uses named 
 | TC-FR3-04 | Check provider identity separately from VM permission | IC-1 | critical |
 | TC-FR3-05 | Disabled delegation does not fall back to ordinary access | IC-1 | critical |
 | TC-FR3-06 | Grant lookup failure denies access | IC-1 | critical |
-| TC-FR3-07 | Pin the live account ID in the selected tenant | IC-1 | critical |
+| TC-FR3-07 | Pin the support account and projects by ID | IC-1 | critical |
 | TC-FR3-08 | VM delegation does not expose the Secrets API | IC-1 | critical |
 | TC-FR4-01 | Attribute both allowed and denied reads | IC-4 | critical |
 | TC-FR4-02 | Audit publication failure does not change the API result | IC-4 | critical |
@@ -36,15 +36,53 @@ Feature: delegated tenant context for Cloud Provider Admins. The PRD uses named 
 
 ## Test Cases
 
-Common fixture: P is a verified human provider admin in `system`, with no human `User` in A or B. Set up two active managed service accounts, SA-A and SA-B, in isolated tenants A and B. Give P RBAC permission to use each account by ID. Do not create a separate approval or require a tenant admin to sign off. Bind VM List/Get to each account for its tenant; configure the delegated project scope to include vm-a or vm-b respectively, but not vm-hidden in a restricted project in A. These are setup actions by an authorized grantor, not side effects of P selecting a tenant.
+Common fixture: P signs in with a trusted provider identity, has `impersonate` through a provider binding in `system`, and has no human `User` in A or B. Explicitly set up each tenant’s recorded support account (SA-A, SA-B). A grantor authorized to delegate VM access binds List/Get to each account and grants P its use by account and project ID. P may see vm-a in A and vm-b in B, but not vm-hidden in another project in A. A second authorized user has their own provider binding and use grant. No separate tenant approval is required. Cases below override only the grants or fixtures they name.
 
-Run requests with P’s original credential, never an account secret. Use fresh grants and a separate CLI home for each case. Account-scoped use grants, a bindable least-privilege VM role and enforceable project scope are prerequisites for running the positive cases, not capabilities assumed to exist today.
+Run requests with the original human credential, never an account secret. Use fresh grants and a separate CLI home for each case. The provider capability, account-use bindings, a bindable least-privilege VM role and project enforcement are prerequisites, not capabilities assumed to exist today.
 
 **Where to implement** (existing patterns, not delegation coverage):
 
 - **API and CLI:** Extend Fulfillment’s Ginkgo integration suite. Follow [it_role_binding_authorization_test.go](https://github.com/osac-project/osac/blob/46531b8c4/fulfillment-service/it/it_role_binding_authorization_test.go) for identity setup and token/connection helpers; send assertions through the public endpoint as the test user, not the setup admin. Use `tool.NewCLIHomeDir`, `tool.LoginCLI` and `tool.RunCLI` from [it_cli_auth_test.go](https://github.com/osac-project/osac/blob/46531b8c4/fulfillment-service/it/it_cli_auth_test.go) to check stdout, stderr and exit status separately.
 - **Browser:** Follow the Playwright login and `openVmsPage` pattern in [lifecycle.vm.spec.ts](https://github.com/osac-project/osac/blob/46531b8c4/osac-ui/apps/e2e-tests/src/vmaas/lifecycle.vm.spec.ts) with P’s provider credentials. For the switch race, hold A’s List response with Playwright request routing *after* fetching it through the real proxy; release it only after B is displayed.
-- **Outages:** Exercise the real request path in an isolated component test, substituting only the failing dependency as described in TC-FR3-06 and TC-FR4-02. No shared database or Kafka outage is required.
+- **Outages:** Inject failures only in isolated component fixtures (TC-FR3-06 and TC-FR4-02). No shared database or Kafka outage is required.
+
+### Execution matrix
+
+All rows are **planned, not run**. Each profile specifies the tier, owner, working directory, command and dependencies. The suites exist; the delegation scenarios and fault fixtures are proposed.
+
+| Profile | Tier / work owner | Suite, command and prerequisites |
+|---|---|---|
+| API / CLI | Component integration · Fulfillment DEV | From `fulfillment-service`, [run the deployed suite](https://github.com/osac-project/osac/blob/26d4c2b9cc05c77bcb7c9c7ce3df9ed6cd3886a6/fulfillment-service/AGENTS.md): `make -C ../osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment`. Extend the API and CLI suites linked above on an isolated Kind deployment with real Fulfillment, gateway, identity provider and PostgreSQL. Seed VM records; no guest, infrastructure provider or UI required. Audit-view assertions additionally require healthy audit delivery and storage. |
+| DB | Component integration · Fulfillment DEV | From `fulfillment-service`: `go test ./internal/servers`. Extend the service-account and RoleBinding server suites with real PostgreSQL/testcontainers and isolated transactions; control provisioning readiness, restart and injected persisted state locally. No deployed Keycloak controller or workload provider. Requires a container runtime. |
+| RPC fault | Component integration · Fulfillment DEV | Proposed loopback gRPC/gateway fixture in `fulfillment-service/internal/auth`; from `fulfillment-service`: `go test ./internal/auth`. Use real interceptors, authorization and HTTP status translation with a test identity and deterministic store/publisher doubles. Fail one lookup at a time; no deployed IdP, database or broker. |
+| Audit fault | Component integration · Fulfillment DEV | Extend `internal/servers/event_publisher_test.go`; from `fulfillment-service`: `go test ./internal/servers`. Use an in-process RPC server, real nonblocking enqueue and drop counter; pause the consumer, stub broker delivery and keep authorization healthy. No broker outage. |
+| Browser | E2E · UI QE (deferred) | From `osac-ui`, use the [Playwright harness](https://github.com/osac-project/osac/blob/26d4c2b9cc05c77bcb7c9c7ce3df9ed6cd3886a6/osac-ui/apps/e2e-tests/README.md). Proposed command after registering the new spec/project: `pnpm --filter @osac/playwright exec playwright test --project=delegated-tenant`. Requires Chromium, deployed UI, proxy, IdP, Fulfillment and two populated tenants. Delay a real response only for the race case. |
+
+| Case | Profile | Boundary to verify |
+|---|---|---|
+| TC-FR1-01 | API | Public gRPC and REST return the same scoped items and total. |
+| TC-FR1-02 | CLI | Per-invocation selection, stderr, structured stdout and saved defaults. |
+| TC-FR1-03 | API | Ordinary endpoint remains compatible. |
+| TC-FR2-01 | API | Last account VM binding revoked; other tenant unaffected. |
+| TC-FR2-02 | API | A remaining sufficient role binding still authorizes. |
+| TC-FR2-03 | CLI / API | Configure once, add a second human, revoke and restore one human’s grant. |
+| TC-FR2-04 | API | Tenant/provider grant administration, assignment ceiling and use-grant visibility. |
+| TC-FR2-05 | API / DB | Public admission and private validation after applying update masks. |
+| TC-FR2-06 | API / DB | Union for one support account; conflicting injected grants fail closed. |
+| TC-FR2-07 | API / DB | Explicit setup and real provisioning; isolated rollback, concurrent create, lost reply and restart. |
+| TC-FR3-01 | API | Direct Get does not reveal out-of-scope IDs. |
+| TC-FR3-02 | API | Provider staffing and ordinary VM permissions cannot replace scoped use. |
+| TC-FR3-03 | API | Missing or conflicting selectors rejected at transport ingress. |
+| TC-FR3-04 | API | Provider identity, explicit capability, live revocation and permission previews. |
+| TC-FR3-05 | CLI / API | Disabled listener/route never falls back to ordinary access. |
+| TC-FR3-06 | RPC fault | Each authorization dependency outage yields 503, not data. |
+| TC-FR3-07 | API | Account or project replacement must not inherit a grant by name. |
+| TC-FR3-08 | API | VM List does not expose Get or Secrets. |
+| TC-FR4-01 | API | Real provider and tenant audit queries, filters and counts. |
+| TC-FR4-02 | Audit fault | Publisher failure preserves allowed and denied RPC outcomes. |
+| TC-FR5-01 | Browser | Late result from the old tenant is discarded. |
+| TC-FR5-02 | Browser | Switching tenant refreshes permission previews. |
+| TC-FR5-03 | CLI / API | CLI preview and direct Get use the selected tenant. |
 
 ### FR-1: Choose tenant
 
@@ -114,8 +152,12 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 |---|---|---|
 | IC-5 | critical | automated |
 
-**Steps:** A tenant admin grants P use of SA-A (List only), not grant administration. As P, try to grant use to a second identity, widen P’s scope and bind VM Get to SA-A. As a binding reader without grant administration, Get the use binding and List filtered by its subject. As a grantor authorized for Blue only, try to add a second project outside that authority. Finally, an authorized provider grantor deletes the grant without tenant sign-off.
-**Expected:** Unauthorized writes return PermissionDenied without changing either binding. The reader receives no use-grant details or matching count. The authorized creation and deletion succeed. P’s next delegated List in A is denied.
+**Steps:**
+1. A tenant grantor grants P use of SA-A (List only) and grants use to a provider user with no grant-management role. As that user on the management API, try to grant use to someone else, widen the project scope, revoke P’s grant or bind VM Get to SA-A.
+2. As a binding reader without grant administration, Get the use binding and List filtered by its subject. As a caller with `RoleBindings.Create` but no authority to delegate VM List in Blue, try to grant use there. As a grantor authorized only for Blue, try to extend the grant to another project.
+3. An authorized provider grantor deletes P’s use grant without tenant sign-off. Repeat delegated List as P.
+
+**Expected:** Unauthorized writes return PermissionDenied without changing the grants. The reader receives no use-grant details or matching count. Both authorized grantors succeed. P’s next delegated List in A is denied.
 
 #### TC-FR2-05: Validate account-use bindings before storing them
 
@@ -123,7 +165,7 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 |---|---|---|
 | IC-5 | critical | automated |
 
-**Steps:** As an authorized grantor, exercise public Create and private candidate validation with an untrusted issuer, missing subject, inactive account, or empty, wildcard, unknown or other-tenant project scope. On a valid use binding, send a masked Update adding `spec.role` or changing the account ID. Finally replace only the project list with another authorized project in A.
+**Steps:** Exercise public Create and private validation with an untrusted issuer, missing subject, inactive account, ordinary automation account, or empty, wildcard, unknown or other-tenant project scope. Try name-only references. On a valid use binding, send a masked Update adding `spec.role` or changing `serviceAccount.id`. Finally replace only `projects` with a reference by ID to another authorized project in A.
 **Expected:** Invalid candidates return InvalidArgument and leave no new or altered grant. The valid Update changes only the project list; the next delegated List sees only the new project. No ordinary VM permission or Keycloak role is assigned to P.
 
 #### TC-FR2-06: Combine projects for one account without choosing between accounts
@@ -132,8 +174,8 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 |---|---|---|
 | IC-5 | critical | automated |
 
-**Steps:** Give P two use bindings for SA-A: Blue, and Blue plus Red. Both projects contain a VM. List, delete the second binding and List again. Then add a grant for a different active account in A that also has VM List; repeat List with the same login.
-**Expected:** P initially sees both projects, then only Blue. With two eligible accounts the request returns PermissionDenied and no data; Fulfillment does not choose one.
+**Steps:** Give P two use bindings for SA-A: Blue, and Blue plus Red. Both projects contain a VM. List, delete the second binding and List again. Give a separate automation account VM Get and try Get as P with only List on SA-A. In an isolated store fixture, inject a conflicting use grant for that automation account (normal writes reject it). Repeat List with both account IDs present and again with only the wrong ID.
+**Expected:** P initially sees both projects, then only Blue. The automation role never gives P Get. Both inconsistent store states deny List without returning data; Fulfillment neither selects an arbitrary account nor substitutes the automation account for the recorded support account.
 
 #### TC-FR2-07: Create one support account on explicit setup without granting access
 
@@ -184,8 +226,12 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 |---|---|---|
 | IC-1 | critical | automated |
 
-**Steps:** Call delegated VM List as a different provider admin who has no grant to use SA-A, then as a Tenant Admin who can list VMs in A but lacks the trusted provider identity. Neither may use P’s grant, even when sending P’s name or SA-A’s ID in request metadata. Inspect audit results with a healthy publisher.
-**Expected:** Both calls return PermissionDenied/403 with no VM data. The Tenant Admin’s call is not attributed to a Cloud Provider Admin.
+**Steps:**
+1. With SA-A’s VM List role unchanged, try List as a provider user with only a Blue use grant, then as a provider admin with only `impersonate`. Try a tenant-local role or an ordinary RPC wildcard instead of the explicit provider grant. Send P’s name or SA-A’s ID in metadata; neither substitutes for the caller’s identity.
+2. Confirm P can List in A and B with both grants. Remove P’s last provider binding granting `impersonate`. Without renewing the login or deleting either use grant, repeat both Lists and the List access review in A. Have the other authorized user list A as a control. Restore P’s provider binding and repeat P’s calls.
+3. Try as a Tenant Admin with ordinary VM List but no trusted provider identity. Inspect the audit result with a healthy publisher.
+
+**Expected:** Neither permission alone, a tenant-local binding nor an RPC wildcard authorizes impersonation. With both grants and a VM role, P sees only the permitted VMs. On revocation both Lists immediately return PermissionDenied/403, the review reports false, and the other authorized provider user still succeeds. Restoring the provider binding restores P’s scoped access. The Tenant Admin receives no data and is not attributed to a Cloud Provider Admin.
 
 #### TC-FR3-05: Disabled delegation does not fall back to ordinary access
 
@@ -202,17 +248,20 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 |---|---|---|
 | IC-1 | critical | automated |
 
-**Steps:** List VMs in A as P. In a test-local server, inject a grant store following the `stubStore.err` pattern in [resolver_test.go](https://github.com/osac-project/osac/blob/46531b8c4/fulfillment-service/internal/authz/resolver_test.go). After the successful List, have it return a lookup error. Repeat with account-use grant resolution unavailable instead. Keep the credential, VM handler and audit publisher healthy. Repeat List through the delegated RPC and its REST mapping; follow the interceptor construction pattern in [grpc_authz_interceptor_test.go](https://github.com/osac-project/osac/blob/46531b8c4/fulfillment-service/internal/auth/grpc_authz_interceptor_test.go).
+**Steps:** List VMs in A as P. In a test-local server, inject a grant store following the `stubStore.err` pattern in [resolver_test.go](https://github.com/osac-project/osac/blob/46531b8c4/fulfillment-service/internal/authz/resolver_test.go). After a successful control List, make the provider permission lookup, the tenant account-use lookup and the account’s VM grant lookup fail one at a time. Keep the credential, VM handler and audit publisher healthy. Repeat List through the delegated RPC and its REST mapping; follow the interceptor construction pattern in [grpc_authz_interceptor_test.go](https://github.com/osac-project/osac/blob/46531b8c4/fulfillment-service/internal/auth/grpc_authz_interceptor_test.go).
 **Expected:** The healthy call returns vm-a. Each store failure returns Unavailable (HTTP 503) and no VM data. No request is retried on the ordinary endpoint.
 
-#### TC-FR3-07: Pin the live account ID in the selected tenant
+#### TC-FR3-07: Pin the support account and projects by ID
 
 | Interface Change | Priority | Automation |
 |---|---|---|
 | IC-1 | critical | automated |
 
-**Steps:** List A as P. Delete SA-A, then provision another account with the same name and a VM-reader binding in A; do not change P’s original use grant. Repeat the read during deletion and after recreation. Attempt to grant use of SA-B under tenant A.
-**Expected:** The initial read returns vm-a. Both later reads deny access without returning VM data. The cross-tenant grant is rejected. A grant for the replacement account ID is required to restore A access.
+**Steps:**
+1. List A as P. Delete SA-A; give a new ordinary account of the same name VM List. Retry during deletion and after recreation without changing P’s grant. Try granting use of the ordinary account, then of SA-B, in A. Remove the same-name fixture, run explicit setup again, and bind VM List to the new support account. Retry before and after granting P use of its new ID.
+2. In a fresh fixture, replace Blue (P’s only granted project in A) with a new project of the same name and put a VM in it. Retry List and Get with the old grant, then explicitly update the grant to the new project ID and retry.
+
+**Expected:** The initial read returns vm-a. Neither account replacement nor a cross-tenant account permits access; both attempted grants are rejected. Access resumes only after explicit setup and a grant for the new support account ID. The replacement project is invisible until explicitly granted by its new ID.
 
 #### TC-FR3-08: VM delegation does not expose the Secrets API
 
@@ -233,7 +282,7 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 
 **Steps:**
 1. With healthy audit delivery, perform an allowed delegated VM List in A and a denied VM Get in B as P. In B, P may use SA-B but SA-B lacks Get. Have a second verified provider admin whose actor tenant is A list A using their own grant for SA-A, then attempt a call with an unverified target selector.
-2. Query `AuditRecords.List` as Tenant Admin A, Tenant Admin B and a reader with platform audit permission. Poll by request ID for up to 30 seconds in the healthy fixture; report missing entries on timeout. Inspect API responses, not just UI labels. The timeout is a test bound, not a delivery guarantee.
+2. Make an ordinary VM List as an automation account with its own VM role and no delegation. Query `AuditRecords.List` as Tenant Admin A, Tenant Admin B and a reader with platform audit permission. Poll by request ID for up to 30 seconds in the healthy fixture; report missing delegated entries on timeout. Inspect API responses, not just UI labels. The timeout is a test bound, not a delivery guarantee.
 
 **Expected:**
 
@@ -243,7 +292,7 @@ Run requests with P’s original credential, never an account secret. Use fresh 
 | Tenant Admin B | B’s denied VM Get with the same generic label; no individual identity. |
 | Authorized provider auditor | Each completion identifies the human, method and outcome. For verified targets, it also identifies the tenant and resolved account: the two A reads show different humans using SA-A, and the B denial shows P using SA-B. Only these verified-target records share a request ID with a tenant entry. The unverified-target attempt has a provider record only, with no verified target or effective account. |
 
-Neither tenant can read the other’s entry or recover either actor’s identity by request ID, actor filter or result count, even for the admin whose actor tenant is A. No tenant entry is created from the unverified selector.
+Neither tenant can read the other’s entry or recover either actor’s identity by request ID, actor filter or result count, even for the admin whose actor tenant is A. No tenant entry is created from the unverified selector, and the ordinary automation request produces no “Cloud Provider Admin” entry.
 
 #### TC-FR4-02: Audit publication failure does not change the API result
 
@@ -287,7 +336,7 @@ Neither tenant can read the other’s entry or recover either actor’s identity
 
 ### Requirement Coverage Gaps
 
-The documentation deliverable needs maintainer review of both account-use and VM-role grant/revoke instructions and API, CLI and UI examples. The first VM List/Get slice does not establish mutation or stream coverage. For any mutation later admitted, verify its RPC outcome and tenant visibility under healthy audit delivery; do not require atomic audit delivery. Setup tests require RBAC support for account-scoped use grants and enforcement of assignment ceilings. VM read cases require live, least-privilege service-account grants and project scoping; human authorization under OSAC-6936 alone is insufficient. The audit case checks the OSAC-7125 tenant entry through the public API; it does not prescribe how the provider label is stored.
+The documentation deliverable needs maintainer review of the provider permission, the two tenant grants and API/CLI usage. UI documentation and browser cases follow the UI implementation. The VM List/Get slice does not establish mutation or stream coverage. Setup and read cases depend on the provider capability, support-account mapping, assignment ceilings and project-scoped grants. The audit case checks the tenant-visible result, not the storage representation.
 
 ### Interface Change Coverage Gaps
 
