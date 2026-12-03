@@ -233,10 +233,12 @@ tenant org and `PROVIDER_ADMIN` in the org that owns the Machines (§4.7).
 
 - Add `SOURCE_TYPE_HTTP_URL` to `DiskImage.spec.source_type` (`http-url` in the
   CLI) and an immutable SHA-256 digest field. On DiskImage creation with this
-  source type, Fulfillment requires a valid HTTP(S) URL in `source_ref` and a
-  digest of 64 hex characters.
-- Fulfillment checks source compatibility when creating an instance. A
-  NICo-backed BareMetalInstance requires a `SOURCE_TYPE_HTTP_URL` DiskImage.
+  source type, Fulfillment Service requires a valid HTTP(S) URL in `source_ref`
+  and a digest of 64 hex characters.
+- BMF checks the resolved DiskImage against its configured backend before
+  launching provisioning. A NICo-backed BareMetalInstance requires a
+  `SOURCE_TYPE_HTTP_URL` DiskImage. BMF reports an incompatible image through
+  the BMI's provisioning status.
 - When an `http-url` DiskImage is used for provisioning a BareMetalInstance,
   Fulfillment Service sets `imageURL` from `DiskImage.spec.source_ref` and
   `imageChecksum` from the SHA-256 digest in the BareMetalInstance's
