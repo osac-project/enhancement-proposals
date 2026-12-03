@@ -3,13 +3,14 @@
 ## Overview
 
 - **Feature:** OSAC-4291 — CUDN EVPN K8s Manager Phase 1 Networking: VM-to-Fabric Bridging
-- **Total test cases:** 17
+- **Total test cases:** 18
 - **Requirements covered:** 9 of 9 (R1-R9)
 - **Interface changes covered:** IC-1, IC-2, IC-3, IC-5, IC-6; no case has IC-4
 - **Additional operational tests:** 2 deletion lifecycle tests
 - **Lab suite:** `tests/e2e/networking/vmaas/test_vmaas_networking.py` is one ordered module; the job stops it at the first failed test (`pytest -x`), so later tests of the module do not run after a failure and fixture finalizers clean up. The job then runs the ExternalIP and NATGateway billing files as a second pytest run. It keeps `test_00` to `test_03` (connectivity and isolation), `test_04` to `test_08` (cluster DNS, SecurityGroup enforcement, cross-tenant isolation), `test_09` to `test_13` (NAT egress and ExternalIP ingress) and `test_14` (one teardown test). Every kept test decides the job; none is non-gating. The ExternalIP pool check is a fixture check, so it fails the first test that needs the pool. Removed E2E requirements, not covered by an equal E2E check: node service isolation from a tenant VM, the SecurityGroup ICMP capability gate (see TC-ICMP-01) and second-tenant automatic ExternalIP ingress and garbage collection. The `external_ip/` and `references/` directories were removed. The second run covers `test_external_ip_billing.py`, `test_external_ip_reattach_billing.py` and `test_nat_gateway_billing.py`.
 - **Outside R1-R9:** TC-ICMP-01 (SecurityGroup ICMP capability gate) traces to contract FR-13 and IC-1, not to a requirement of this PRD; it is counted in the total
 - **Added for policy ownership:** TC-R3-02 (VirtualNetwork baseline deny and SecurityGroup binding) is counted in the total
+- **Added for additional interfaces:** TC-R3-03 (the VirtualNetwork namespace shared with the additional-role manager) is counted in the total; everything else about additional interfaces is in the [additional-role manager's test plan](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/testplan.md)
 
 TC IDs use `TC-R<requirement>-<sequence>` for R1–R9. `TC-DELETE-*` and `TC-ICMP-*` are retained operational/contract IDs so existing references remain valid. Automation describes the intended execution method, not evidence that the complete case already passes.
 
@@ -35,6 +36,7 @@ Source references below are relative to the `osac-project/osac` checkout, not th
 | TC-R2-02 | Unit + Envtest / [DEV] | O `internal/networktask/result_test.go`, `vni_test.go`, controller networking fixtures | Existing runner; invalid output and deleting-holder cases require their listed assertions. |
 | TC-R3-01 | Unit + component integration / [DEV] | K `targets/cudn_evpn/tasks/baseline.yml`, `cases_hub_states.yaml`; `osac-aap/tests/unit/test_cudn_evpn_role.py` for planner checks | Existing target; injected readiness proves role handling, not OVN provisioning. |
 | TC-R3-02 | Component integration / [DEV] | K `baseline.yml` namespace, baseline and SecurityGroup fixtures | Existing rule-update/binding target; no VM traffic. |
+| TC-R3-03 | Component integration / [DEV] | K `baseline.yml` namespace fixtures, extended with a foreign namespace label and a MultiNetworkPolicy fixture CRD and object | Proposed assertions; the existing target must be extended. No additional-role manager role runs here. |
 | TC-R4-01 | E2E / [QE] | M; related automation: `tests/e2e/networking/stretched/test_shared_subnet_bmi_compute_instance.py` | Manual full case proposed; not covered by L. |
 | TC-R4-02 | E2E / [QE] | M with both Subnets and both physical hosts | Manual case proposed; cross-Subnet traffic is not covered by L. |
 | TC-R5-01 | Component integration + Envtest / [DEV] | K owner/sibling Subnet CR fixtures and `cases_hub_states.yaml`; O `internal/controller/computeinstance_networking_test.go` and feedback fixtures | Proposed assertions for the dedicated public failure reason, live/deleting/absent owner lookup, read errors, and post-delete claim; runtime execution remains required. |
@@ -252,7 +254,13 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 
 ### R4: VM-to-fabric connectivity (L2 same-subnet and L3 cross-subnet scenarios)
 
-#### TC-R4-01: L2 same-subnet VM to bare-metal connectivity
+#### TC-R3-03: Objects of the additional-role manager in the VirtualNetwork namespace are left alone
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-5 | high | automated |
+
+##### TC-R4-01: L2 same-subnet VM to bare-metal connectivity
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
@@ -608,11 +616,11 @@ Traces to contract FR-13 and [TC-CAP-03](/enhancements/OSAC-1433-network-manager
 | Priority | Cases |
 |---|---:|
 | critical | 5 |
-| high | 9 |
+| high | 10 |
 | medium | 2 |
 | low | 1 |
-| Total | 17 |
+| Total | 18 |
 
-Planned automation: 9 automated cases and 8 manual cases. Runtime execution for this revision: not run. All R1–R9 requirements map to planned cases; this is not a passing coverage claim. No case exercises IC-4.
+Planned automation: 10 automated cases and 8 manual cases. Runtime execution for this revision: not run. All R1–R9 requirements map to planned cases; this is not a passing coverage claim. No case exercises IC-4.
 
 TC-R5-01 specifies the dedicated public failure reason and the required direct owner-Subnet lookup, including the deletion window and orphan refusal. Its extended fixtures and assertions must be implemented and executed; this document does not claim existing runtime coverage. Physical leases, cross-Subnet traffic, gateway-MAC behavior and full lifecycle acceptance require lane M. The VM-only lane L and fake-backed lane N are not substitutes. Deployed networking evidence is owned by [QE] under [OSAC-4291](https://redhat.atlassian.net/browse/OSAC-4291) and [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843); new [DEV] assertions and implementation gaps remain under OSAC-4291 until assigned a dedicated task. A stale-VRF recovery check that cannot reproduce its precondition is recorded as not exercised.

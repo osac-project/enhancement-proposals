@@ -3,7 +3,7 @@ title: unified-networking-ux
 authors:
   - dmanor@redhat.com
 creation-date: 2026-11-08
-last-updated: 2026-11-17
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1433
   - https://redhat.atlassian.net/browse/OSAC-7279
@@ -27,7 +27,8 @@ workloads their external IPs are attached to. The provider admin manages the
 shared external IP pools and views the network class.
 
 The screenshots come from a mock-data prototype of this design. Names,
-addresses and tenants in them are examples.
+addresses and tenants in them are examples. They predate the interface role
+of a virtual network (sections 2 and 3) and do not show it.
 
 Requirements: [prd.md](prd.md) (FR-11). Backend design: [design.md](design.md).
 For components, routes, hooks, failure handling and tests, see
@@ -101,6 +102,22 @@ For components, routes, hooks, failure handling and tests, see
   Address fields in forms say "Reachable where your provider routes it."
 - **Only the API's own edits.** Except for security group rules, there are no
   edit forms. Any other change is delete and recreate.
+- **Interface role where the deployment offers it.** A virtual network is for
+  primary interfaces or for the additional interfaces of virtual machines
+  (PRD FR-12). Every network shows its interface role, in the list and on its
+  page. The choice appears on **Create virtual network** only where the
+  deployment offers additional interfaces (PRD FR-13); elsewhere the form is
+  unchanged and every network is for primary interfaces. Additional
+  interfaces are added when a virtual machine is created, and the virtual
+  machine's page shows each interface's address; see the
+  [VMaaS UX design](/enhancements/OSAC-1435-vmaas-networking/ux-design.md).
+  On the virtual machine create form, the primary network's virtual network
+  picker offers only networks created for primary interfaces. The
+  **Additional interfaces** list is shown only in a deployment that offers
+  additional interfaces, and not when the catalog item locks
+  `network_attachments`. A subnet of a network for additional interfaces
+  has automatic or static addressing (PRD FR-12); on a static one the
+  virtual machine form asks for each interface's address.
 
 ---
 
@@ -125,12 +142,19 @@ stays active on its details and create pages.
 state, size, children and outbound address.
 
 **Explanation.** A view switcher toggles between cards (section 1) and a
-table. Each network shows its name with a badge, status, IPv4 CIDR, subnet and
+table. Each network shows its name with a badge, status, IPv4 CIDR, interface
+role (**Primary** or **Additional**; PRD FR-12), subnet and
 security group counts, its NAT gateway on one line (`name (address)`, or a
 dash), and its project. A card shows **Created** in its footer, as the other
 resource cards do. Filters cover state, project and name. **Create virtual
 network** opens a page that asks for project, name and IPv4 CIDR, and then
-opens the new network.
+opens the new network. Where the deployment offers additional interfaces
+(PRD FR-13), the page also asks for the **Interface role**: **Primary**,
+which is selected ("For the primary interface of virtual machines, bare-metal
+servers and clusters."), or **Additional** ("For the additional interfaces of
+virtual machines. Gives an address only, with no default route, NAT gateway
+or external IP."). The help text says "The role cannot be changed later."
+(PRD FR-12).
 
 <img src="assets/02-virtual-networks-table.png" alt="Virtual networks table view" width="720" />
 
@@ -143,7 +167,7 @@ in context.
 
 **Explanation.** The page has the tabs **Overview**, **Subnets** and
 **Security groups**, and the selected tab is in the URL. **Overview** lists
-the IPv4 CIDR, project, NAT gateway and creation time. When the network still has subnets, security groups, a NAT
+the IPv4 CIDR, interface role (PRD FR-12), project, NAT gateway and creation time. When the network still has subnets, security groups, a NAT
 gateway or fabric domains, **Delete virtual network** is disabled, and its
 tooltip names them: "Delete its dependents first: subnets (2), security
 groups (2), NAT gateway app-nat." While the network is not Ready, each tab
@@ -162,7 +186,10 @@ stays allocated. Delete is disabled with the reason for a default NAT gateway
 and while a cluster on the network uses it. Without one, the row shows a dash
 and **Create NAT gateway**, which opens the create page (section 6) for this
 network. A tenant's default network has no **Create NAT gateway**, because its
-default NAT gateway is created with the tenant.
+default NAT gateway is created with the tenant. On a network for additional
+interfaces, **Create NAT gateway** is disabled with the reason "Additional-interface
+networks have no NAT gateway.", because such a network has no outbound access
+(PRD FR-12).
 
 <img src="assets/05-virtual-network-overview-nat-gateway.png" alt="Virtual network Overview with the NAT gateway row, its status and a Delete button" width="720" />
 
@@ -180,6 +207,17 @@ page that asks for the virtual network (only Ready ones, shown as `name (CIDR)`;
 locked when opened from a network), a name, and a CIDR inside the network's
 range ("Must be inside 10.20.0.0/16.", with a free range of the network as
 the placeholder). Overlaps and out-of-range values are rejected in the form.
+In a network for additional interfaces the page also asks for **Addressing**:
+**Automatic (DHCP)** ("Each interface gets an address from the network.")
+or **Static** ("You set each virtual machine's address on this subnet."),
+default Automatic. Where the provider's fabric does not assign addresses
+(PRD FR-13), creating an Automatic subnet fails with a message that asks for
+Static. With Static, a
+**Routes** list takes CIDRs, with helper text "Virtual machines reach these
+networks through this subnet's gateway." A default route (`0.0.0.0/0`), a
+route overlapping the subnet itself, and more than 16 routes are rejected in
+the form. Neither choice can change later (PRD FR-12). The list adds an
+Addressing column (Automatic or Static).
 In a tenant's default network, **Create** waits until the default subnet is
 Ready. A subnet's Delete is disabled while a workload uses it.
 
@@ -239,8 +277,9 @@ and Project. The name opens the network's page; the address is
 plain text, because an external IP has no page. Delete is disabled while a
 cluster on the network uses the gateway, because clusters reach their
 management endpoints through it. **Create NAT gateway** opens one page with
-the network (only Ready networks that are not a tenant default and have no
-NAT gateway; pre-filled and locked when opened from a network), a name and an
+the network (only Ready networks for primary interfaces that are not a tenant
+default and have no NAT gateway; pre-filled and locked when opened from a
+network), a name and an
 unused external IP. Create opens the network's page; Cancel returns to where
 the user started.
 
@@ -354,8 +393,11 @@ the network managers support, and what every tenant and subnet gets.
 installer creates, in three cards. The first, across the page, shows its
 name, description and status, the fabric manager and the Kubernetes manager
 (the manager in use, with its Ansible role, or the requested one marked "not
-resolved yet"), the network type, and the capabilities (east-west Ethernet,
-and whether security groups support ICMP), in three columns with each value
+resolved yet"), the **Kubernetes manager for additional interfaces**, shown
+the same way, or "None (additional interfaces are not offered)" when none is
+requested (PRD FR-13), the network type, and the capabilities (east-west Ethernet,
+whether security groups support ICMP, and whether the fabric assigns
+addresses on networks for additional interfaces), in three columns with each value
 under its label. Below it, side by side, **Tenant defaults** shows the default
 virtual network and subnet CIDRs and one table of the default security
 group's rules with a Direction column, and **Subnet address plan** is a table

@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature:** OSAC-7305 — VMaaS Networking with Per-Tenant VM Clusters
-- **Networking test cases:** 36 (32 case IDs; parameterized rows count individually)
+- **Networking test cases:** 42 (34 case IDs; parameterized rows count individually)
 - **Placement dependency checks:** 7, owned by OSAC-977 and counted separately
 - **Interface changes covered:** 8 of 8
 
@@ -24,6 +24,7 @@ Implementation-owned cases are `[DEV]`; deployed cross-component user journeys a
 | TC-R2-04 | A networking job uses the shared credential for its target only | IC-7 | high | Contract | [DEV] |
 | TC-R2-05 | A freshly prepared cluster whose advertisement is `ConfigurationPending` is assignable | IC-1 | critical | E2E | [QE] |
 | TC-R2-07 | Concurrent readiness and registration updates preserve both conditions | IC-1 | high | component-integration | [DEV] |
+| TC-R2-08 | The additional Kubernetes Manager's prerequisites are probed only when the deployment selects it | IC-1 | high | Envtest | [DEV] |
 | TC-R3-01 | Tenant created with an assignment places its default networking and VM namespace on that cluster only | IC-2 | critical | E2E | [QE] |
 | TC-R3-02 | Two tenants assigned to different clusters each land on their own cluster | IC-2 | high | E2E | [QE] |
 | TC-R3-03 | A bare-metal-only tenant retains default networking in a mixed VMaaS and BMaaS deployment | IC-2 | critical | E2E | [QE] |
@@ -36,6 +37,7 @@ Implementation-owned cases are `[DEV]`; deployed cross-component user journeys a
 | TC-R7-04 | Deleting the VM keeps shared tenant networking; deleting the tenant removes it | IC-3 | high | E2E | [QE] |
 | TC-R7-05 | Annotation copy, `cluster.id`, and attachment namespace validation use the CR's target | IC-3 | high | Envtest | [DEV] |
 | TC-R7-06 | `cudn_evpn` splits hub reads from target applies and fails when `cluster` is absent | IC-5 | medium | Contract | [DEV] |
+| TC-R7-08 | Every attachment of a VM copies the target, and its named network is validated on the target | IC-3 | high | Envtest | [DEV] |
 | TC-R8-01 | Pool-allocated external access works for a VM on its assigned cluster | — | high | E2E | [QE] |
 | TC-R9-01 | Two tenants on the same cluster cannot reach each other's networks | IC-5 | critical | E2E | [QE] |
 | TC-R9-02 | Cross-tenant Subnet and SecurityGroup references are rejected | IC-5 | high | E2E | [QE] |
@@ -142,6 +144,7 @@ Implementation-owned cases are `[DEV]`; deployed cross-component user journeys a
 ##### Additional Preconditions
 
 - `WorkloadCluster` `vw1` registered and reachable; exactly one prerequisite is removed per row.
+- For the last four rows, the deployment's `NetworkClass` selects the additional Kubernetes Manager and `vw1` was prepared with its prerequisites.
 
 ##### Steps
 
@@ -158,6 +161,10 @@ Implementation-owned cases are `[DEV]`; deployed cross-component user journeys a
 | `clusteruserdefinednetworks.k8s.ovn.org` CRD absent | `TenantNetworkingReady=False`, reason `CUDNNotAvailable`, message contains `clusteruserdefinednetwork` |
 | `HyperConverged Available=False` | `TenantNetworkingReady=False`, reason `VirtualizationNotAvailable`, message contains `HyperConverged` |
 | Credential revoked | `TenantNetworkingReady=False`, reason `KubeconfigRejected` or `ClusterUnreachable`, message names `vw1` and contains no token |
+| OpenPERouter CRDs absent | `TenantNetworkingReady=False`, reason `OpenPERouterNotInstalled`, message contains `vw1` and `OpenPERouter` |
+| OpenPERouter `Underlay` failed on one VM-capable node | `TenantNetworkingReady=False`, reason `UnderlayNotReady`, message contains `vw1` and the node name |
+| `nodenetworkconfigurationpolicies.nmstate.io` CRD absent | `TenantNetworkingReady=False`, reason `NMStateNotInstalled`, message contains `vw1` and `NMState` |
+| `useMultiNetworkPolicy` set to `false` in the cluster network configuration | `TenantNetworkingReady=False`, reason `MultiNetworkPolicyNotEnabled`, message contains `MultiNetworkPolicy` |
 
 Use these rows and the first-CUDN case in TC-R2-05 as the shared readiness
 fixtures for the probe and the applicable task-time checks in TC-R7-06. A
@@ -205,6 +212,23 @@ failed check.
 **Steps:** 1. Drive overlapping condition writes as the registration and networking writers → 2. Read back the cluster after both writes complete → 3. Invoke the networking write as an authenticated non-operator identity → 4. Send an invalid readiness observation as the operator
 
 **Expected:** Both new condition values persist, along with all other status fields and spec. Step 3 returns `PermissionDenied`; step 4 returns `InvalidArgument`. Neither changes the record, and the networking write cannot update `Available`.
+
+### R-3: The Cloud Provider Admin assigns one registered cluster per tenant at creation, and all of that tenant's VMs run there
+
+##### Shared Preconditions
+
+- `main` running OSAC with provider networking enabled.
+- Two prepared `WorkloadCluster` records: `vw1` and `vw2`.
+
+#### TC-R2-08: The additional Kubernetes Manager's prerequisites are probed only when the deployment selects it
+
+| Interface Change | Priority | Tier | Owner | Automation |
+|-----------------|----------|------|-------|------------|
+| IC-1 | high | Envtest | [DEV] | automated |
+
+**Steps:** 1. Provide registered and reachable `vw1` whose `cudn_evpn` prerequisites pass and whose additional prerequisites are absent, with a `NetworkClass` that records no additional Kubernetes Manager → 2. Run the probe → 3. Use a `NetworkClass` that records `status.networkManagers.additionalKubernetes` and run the probe → 4. Add the prerequisites to the target fixture one at a time in checklist order (the OpenPERouter API, an `Underlay` with a healthy `RouterNodeConfigurationStatus` on every VM-capable node, the NMState API, MultiNetworkPolicy), running the probe after each
+
+**Expected:** Step 2 reports `TenantNetworkingReady=True/PrerequisitesMet` and reads none of the additional prerequisites. Step 3 reports `False/OpenPERouterNotInstalled`. In step 4 the reason follows the checklist order (`UnderlayNotReady`, `NMStateNotInstalled`, `MultiNetworkPolicyNotEnabled`), and the condition becomes `True/PrerequisitesMet` only after the last.
 
 ### R-3: The Cloud Provider Admin assigns one registered cluster per tenant at creation, and all of that tenant's VMs run there
 
@@ -420,6 +444,16 @@ before applying objects and never falls back to the job pod's cluster.
 - Tenant `t1` assigned to `vw1` with a running VM that has a tenant IPv4 address.
 - An `ExternalIPPool` with spare capacity.
 
+#### TC-R7-08: Every attachment of a VM copies the target, and its named network is validated on the target
+
+| Interface Change | Priority | Tier | Owner | Automation |
+|-----------------|----------|------|-------|------------|
+| IC-3 | high | Envtest | [DEV] | automated |
+
+**Steps:** 1. With a `ComputeInstance` annotated for `vw1` that has two `spec.networkAttachments`, reconcile it and read the created `NetworkAttachment`s and the launched Kubernetes Manager tasks → 2. Run `ParseVMAttachment` for the additional attachment with an accepted result `{namespace, network}` whose NetworkAttachmentDefinition exists only on `vw1`'s (fake) target client → 3. Run it with a `network` that exists only on the local cluster
+
+**Expected:** Both `NetworkAttachment`s carry `osac.openshift.io/vm-cluster: vw1`, and every task input has `cluster: {id: vw1}`. Step 2 reads the namespace and the NetworkAttachmentDefinition through the target cluster's reader and accepts the result. Step 3 rejects the result and never uses the local reader.
+
 #### TC-R8-01: Pool-allocated external access works for a VM on its assigned cluster
 
 | Interface Change | Priority | Tier | Owner | Automation |
@@ -634,19 +668,19 @@ migration are covered by their owning designs.
 |---|---|---|
 | Fulfillment condition upsert (IC-1, TC-R2-07) | Component integration. Proposed spec under `fulfillment-service/it/`; from the OSAC root, `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment`. | Real Fulfillment API, PostgreSQL, and authorized test writers; registration and networking observations supplied by the test. No AAP or physical provider. |
 | Target annotation policy (IC-3, TC-R4-02) | Component integration. Proposed live-admission spec under `osac-operator/test/integration/`; from `osac-operator/`, `make integration-tests` against a deployed cluster with the installer policy and test identities. | Real Kubernetes admission; no VM or fabric. A Helm render alone does not exercise denied patches. |
-| Attachment and probe behavior (IC-3/IC-1, TC-R7-05/TC-R10-02) | Envtest. Extend the networking cases in `osac-operator/internal/controller/`; run `make test` from `osac-operator/`. | Real Kubernetes API and etcd for management CRs; target client and Fulfillment status boundary controlled by fixtures. |
+| Attachment and probe behavior (IC-3/IC-1, TC-R7-05/TC-R7-08/TC-R10-02/TC-R2-08) | Envtest. Extend the networking cases in `osac-operator/internal/controller/`; run `make test` from `osac-operator/`. | Real Kubernetes API and etcd for management CRs; target client and Fulfillment status boundary controlled by fixtures. |
 | Manager reads, applies, and live precheck (IC-5, TC-R7-06) | Contract. Extend the `cudn_evpn` suite; from `osac-aap/tests/integration/`, run `uv run ansible-playbook targets/cudn_evpn/tasks/baseline.yml -e '@common_vars.yml'` after setting up its Kind fixture. Share applicable prerequisite cases with TC-R2-02 and TC-R2-05. Separate hub and target endpoints are proposed. | Real playbook and Kubernetes API; prerequisite objects/off-host failures are fixture-controlled. No live OVN, fabric, or AAP credential mediation. |
 
 ## Summary
 
 | Metric | Count |
 |--------|-------|
-| Networking test cases | 36 |
+| Networking test cases | 42 |
 | Critical | 14 |
-| High | 21 |
+| High | 27 |
 | Medium | 1 |
 | Low | 0 |
-| Automated | 36 |
+| Automated | 42 |
 | Manual | 0 |
 | Placement dependency checks (not included above) | 7 |
 | Requirements mapped | 12 / 12 |

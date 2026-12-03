@@ -3,7 +3,7 @@ title: osac-conformance-suite
 authors:
   - dmanor@redhat.com
 creation-date: 2026-10-22
-last-updated: 2026-11-22
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7068
 prd: "prd.md"
@@ -66,8 +66,8 @@ profiles -> selectors -> marked tests -> plan -> pytest outcomes -> checks -> re
 
 Terms used in this document:
 
-- **Selector:** a named marker matcher. The shipped catalog contains `generic`, `vmaas`, `bmaas`, `caas`, and `netris`; each maps to a pytest marker such as `conformance_generic`.
-- **Profile:** a named bundle of selectors. The shipped catalog contains `generic`, `vm`, `baremetal`, `cluster`, and `netris`. `generic` always applies.
+- **Selector:** a named marker matcher. The shipped catalog contains `generic`, `vmaas`, `vmaas_additional`, `bmaas`, `caas`, and `netris`; each maps to a pytest marker such as `conformance_generic`.
+- **Profile:** a named bundle of selectors. The shipped catalog contains `generic`, `vm`, `vm_additional`, `baremetal`, `cluster`, and `netris`. `generic` always applies.
 - **Test:** a pytest item that carries one or more conformance markers. Its classification is `blocking` unless it carries `conformance_informing`.
 - **Plan:** the tests selected by the union of the selected profiles' selectors, with duplicate selectors and tests removed.
 - **Run:** one execution of the runner. A run has an 8-character lowercase alphanumeric run ID.
@@ -221,6 +221,9 @@ selectors:
   - id: vmaas
     type: marker
     markers: [conformance_vmaas]
+  - id: vmaas_additional
+    type: marker
+    markers: [conformance_vmaas_additional]
   - id: bmaas
     type: marker
     markers: [conformance_bmaas]
@@ -236,6 +239,8 @@ profiles:
     selectors: [generic]
   - id: vm
     selectors: [vmaas]
+  - id: vm_additional
+    selectors: [vmaas_additional]
   - id: baremetal
     selectors: [bmaas]
   - id: cluster
@@ -245,6 +250,8 @@ profiles:
 ```
 
 A selector has an `id`, a `type` of `marker`, and a non-empty list of pytest markers. A profile has an `id` and a list of selector IDs. The loader rejects duplicate IDs, an unsupported selector type, and a profile that references an unknown selector.
+
+`vmaas_additional` selects the networking tests for VM additional interfaces, and only the profile `vm_additional` contains it. The operator selects `vm_additional` only when the provider offers VM additional interfaces; unselected, it is in neither the plan nor the report and makes no claim, as any unselected profile. Selected on a lab whose NetworkClass names no `additional_k8s_manager`, it is a networking configuration error; on a lab whose Fabric registration does not declare `vm_dhcp`, networking runs only its tests for Subnets whose addresses the tenant sets ([contract §4.11](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#411-conformance-tests)). The core ships no test with this marker and reads no registration.
 
 Selection rules:
 

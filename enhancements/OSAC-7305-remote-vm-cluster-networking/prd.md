@@ -8,8 +8,9 @@
 
 This PRD is tracked by OSAC-7307 and extends the
 [VMaaS Networking PRD](/enhancements/OSAC-1435-vmaas-networking/prd.md), which
-defines how a VM is attached to one tenant Subnet and SecurityGroup set, reports
-its address, and reaches the outside world. That PRD inherits the
+defines how a VM's primary interface and any additional interfaces are each
+attached to a tenant Subnet and its SecurityGroups, how the VM reports its
+addresses, and how it reaches the outside world. That PRD inherits the
 [Unified Networking deployment and hub support
 boundaries](/enhancements/OSAC-1433-unified-networking/prd.md); the hub boundary
 excludes VMs outside the hub, and this document is the increment that lifts that
@@ -53,7 +54,8 @@ boundary.
 - A cluster can be removed from VM hosting only when no tenant is assigned to
   it; a removed cluster is no longer available for assignment.
 - When provider networking is enabled, a VM on its tenant's assigned cluster
-  attaches to one tenant Subnet and its SecurityGroups, either selected
+  attaches its primary interface to one tenant Subnet and its SecurityGroups,
+  and each additional interface to its own, all on that cluster, either selected
   explicitly or resolved from tenant defaults, receives its tenant IPv4 address,
   and reports network readiness before it reports ready.
 - External access for those VMs with the same behavior as on the management
