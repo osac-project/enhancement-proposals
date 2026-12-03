@@ -720,8 +720,7 @@ class UpsertCommentTests(unittest.TestCase):
 
 
 class ProgressPlaceholderTests(unittest.TestCase):
-    """post_progress_placeholder()/post_failure_note() must upsert a minimal
-    comment carrying the tag but NO sha marker and NO reviewed label."""
+    """Progress and failure statuses carry the tag, with no score or label."""
 
     def _run(self, method_name, shadow):
         from pathlib import Path
@@ -741,38 +740,28 @@ class ProgressPlaceholderTests(unittest.TestCase):
             getattr(hooks, method_name)("EP-1", "prd-review")
         return captured, mock_gh
 
-    def test_placeholder_body_has_tag_no_sha_no_label(self):
+    def test_placeholder_without_snapshot_has_no_revision_or_label(self):
         captured, _ = self._run("post_progress_placeholder", shadow=False)
         self.assertIn("<!-- ep-review-bot:prd-review -->", captured["body"])
         self.assertNotIn("<!-- sha:", captured["body"])
         self.assertNotIn("label", captured)
-        self.assertIn("in progress", captured["body"].lower())
-
-    def test_failure_note_body_has_tag_no_sha_no_label(self):
-        captured, _ = self._run("post_failure_note", shadow=False)
-        self.assertIn("<!-- ep-review-bot:prd-review -->", captured["body"])
-        self.assertNotIn("<!-- sha:", captured["body"])
-        self.assertNotIn("label", captured)
-        self.assertIn("failed", captured["body"].lower())
+        self.assertIn("**Status:** Started", captured["body"])
+        self.assertIn("Actions", captured["body"])
+        self.assertNotIn("PR head", captured["body"])
+        self.assertNotIn("base commit", captured["body"])
+        self.assertIn("<!-- ep-review-pending:", captured["body"])
 
     def test_placeholder_shadow_makes_no_gh_calls(self):
         _, mock_gh = self._run("post_progress_placeholder", shadow=True)
         mock_gh.assert_not_called()
 
-    def test_status_comment_failure_is_swallowed(self):
-        """A gh failure while publishing the progress/failure comment must not
-        propagate — the comment is cosmetic and the review must still run."""
-        from unittest.mock import patch
-
+    def test_status_comment_failure_retains_exact_attempted_body(self):
         hooks = EPHooks(repo="test/repo", skills_path="/tmp", shadow=False)
-
-        def boom(args, check=False):
-            raise RuntimeError("gh api exploded")
-
-        with patch.object(hooks, "_gh", side_effect=boom):
-            # Must not raise.
-            hooks.post_progress_placeholder("EP-1", "prd-review")
-            hooks.post_failure_note("EP-1", "prd-review")
+        with mock.patch.object(hooks, "_upsert_comment", side_effect=RuntimeError("write failed")) as upsert:
+            pending = hooks.post_progress_placeholder("EP-1", "prd-review")
+        upsert.assert_called_once()
+        self.assertEqual(pending, upsert.call_args.args[2])
+        self.assertIn("<!-- ep-review-pending:", pending)
 
 
 class FetchFileAtRefTests(unittest.TestCase):

@@ -4,46 +4,6 @@ import unittest
 import tp_review
 
 
-class FindTestplanPathTests(unittest.TestCase):
-    def test_prefers_an_added_testplan(self):
-        slug, path = tp_review.find_testplan_path([
-            {"filename": "enhancements/OSAC-1433-existing/testplan.md",
-             "status": "modified", "changes": 6},
-            {"filename": "enhancements/OSAC-7068-new/testplan.md",
-             "status": "added", "changes": 617},
-        ])
-        self.assertEqual(slug, "OSAC-7068-new")
-        self.assertEqual(path, "enhancements/OSAC-7068-new/testplan.md")
-
-    def test_prefers_the_most_changed_testplan(self):
-        slug, path = tp_review.find_testplan_path([
-            {"filename": "enhancements/OSAC-1-small/testplan.md",
-             "status": "modified", "changes": 2},
-            {"filename": "enhancements/OSAC-2-large/TestPlan.md",
-             "status": "modified", "changes": 40},
-        ])
-        self.assertEqual(slug, "OSAC-2-large")
-        self.assertEqual(path, "enhancements/OSAC-2-large/TestPlan.md")
-
-    def test_ignores_a_removed_testplan(self):
-        slug, path = tp_review.find_testplan_path([
-            {"filename": "enhancements/OSAC-1-old/testplan.md",
-             "status": "removed", "changes": 90},
-            {"filename": "enhancements/OSAC-2-new/testplan.md",
-             "status": "modified", "changes": 3},
-        ])
-        self.assertEqual(slug, "OSAC-2-new")
-
-    def test_returns_none_without_a_testplan(self):
-        self.assertEqual(tp_review.find_testplan_path([]), (None, None))
-        self.assertEqual(
-            tp_review.find_testplan_path([
-                {"filename": "enhancements/OSAC-1/design.md"},
-            ]),
-            (None, None),
-        )
-
-
 class ParseVerdictTests(unittest.TestCase):
     def test_plain_json(self):
         self.assertEqual(

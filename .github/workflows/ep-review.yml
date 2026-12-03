@@ -4,11 +4,9 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened]
     paths:
-      - '**/prd.md'
-      - '**/design.md'
-      - '**/DESIGN.md'
-      - '**/Design.md'
-      - 'enhancements/**/README.md'
+      - 'enhancements/**/[pP][rR][dD].[mM][dD]'
+      - 'enhancements/**/[dD][eE][sS][iI][gG][nN].[mM][dD]'
+      - 'enhancements/*/[rR][eE][aA][dD][mM][eE].[mM][dD]'
 
   issue_comment:
     types: [created]
@@ -25,12 +23,12 @@ jobs:
                       github.event.comment.author_association))
     runs-on: ubuntu-latest
     permissions:
-      issues: write
-      pull-requests: write
+      pull-requests: read
     outputs:
       pr_number: ${{ steps.resolve.outputs.pr_number }}
       head_sha: ${{ steps.resolve.outputs.head_sha }}
       base_ref: ${{ steps.resolve.outputs.base_ref }}
+      base_sha: ${{ steps.resolve.outputs.base_sha }}
     steps:
       - name: Validate slash command
         if: github.event_name == 'issue_comment'
@@ -45,34 +43,33 @@ jobs:
             exit 1
           fi
 
-      - name: Acknowledge comment
-        if: github.event_name == 'issue_comment'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh api repos/${{ github.repository }}/issues/comments/${{ github.event.comment.id }}/reactions \
-            -f content=eyes --silent
-
       - name: Resolve PR context
         id: resolve
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
           EVENT_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           EVENT_PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           EVENT_ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           if [[ "${{ github.event_name }}" == "pull_request_target" ]]; then
-            echo "pr_number=$EVENT_PR_NUMBER" >> "$GITHUB_OUTPUT"
-            echo "head_sha=$EVENT_PR_HEAD_SHA" >> "$GITHUB_OUTPUT"
-            echo "base_ref=$EVENT_PR_BASE_REF" >> "$GITHUB_OUTPUT"
-
+            pr_number=$EVENT_PR_NUMBER
+            head_sha=$EVENT_PR_HEAD_SHA
+            base_ref=$EVENT_PR_BASE_REF
+            base_sha=$EVENT_PR_BASE_SHA
           elif [[ "${{ github.event_name }}" == "issue_comment" ]]; then
-            PR_JSON=$(gh pr view "$EVENT_ISSUE_NUMBER" --repo "${{ github.repository }}" --json headRefOid,baseRefName)
-            echo "pr_number=$EVENT_ISSUE_NUMBER" >> "$GITHUB_OUTPUT"
-            echo "head_sha=$(echo "$PR_JSON" | jq -r .headRefOid)" >> "$GITHUB_OUTPUT"
-            echo "base_ref=$(echo "$PR_JSON" | jq -r .baseRefName)" >> "$GITHUB_OUTPUT"
+            if ! PR_JSON=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$EVENT_ISSUE_NUMBER" 2>/dev/null); then
+              echo "::error::GitHub command failed while resolving PR metadata"
+              exit 1
+            fi
+            pr_number=$EVENT_ISSUE_NUMBER
+            head_sha=$(jq -er .head.sha <<< "$PR_JSON")
+            base_ref=$(jq -er .base.ref <<< "$PR_JSON")
+            base_sha=$(jq -er .base.sha <<< "$PR_JSON")
           fi
+          printf '%s\n' "pr_number=$pr_number" "head_sha=$head_sha" \
+            "base_ref=$base_ref" "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
 
   review:
     needs: resolve-pr
@@ -85,14 +82,31 @@ jobs:
       pull-requests: write
       issues: write
 
+    env:
+      PR_NUMBER: ${{ needs.resolve-pr.outputs.pr_number }}
+      PR_HEAD_SHA: ${{ needs.resolve-pr.outputs.head_sha }}
+      PR_BASE_SHA: ${{ needs.resolve-pr.outputs.base_sha }}
+      PR_BASE_REF: ${{ needs.resolve-pr.outputs.base_ref }}
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ needs.resolve-pr.outputs.base_ref }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Check document review eligibility
+        id: review-scope
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python .github/scripts/ep_review_scope.py ep
+
       - name: Checkout OSAC AI skills
+        if: steps.review-scope.outputs.eligible == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: osac-project/osac-ai-skills
@@ -101,6 +115,7 @@ jobs:
           persist-credentials: false
 
       - name: Verify skills checkout
+        if: steps.review-scope.outputs.eligible == 'true'
         run: |
           set -euo pipefail
           skills_path="$GITHUB_WORKSPACE/osac-ai-skills"
@@ -122,14 +137,12 @@ jobs:
             fi
           done
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: '3.12'
-
       - name: Install dependencies
+        if: steps.review-scope.outputs.eligible == 'true'
         run: pip install -r .github/scripts/requirements.txt
 
       - name: Stage canonical OSAC context for skill lookups
+        if: steps.review-scope.outputs.eligible == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EP_REVIEW_SKILLS_PATH: ${{ github.workspace }}/osac-ai-skills
@@ -151,29 +164,31 @@ jobs:
           echo "$osac_sha" > "$EP_REVIEW_SKILLS_PATH/reference/osac-context-sha.txt"
 
       - name: Stage enhancement-proposals content for skill lookups
-        # Reuses the repo already checked out by the first step above (at
-        # base_ref) instead of a second, independent clone of a mutable ref.
-        # guidelines/ is the canonical PRD/design template + guide source
-        # skills/prd-review and skills/design-review resolve against.
-        # enhancements/ is design-review's calibration reference library
-        # (see review-patterns.md's "EP Reference Library"). ep_review.py
-        # excludes the current PR's own enhancement directory from this
-        # copy before running the skill, so a design/PRD update never sees
-        # its own stale pre-PR version staged as a "reference" example.
+        # The full checkout fetched upstream branch tips. Use the base
+        # branch tip for comparison data, and keep the recorded PR base in
+        # the eligibility snapshot.
+        if: steps.review-scope.outputs.eligible == 'true'
         env:
           EP_REVIEW_SKILLS_PATH: ${{ github.workspace }}/osac-ai-skills
         run: |
-          mkdir -p "$EP_REVIEW_SKILLS_PATH/enhancement-proposals"
-          cp -r guidelines "$EP_REVIEW_SKILLS_PATH/enhancement-proposals/"
-          cp -r enhancements "$EP_REVIEW_SKILLS_PATH/enhancement-proposals/"
+          set -euo pipefail
+          reference_sha="$(git rev-parse --verify "refs/remotes/origin/${PR_BASE_REF}^{commit}")"
+          reference="$EP_REVIEW_SKILLS_PATH/enhancement-proposals"
+          mkdir -p "$reference"
+          git archive "$reference_sha" guidelines enhancements | tar -x -C "$reference"
+          echo "Enhancement proposals reference commit: $reference_sha" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Set up GCP credentials
+        if: steps.review-scope.outputs.eligible == 'true'
         run: echo "$GCP_SA_KEY" | base64 -d > /tmp/gcp-sa-key.json
         env:
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
 
       - name: Run EP review
+        if: steps.review-scope.outputs.eligible == 'true'
         env:
+          REVIEW_COMMENT_ID: ${{ github.event.comment.id }}
+          REVIEW_SCOPE_SNAPSHOT: ${{ steps.review-scope.outputs.snapshot }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EP_REVIEW_SKILLS_PATH: ${{ github.workspace }}/osac-ai-skills
           GOOGLE_APPLICATION_CREDENTIALS: /tmp/gcp-sa-key.json
@@ -181,12 +196,10 @@ jobs:
           CLOUD_ML_REGION: ${{ secrets.GCP_REGION }}
           EP_REVIEW_SHADOW: ${{ vars.EP_REVIEW_SHADOW || 'true' }}
           EP_REVIEW_SKIP_LOGISTICS: ${{ vars.EP_REVIEW_SKIP_LOGISTICS || 'false' }}
-          PR_NUMBER: ${{ needs.resolve-pr.outputs.pr_number }}
-          PR_HEAD_SHA: ${{ needs.resolve-pr.outputs.head_sha }}
         run: python .github/scripts/ep_review.py
 
       - name: Upload OTEL metrics
-        if: always()
+        if: always() && steps.review-scope.outputs.eligible == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v4
         with:
           name: ep-review-otel-pr${{ needs.resolve-pr.outputs.pr_number }}-run${{ github.run_id }}

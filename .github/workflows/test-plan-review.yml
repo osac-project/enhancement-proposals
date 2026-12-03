@@ -4,8 +4,7 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened]
     paths:
-      - '**/TestPlan.md'
-      - '**/testplan.md'
+      - 'enhancements/*/[tT][eE][sS][tT][pP][lL][aA][nN].[mM][dD]'
 
   issue_comment:
     types: [created]
@@ -24,7 +23,6 @@ jobs:
                       github.event.comment.author_association))
     runs-on: ubuntu-latest
     permissions:
-      issues: write
       pull-requests: read
     outputs:
       pr_number: ${{ steps.resolve.outputs.pr_number }}
@@ -44,14 +42,6 @@ jobs:
             exit 1
           fi
 
-      - name: Acknowledge comment
-        if: github.event_name == 'issue_comment'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh api repos/${{ github.repository }}/issues/comments/${{ github.event.comment.id }}/reactions \
-            -f content=eyes --silent
-
       - name: Resolve PR context
         id: resolve
         env:
@@ -62,25 +52,25 @@ jobs:
           EVENT_ISSUE_NUMBER: ${{ github.event.issue.number }}
           COMMENT_BODY: ${{ github.event.comment.body }}
         run: |
+          mode=score
           if [[ "${{ github.event_name }}" == "pull_request_target" ]]; then
-            echo "pr_number=$EVENT_PR_NUMBER" >> "$GITHUB_OUTPUT"
-            echo "head_sha=$EVENT_PR_HEAD_SHA" >> "$GITHUB_OUTPUT"
-            echo "head_repo=$EVENT_PR_HEAD_REPO" >> "$GITHUB_OUTPUT"
-            echo "mode=score" >> "$GITHUB_OUTPUT"
-
+            pr_number=$EVENT_PR_NUMBER
+            head_sha=$EVENT_PR_HEAD_SHA
+            head_repo=$EVENT_PR_HEAD_REPO
           elif [[ "${{ github.event_name }}" == "issue_comment" ]]; then
-            PR_JSON=$(gh api "repos/${{ github.repository }}/pulls/$EVENT_ISSUE_NUMBER" \
-              --jq '{head_sha: .head.sha, head_repo: .head.repo.full_name}')
-            echo "pr_number=$EVENT_ISSUE_NUMBER" >> "$GITHUB_OUTPUT"
-            echo "head_sha=$(echo "$PR_JSON" | jq -r .head_sha)" >> "$GITHUB_OUTPUT"
-            echo "head_repo=$(echo "$PR_JSON" | jq -r .head_repo)" >> "$GITHUB_OUTPUT"
-
+            if ! PR_JSON=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$EVENT_ISSUE_NUMBER" 2>/dev/null); then
+              echo "::error::GitHub command failed while resolving PR metadata"
+              exit 1
+            fi
+            pr_number=$EVENT_ISSUE_NUMBER
+            head_sha=$(jq -er .head.sha <<< "$PR_JSON")
+            head_repo=$(jq -r '.head.repo.full_name // ""' <<< "$PR_JSON")
             if echo "$COMMENT_BODY" | grep -q '/test-plan-respond'; then
-              echo "mode=respond" >> "$GITHUB_OUTPUT"
-            else
-              echo "mode=score" >> "$GITHUB_OUTPUT"
+              mode=respond
             fi
           fi
+          printf '%s\n' "pr_number=$pr_number" "head_sha=$head_sha" \
+            "head_repo=$head_repo" "mode=$mode" >> "$GITHUB_OUTPUT"
 
   review:
     needs: resolve-pr
@@ -95,6 +85,10 @@ jobs:
       issues: write
       id-token: write
 
+    env:
+      PR_NUMBER: ${{ needs.resolve-pr.outputs.pr_number }}
+      PR_HEAD_SHA: ${{ needs.resolve-pr.outputs.head_sha }}
+
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
@@ -102,7 +96,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Check document review eligibility
+        id: review-scope
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python .github/scripts/ep_review_scope.py tp
+
       - name: Checkout OSAC AI skills
+        if: steps.review-scope.outputs.eligible == 'true'
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           repository: osac-project/osac-ai-skills
@@ -111,6 +116,7 @@ jobs:
           persist-credentials: false
 
       - name: Verify skills checkout
+        if: steps.review-scope.outputs.eligible == 'true'
         run: |
           set -euo pipefail
           skills_path="$GITHUB_WORKSPACE/osac-ai-skills"
@@ -126,16 +132,13 @@ jobs:
             echo "Resolved osac-ai-skills commit: ${skills_sha}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: '3.12'
-
       - name: Install dependencies
+        if: steps.review-scope.outputs.eligible == 'true'
         run: pip install -r .github/scripts/requirements.txt
 
       - name: Authenticate to GCP with Workload Identity Federation
         id: gcp-wif
-        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+        if: steps.review-scope.outputs.eligible == 'true' && vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3
         with:
           project_id: ${{ secrets.GCP_PROJECT }}
@@ -145,7 +148,7 @@ jobs:
           export_environment_variables: false
 
       - name: Set up GCP service account key fallback
-        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER == ''
+        if: steps.review-scope.outputs.eligible == 'true' && vars.GCP_WORKLOAD_IDENTITY_PROVIDER == ''
         run: |
           umask 077
           echo "$GCP_SA_KEY" | base64 -d > /tmp/gcp-sa-key.json
@@ -153,15 +156,17 @@ jobs:
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
 
       - name: Run test plan review
+        id: run-review
+        if: steps.review-scope.outputs.eligible == 'true'
         env:
+          REVIEW_COMMENT_ID: ${{ github.event.comment.id }}
+          REVIEW_SCOPE_SNAPSHOT: ${{ steps.review-scope.outputs.snapshot }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GOOGLE_APPLICATION_CREDENTIALS: ${{ steps.gcp-wif.outputs.credentials_file_path || '/tmp/gcp-sa-key.json' }}
           ANTHROPIC_VERTEX_PROJECT_ID: ${{ secrets.GCP_PROJECT }}
           CLOUD_ML_REGION: ${{ secrets.GCP_REGION }}
           TP_REVIEW_MODEL: ${{ vars.TP_REVIEW_MODEL || 'claude-opus-4-6' }}
           TP_SHADOW: ${{ vars.TP_SHADOW || 'true' }}
-          PR_NUMBER: ${{ needs.resolve-pr.outputs.pr_number }}
-          PR_HEAD_SHA: ${{ needs.resolve-pr.outputs.head_sha }}
           MODE: ${{ needs.resolve-pr.outputs.mode }}
           TP_REVIEW_SKILLS_PATH: ${{ github.workspace }}/osac-ai-skills
         run: python .github/scripts/tp_review.py
@@ -169,7 +174,8 @@ jobs:
       - name: Upload TestPlan response for fork PR
         id: upload-fork-response
         if: >-
-          needs.resolve-pr.outputs.mode == 'respond'
+          steps.run-review.outputs.response_snapshot != ''
+          && needs.resolve-pr.outputs.mode == 'respond'
           && needs.resolve-pr.outputs.head_repo != github.repository
           && (vars.TP_SHADOW || 'true') == 'false'
           && hashFiles('workdir-test-plan-review/testplan-output.md') != ''
@@ -179,11 +185,18 @@ jobs:
           path: workdir-test-plan-review/testplan-output.md
           retention-days: 7
 
-      - name: Link fork response on the PR
+      - name: Check fork response is current
+        id: response-scope
         if: steps.upload-fork-response.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ needs.resolve-pr.outputs.pr_number }}
+          REVIEW_RESPONSE_SNAPSHOT: ${{ steps.run-review.outputs.response_snapshot }}
+        run: python .github/scripts/ep_review_scope.py check-response
+
+      - name: Link fork response on the PR
+        if: steps.response-scope.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ARTIFACT_URL: ${{ steps.upload-fork-response.outputs.artifact-url }}
         run: |
           cat > /tmp/test-plan-response-comment.md <<EOF

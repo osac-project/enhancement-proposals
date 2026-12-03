@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from ep_review_scope import document_kind
 import tp_model
 import tp_review
 from tp_hooks import TestPlanHooks
@@ -39,19 +40,12 @@ class TestPlanWorkflowSecurityTests(unittest.TestCase):
         self.assertIn("fetch_pr_file(", source)
 
     def test_testplan_path_must_be_a_single_enhancement_file(self):
-        slug, path = tp_review.find_testplan_path([
-            {"filename": "enhancements/OSAC-12/sample/TestPlan.md"},
-            {"filename": "enhancements/OSAC-12/TestPlan.md"},
-        ])
-        self.assertEqual(slug, "OSAC-12")
-        self.assertEqual(path, "enhancements/OSAC-12/TestPlan.md")
-
-        slug, path = tp_review.find_testplan_path([
-            {"filename": "enhancements/../TestPlan.md"},
-            {"filename": "enhancements/a\\b/TestPlan.md"},
-        ])
-        self.assertIsNone(slug)
-        self.assertIsNone(path)
+        self.assertEqual(document_kind("enhancements/OSAC-12/TestPlan.md"), "test plan")
+        for path in ("enhancements/OSAC-12/sample/TestPlan.md",
+                     "enhancements/../TestPlan.md",
+                     "enhancements/a\\b/TestPlan.md"):
+            with self.subTest(path=path):
+                self.assertIsNone(document_kind(path))
 
     def test_pr_documents_are_read_from_the_exact_pr_head(self):
         pr = {
@@ -173,11 +167,7 @@ class VertexCallSecurityTests(unittest.TestCase):
                 "complete",
                 return_value=("# Revised plan\n" + "detail " * 100,
                               {"input_tokens": 100, "output_tokens": 50}),
-            ) as model, patch.object(
-                tp_review,
-                "get_pull_request",
-                return_value={"head": {"sha": "head-sha"}},
-            ):
+            ) as model:
                 tp_review.run_review(
                     hooks,
                     "test-plan-review",
@@ -228,10 +218,6 @@ class VertexCallSecurityTests(unittest.TestCase):
                 "complete",
                 return_value=(model_output,
                               {"input_tokens": 100, "output_tokens": 50}),
-            ), patch.object(
-                tp_review,
-                "get_pull_request",
-                return_value={"head": {"sha": "head-sha"}},
             ):
                 tp_review.run_review(
                     hooks,

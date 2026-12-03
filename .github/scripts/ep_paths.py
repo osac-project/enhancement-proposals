@@ -24,6 +24,11 @@ def top_level_enhancement_dir(path: str) -> str | None:
     return rest.split("/", 1)[0]
 
 
+def is_legacy_design(path: str) -> bool:
+    return (path.count("/") == 2 and bool(top_level_enhancement_dir(path))
+            and path.rsplit("/", 1)[-1].lower() == "readme.md")
+
+
 def derive_feature_key(files: list[str]) -> str | None:
     """Return the single Jira Feature key found across the canonical EP
     documents (prd.md/design.md) touched by the PR.

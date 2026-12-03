@@ -20,8 +20,8 @@ enhancements/OSAC-NNNN-feature-slug/
   Feature "StorageTier API" (OSAC-1110) lives at
   `enhancements/OSAC-1110-storage-tier-api/`.
 - **File names:** always lowercase — `prd.md` and `design.md`.
-  `README.md` is legacy-only, used by enhancements filed before the
-  PRD/design split; it is not used for new work.
+  `README.md` at the enhancement directory root is reserved for proposals
+  filed before the PRD/design split.
 
 ### `OSAC-NNNN` is not a fixed digit width
 

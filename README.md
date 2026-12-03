@@ -100,6 +100,22 @@ for full workflow details.
 
 The author of an enhancement is responsible for managing it through the review and approval process, including soliciting feedback on the pull request and in meetings, if necessary.
 
+Automated document review covers changed documents within one enhancement
+directory, with up to one PRD, one design, and one test plan. A legacy
+`README.md` counts as a design when it sits at the enhancement directory root.
+Only changed documents present at the pull request head count. If a PR spans
+multiple enhancements or changes two documents of the same kind, the Actions
+summary identifies the skipped head and conflicting paths. Request human
+review for a batch PR, or split it to get automated feedback. Earlier automated
+review comments should not be used to assess a skipped head.
+
+Freshness checks before automated comments and labels are best-effort.
+GitHub handles the metadata read and the write as separate requests, so a
+PR update can still land between them. Compare the review's head with the
+current PR head when reading automated feedback.
+For same-repository test-plan responses, GitHub also checks the expected
+test-plan blob SHA before writing the revision.
+
 The set of reviewers for an enhancement proposal can be anyone that has an interest in this work or the expertise to provide a useful input/assessment. At a minimum, the reviewers must include a representative of any team that will need to do work for this proposal, or whose team will own/support the resulting implementation. Be mindful of the workload of reviewers, however, and the challenge of finding consensus as the group of reviewers grows larger. Clearly indicating what aspect of the proposal you expect each reviewer to be concerned with will allow them to focus their reviews.
 
 An enhancement proposal is formally accepted when reviewers have reach consensus on the proposal and it has been merged into the main branch of the repository.
