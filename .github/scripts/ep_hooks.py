@@ -138,7 +138,7 @@ class EPHooks:
         ])
 
     def post_progress_placeholder(self, ticket_key, skill_name):
-        """Post a progress comment and return its exact body for recovery."""
+        """Attempt progress publication and return the exact body for recovery."""
         if self.shadow:
             print(f"  [{ticket_key}] SHADOW: would post status 'Review in progress'")
             return None
@@ -156,8 +156,10 @@ class EPHooks:
         except Exception as e:
             print(f"  [{ticket_key}] status comment failed (ignored): {e}",
                   file=sys.stderr)
-            return None
-        print(f"  [{ticket_key}] Posted status 'Review in progress'")
+        else:
+            print(f"  [{ticket_key}] Posted status 'Review in progress'")
+        # GitHub can accept a write before the caller loses its acknowledgement.
+        # Recovery still needs to find this exact body and verify the PR state.
         return body
 
     def post_failure_note(self, ticket_key, skill_name, pending_body):

@@ -468,23 +468,28 @@ class PublicationTests(unittest.TestCase):
 
     def test_ep_read_failure_only_recovers_this_runs_pending_comment(self):
         timeout = subprocess.TimeoutExpired("gh", 120)
-        for state, recheck in (
-            ("pending", json.dumps(pr(1))),
-            ("pending", timeout),
-            ("pending", json.dumps(pr(1, head=NEW_SHA))),
-            ("pending", json.dumps(pr(1, base=NEW_SHA))),
-            ("final", json.dumps(pr(1))),
-            ("another run", json.dumps(pr(1))),
-            ("missing", json.dumps(pr(1))),
-            ("different author", json.dumps(pr(1))),
-            ("legitimate skip", json.dumps(pr(1))),
-            ("shadow", json.dumps(pr(1))),
-            ("patch failure", json.dumps(pr(1))),
+        current = json.dumps(pr(1))
+        for progress, state, recheck in (
+            ("acknowledged", "pending", current),
+            ("lost acknowledgement", "pending", current),
+            ("lost acknowledgement", "pending", timeout),
+            ("lost acknowledgement", "pending", json.dumps(pr(1, head=NEW_SHA))),
+            ("lost acknowledgement", "pending", json.dumps(pr(1, base=NEW_SHA))),
+            ("lost acknowledgement", "final", current),
+            ("lost acknowledgement", "another run", current),
+            ("lost acknowledgement", "missing", current),
+            ("lost acknowledgement", "different author", current),
+            ("lost acknowledgement", "invalid ID", current),
+            ("rejected", "missing", current),
+            ("acknowledged", "review succeeds", current),
+            ("acknowledged", "legitimate skip", current),
+            ("acknowledged", "shadow", current),
+            ("lost acknowledgement", "patch failure", current),
         ):
             gh = github([[change(PRD)]])
             env = {"PR_NUMBER": NUMBER, "PR_HEAD_SHA": HEAD,
                    "EP_REVIEW_SHADOW": "true" if state == "shadow" else "false"}
-            with self.subTest(state=state, recheck=recheck), \
+            with self.subTest(progress=progress, state=state, recheck=recheck), \
                     mock.patch.dict(os.environ, env, clear=True), \
                     mock.patch.object(ep_review, "REPO", REPO), \
                     mock.patch.object(ep_review, "gh", gh), \
@@ -495,6 +500,8 @@ class PublicationTests(unittest.TestCase):
                 path.return_value.exists.return_value = False
 
                 def lose_connection(hook, *args):
+                    if state == "review succeeds":
+                        return
                     if state == "legitimate skip":
                         raise scope.ReviewSkipped("PR head moved")
                     gh.reset_mock()
@@ -522,10 +529,16 @@ class PublicationTests(unittest.TestCase):
                         detail = {**comment, "body": body}
                         if state == "different author":
                             detail["user"] = {"login": "another-bot[bot]"}
+                        if state == "invalid ID":
+                            detail["id"] = 0
                         return json.dumps(detail)
                     if args[:2] == ["pr", "comment"]:
                         self.assertEqual(published, {})
+                        if progress == "rejected":
+                            raise RuntimeError("Progress comment rejected")
                         published["body"] = Path(args[args.index("--body-file") + 1]).read_text()
+                        if progress == "lost acknowledgement":
+                            raise subprocess.TimeoutExpired("gh", 120)
                         return ""
                     if args[:4] == ["api", "--method", "PATCH", f"repos/{REPO}/issues/comments/17"]:
                         self.assertEqual(gh.call_count, 2)  # Original failure and fresh recheck.
@@ -536,14 +549,17 @@ class PublicationTests(unittest.TestCase):
                         return ""
                     self.fail(f"Unexpected offline command: {args}")
 
-                with mock.patch.object(EPHooks, "_gh", side_effect=comment_api) as comment_calls:
-                    if state == "legitimate skip":
+                with mock.patch.object(EPHooks, "_gh", side_effect=comment_api) as comment_calls, \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    if state in {"review succeeds", "legitimate skip"}:
                         ep_review.main()
                     else:
                         with self.assertRaisesRegex(SystemExit, "^GitHub command failed while reading PR metadata$"):
                             ep_review.main()
 
-                if state in {"pending", "patch failure"} and recheck == json.dumps(pr(1)):
+                self.assertEqual("Posted status 'Review in progress'" in output.getvalue(),
+                                 progress == "acknowledged" and state != "shadow")
+                if state in {"pending", "patch failure"} and recheck == current:
                     self.assertEqual(len(patches), 1)
                     failure_body = patches[0]
                     self.assertIn("**Status:** Failed", failure_body)

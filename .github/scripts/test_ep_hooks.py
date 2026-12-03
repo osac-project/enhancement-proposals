@@ -752,19 +752,13 @@ class ProgressPlaceholderTests(unittest.TestCase):
         _, mock_gh = self._run("post_progress_placeholder", shadow=True)
         mock_gh.assert_not_called()
 
-    def test_status_comment_failure_is_swallowed(self):
-        """A failed progress write leaves nothing eligible for recovery."""
-        from unittest.mock import patch
-
+    def test_status_comment_failure_retains_exact_attempted_body(self):
         hooks = EPHooks(repo="test/repo", skills_path="/tmp", shadow=False)
-
-        def boom(args, check=False):
-            raise RuntimeError("gh api exploded")
-
-        with patch.object(hooks, "_gh", side_effect=boom):
+        with mock.patch.object(hooks, "_upsert_comment", side_effect=RuntimeError("write failed")) as upsert:
             pending = hooks.post_progress_placeholder("EP-1", "prd-review")
-            self.assertIsNone(pending)
-            self.assertFalse(hooks.post_failure_note("EP-1", "prd-review", pending))
+        upsert.assert_called_once()
+        self.assertEqual(pending, upsert.call_args.args[2])
+        self.assertIn("<!-- ep-review-pending:", pending)
 
 
 class FetchFileAtRefTests(unittest.TestCase):
