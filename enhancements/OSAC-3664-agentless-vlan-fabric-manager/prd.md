@@ -4,7 +4,7 @@
 |-------------|---------|
 | Author(s)   | Yoni Bettan (ybettan@redhat.com) |
 | Jira        | https://redhat.atlassian.net/browse/OSAC-3664 |
-| Date        | 2026-11-11 |
+| Date        | 2026-12-02 |
 
 > This PRD covers the **agentless VLAN fabric manager** — a networking backend for
 > OSAC. It builds on the [Unified Networking PRD](/enhancements/OSAC-1433-unified-networking/prd.md),
@@ -91,6 +91,8 @@ managed-switch infrastructure, limiting where the platform can run.
   delivered here. [Clarify: D1, D2]
 - The VM-to-fabric bridging required for VMaaS is provided separately and is not
   part of this backend. [Clarify: D8]
+- Additional interfaces for VMs are not offered on a deployment with this
+  backend: it gives addresses to bare-metal servers and cluster nodes only.
 - No UI is delivered in this milestone; backend selection and networking
   operations are available through configuration and the CLI. [Clarify: D7]
 - SecurityGroup policy enforcement is out of scope for this feature and

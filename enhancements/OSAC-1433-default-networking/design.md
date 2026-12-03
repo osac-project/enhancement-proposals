@@ -3,7 +3,7 @@ title: default-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-07-08
-last-updated: 2026-10-22
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1433
 prd: "prd.md"
@@ -68,7 +68,7 @@ superseded-by:
 
 ## Summary
 
-This design extends [Unified Networking](/enhancements/OSAC-1433-unified-networking/design.md) with tenant defaults. Tenant onboarding creates a default VirtualNetwork, IPv4 Subnet, and SecurityGroup from the NetworkClass defaults, plus an ExternalIP and a NATGateway when provider networking is enabled. When it is disabled, default attachment resolution works, but OSAC promises no connectivity and no outbound NAT. Defaults are IPv4 only.
+This design extends [Unified Networking](/enhancements/OSAC-1433-unified-networking/design.md) with tenant defaults. Tenant onboarding creates a default VirtualNetwork, IPv4 Subnet, and SecurityGroup from the NetworkClass defaults, plus an ExternalIP and a NATGateway when provider networking is enabled. The defaults serve a workload's primary interface: the default VirtualNetwork always has [interface role](/enhancements/OSAC-1433-unified-networking/design.md#virtualnetwork) `primary`. When provider networking is disabled, default attachment resolution works, but OSAC promises no connectivity and no outbound NAT. Defaults are IPv4 only.
 
 The [VMaaS](/enhancements/OSAC-1435-vmaas-networking/design.md), [CaaS](/enhancements/OSAC-1436-caas-networking/design.md), and [BMaaS](/enhancements/OSAC-1437-bmaas-networking/design.md) designs define each workload's request field, interface mapping, and endpoint flows. The Unified [deployment](/enhancements/OSAC-1433-unified-networking/design.md#deployment-support-boundary) and [hub](/enhancements/OSAC-1433-unified-networking/design.md#networking-hub-support-boundary) support boundaries apply. Unified owns [automatic external access](/enhancements/OSAC-1433-unified-networking/design.md#automatic-external-access). Managers follow the [Network Manager Integration Contract](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md). Requirements are in the [PRD](prd.md).
 
@@ -80,13 +80,14 @@ A provider-connected resource needs a VirtualNetwork, Subnet, SecurityGroup, Ext
 
 - Single-call resource creation with sensible networking defaults
 - Default networking resources created at tenant onboarding
-- Optional network attachment field on every resource type, at most one per workload
+- Optional network attachment field on every resource type: every workload has one primary network attachment, filled from the tenant defaults when the request has none
 - Tenant-scoped defaults under the unified create/read/delete lifecycle, with its [SecurityGroup rule update](/enhancements/OSAC-1433-unified-networking/design.md#api-operation-constraint)
 
 ### Non-Goals
 
 - Custom defaults per tenant (all tenants get the same defaults)
 - Auto-provisioning VirtualNetworks or Subnets beyond the defaults
+- Defaults for a VM's additional interfaces: no additional-role VirtualNetwork is created at onboarding, and an additional network attachment is always explicit
 - UI simplified creation beyond the workload wizards' **Use tenant default network** toggle ([UI design](/enhancements/OSAC-1433-unified-networking/ui-design.md#workload-network-attachment-pickers)); other simplified creation is API and CLI only
 
 ## Proposal
@@ -101,7 +102,7 @@ A provider-connected resource needs a VirtualNetwork, Subnet, SecurityGroup, Ext
    ```bash
    osac create tenant --name acme-corp
    ```
-   - The fulfillment service creates the Tenant record, then, from the deployment's single NetworkClass, the [default-labeled](#proto-fulfillment-service) VirtualNetwork (`virtual_network_ipv4_cidr`), IPv4 Subnet (`subnet_ipv4_cidr`), SecurityGroup (default rules), ExternalIP, and NATGateway (on the default VirtualNetwork).
+   - The fulfillment service creates the Tenant record, then, from the deployment's single NetworkClass, the [default-labeled](#proto-fulfillment-service) VirtualNetwork (`virtual_network_ipv4_cidr`, interface role `primary`), IPv4 Subnet (`subnet_ipv4_cidr`), SecurityGroup (default rules), ExternalIP, and NATGateway (on the default VirtualNetwork).
    - They go through its own API and the normal path of tenant-created resources ([Unified — Proposal](/enhancements/OSAC-1433-unified-networking/design.md#proposal)).
    - The Tenant condition `DefaultNetworkingReady` tracks readiness ([Tenant status](#tenant-status-fulfillment-service)); with provider networking enabled, default-based workload creates need it True ([Unified — Creation readiness gates](/enhancements/OSAC-1433-unified-networking/design.md#creation-readiness-gates)).
 
@@ -110,6 +111,8 @@ A provider-connected resource needs a VirtualNetwork, Subnet, SecurityGroup, Ext
 #### Shared attachment resolution
 
 For omitted or unspecified network fields, the fulfillment service applies the shared [network attachment presence and defaulting rules](/enhancements/OSAC-1433-unified-networking/design.md#network-attachment-field-presence-and-defaulting) and stores the resolved Subnet and SecurityGroups with the workload.
+
+The defaults fill only a workload's primary network attachment. A ComputeInstance request whose network attachments are all on additional-role VirtualNetworks gets the tenant's default Subnet and default SecurityGroup as its primary network attachment, stored first; a request that already has a primary one keeps it. An additional network attachment is never filled from defaults: its Subnet and SecurityGroups are explicit ([Unified — list rules](/enhancements/OSAC-1433-unified-networking/design.md#network-attachment-field-presence-and-defaulting)).
 
 #### Automatic external access
 
@@ -137,7 +140,7 @@ Enabling BMaaS or CaaS once tenant defaults exist is [not supported in this rele
 
 #### Replacing the NetworkClass
 
-Replacing the fixed NetworkClass replaces the deployment's networking; a rollout with changed NetworkClass values fails without these steps ([Unified — NetworkClass](/enhancements/OSAC-1433-unified-networking/design.md#networkclass)). The Cloud Infrastructure Admin:
+Replacing the fixed NetworkClass replaces the deployment's networking; a rollout with changed NetworkClass values fails without these steps ([Unified — NetworkClass](/enhancements/OSAC-1433-unified-networking/design.md#networkclass)). This includes selecting, changing, or removing the Kubernetes Manager of either interface role (`global.networking.k8sManager`, `global.networking.additionalK8sManager`): existing VirtualNetworks keep the managers they recorded until they are deleted in step 1. The Cloud Infrastructure Admin:
 
 1. Deletes every workload, then every non-default tenant networking resource, then every Tenant (which deletes its defaults) except the reserved `system` and `shared` tenants, which have no defaults. Each delete must be able to finish: it runs the recorded managers' delete tasks, so the execution environment image must still hold the recorded roles (a wrong role name: [contract §4.3](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#43-invocation-settings-and-secrets)).
 2. Deletes every ExternalIPPool, then the NetworkClass ([deletion guards](/enhancements/OSAC-1433-unified-networking/design.md#deletion-dependency-guards)).
@@ -287,6 +290,8 @@ Automatic external access is tested in [Unified](/enhancements/OSAC-1433-unified
 fulfillment-service unless noted:
 - NetworkClass defaults validation: CIDRs, SecurityGroupRule fields; a default `subnet_ipv4_cidr` over the address plan's prefix limit fails the rollout and names the field
 - Attachment resolution: omitted, empty, partial, and complete explicit attachments
+- Attachment resolution for a ComputeInstance with additional network attachments: without a primary one, the default Subnet and default SecurityGroup are added and stored first; with one, nothing is added; an additional one without SecurityGroups is rejected and never gets the default SecurityGroup
+- The default VirtualNetwork is created with interface role `primary`, also when the deployment offers additional-role VirtualNetworks
 - Default ExternalIP pool: lowest API ID among READY IPv4 pools with `available` > 0; no READY pool waits; all full fails with `ResourceFailed`
 - Onboarding with provider networking enabled: default-labeled VirtualNetwork, IPv4 Subnet, SecurityGroup, ExternalIP, and NATGateway, in the creation order above
 - `DefaultNetworkingReady` with provider networking enabled, with it disabled, and when a required default fails
@@ -299,6 +304,7 @@ fulfillment-service unless noted:
 - Onboarding with provider networking enabled and disabled creates the right defaults, all readable and usable by workloads.
 - Failed default provisioning keeps the tenant unready with an actionable diagnostic.
 - Attachment resolution follows the shared matrix; incompatible Subnet/SecurityGroup combinations are rejected.
+- A ComputeInstance created with only an additional network attachment uses the tenant defaults for its primary interface and needs `DefaultNetworkingReady` True; with a complete explicit primary one and an additional one it does not.
 - Defaults allow create/read/delete only, plus the default SecurityGroup's rule update, which updates its policy objects and so its workloads; they are replaceable once dependents are gone.
 - Tenant created before the NetworkClass or any ExternalIPPool is READY: `False`/`ResourcesPending`, then defaults created on the Signal event.
 - Default Subnet provisioning fails: `False`/`ResourceFailed`; deleting and re-creating the Tenant recovers.
@@ -340,7 +346,7 @@ Shared rules: [Unified](/enhancements/OSAC-1433-unified-networking/design.md#ver
 
 **Disabling automatic ExternalIP requests by exhausting pools.** Applies only with provider networking enabled; this is not the `global.networking.provisioningEnabled` setting. No switch disables automatic ExternalIP requests, but when no READY pool has capacity they fail at admission; manual ExternalIP workflows are unaffected. Every Cluster create needs automatic ExternalIPs ([CaaS](/enhancements/OSAC-1436-caas-networking/design.md#automatic-external-access)), so all Cluster creates fail too. New Tenants get `DefaultNetworkingReady=False`, reason `ResourceFailed`, because the default NATGateway needs an ExternalIP.
 
-**Installing with provider networking disabled.** Set `global.networking.provisioningEnabled=false` in Helm or the Enclave Wizard at installation; it cannot change later ([Unified — Provider networking control](/enhancements/OSAC-1433-unified-networking/design.md#provider-networking-control)). Onboarding then behaves as [Provider networking disabled](#provider-networking-disabled) describes.
+**Installing with provider networking disabled.** Set `global.networking.provisioningEnabled=false` in Helm or the Enclave Wizard at installation; it cannot change later ([Unified — Provider networking control](/enhancements/OSAC-1433-unified-networking/design.md#provider-networking-control)). Leave `global.networking.additionalK8sManager` empty: a non-empty value fails the rollout ([Unified — NetworkClass](/enhancements/OSAC-1433-unified-networking/design.md#networkclass)). Onboarding then behaves as [Provider networking disabled](#provider-networking-disabled) describes.
 
 ## Infrastructure Needed
 

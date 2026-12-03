@@ -3,7 +3,7 @@ title: per-service-enablement
 authors:
   - htayrie@redhat.com
 creation-date: 2026-08-26
-last-updated: 2026-08-27
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-3046
 prd:
@@ -132,12 +132,19 @@ The `CapabilitiesGetResponse` message is extended with an `enabled_services` fie
 message CapabilitiesGetResponse {
   AuthnCapabilities authn = 1;
   repeated string enabled_services = 2;
+  NetworkingCapabilities networking = 3;
+}
+
+message NetworkingCapabilities {
+  bool additional_interfaces = 1;
 }
 ```
 
 The `enabled_services` field contains the lowercase service names that are currently active (e.g., `["caas", "vmaas"]`). This field is populated from the fulfillment-service's startup configuration and is immutable at runtime — changes require a `helm upgrade` and service restart.
 
-No new gRPC services are introduced. No existing resources owned by other teams are modified. The only proto change is the addition of `enabled_services` to the existing `CapabilitiesGetResponse` message.
+The `networking` field sits next to `enabled_services` on both APIs and carries the networking capability that [Unified Networking](/enhancements/OSAC-1433-unified-networking/design.md#networkclass) defines: `additional_interfaces` is true exactly when the deployment offers VirtualNetworks for the additional interfaces of VMs and its NetworkClass is READY. `osac get capabilities` prints it, and the UI uses it to show or hide the controls for additional interfaces. Unlike `enabled_services`, the networking part can change at runtime: it turns true when the NetworkClass becomes READY. The UI therefore re-reads Capabilities when it opens a networking or VM create page. Unified Networking owns its meaning and when it is true; this design only carries it in the response.
+
+No new gRPC services are introduced. No existing resources owned by other teams are modified. The only proto changes are the additions of `enabled_services` and `networking` to the existing `CapabilitiesGetResponse` message.
 
 ## UX Alignment
 
@@ -421,6 +428,7 @@ func (s *CapabilitiesServer) Get(ctx context.Context, req *publicv1.Capabilities
     return &publicv1.CapabilitiesGetResponse{
         Authn:           s.buildAuthnCapabilities(),
         EnabledServices: services,
+        Networking:      s.networkingCapabilities(ctx), // Unified Networking defines when additional_interfaces is true
     }, nil
 }
 ```
@@ -597,6 +605,7 @@ Should AAP instance groups be disabled when their corresponding service is disab
 - `UnknownServiceHandler` returns `codes.Unavailable` with the correct service name for calls to known-but-disabled services, and falls through to `codes.Unimplemented` for genuinely unknown services.
 - REST gateway `registerHandlers` returns the expected handler set for each `serviceFlags` combination.
 - Capabilities `Get` returns the correct `enabled_services` list for each configuration.
+- Capabilities `Get` returns `networking.additional_interfaces` true only with a READY NetworkClass that has `additional_k8s_manager` and provider networking enabled, and false otherwise, on both APIs.
 - HostTypes `List` filters bare-metal host types when BMaaS is disabled, virtual host types when VMaaS is disabled, and returns empty when both are disabled.
 - HostTypes `Get` returns `codes.NotFound` for a host type that belongs to a disabled service.
 

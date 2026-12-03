@@ -3,7 +3,7 @@ title: bmaas-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-07-08
-last-updated: 2026-11-22
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1437
 see-also:
@@ -21,7 +21,7 @@ superseded-by:
 |-------------|---------|
 | Author(s)   | Dan Manor (dmanor@redhat.com) |
 | Jira        | https://redhat.atlassian.net/browse/OSAC-1437 |
-| Date        | 2026-10-22 |
+| Date        | 2026-12-02 |
 
 This PRD extends the [Unified Networking PRD](/enhancements/OSAC-1433-unified-networking/prd.md) for bare-metal servers and inherits its [deployment](/enhancements/OSAC-1433-unified-networking/design.md#deployment-support-boundary) and [hub](/enhancements/OSAC-1433-unified-networking/design.md#networking-hub-support-boundary) support boundaries and [create/read/delete contract, with its SecurityGroup rule update](/enhancements/OSAC-1433-unified-networking/prd.md#fr-8-createreaddelete-networking-contract-r8). A server's network selection is fixed at creation; to change it, replace the server.
 
@@ -118,7 +118,7 @@ Provisioning bare-metal servers requires manual switch configuration outside the
 
 #### Network Attachment
 
-- **FR-1:** A tenant can create a bare-metal server with at most one network attachment ([Unified PRD FR-7](/enhancements/OSAC-1433-unified-networking/prd.md#fr-7-single-network-attachment-per-workload-r7)); requests for more are rejected. The tenant can leave network choices to the platform or give a partial selection (FR-5); the resolved selection is fixed after creation.
+- **FR-1:** A tenant can create a bare-metal server with at most one network attachment ([Unified PRD FR-7](/enhancements/OSAC-1433-unified-networking/prd.md#fr-7-one-primary-network-attachment-per-workload-r7)); requests for more are rejected. A VirtualNetwork created for the additional interfaces of VMs ([VMaaS Networking PRD](/enhancements/OSAC-1435-vmaas-networking/prd.md)) cannot be used; such a request is rejected with a clear error. The tenant can leave network choices to the platform or give a partial selection (FR-5); the resolved selection is fixed after creation.
 
 #### Physical Interface Discovery
 

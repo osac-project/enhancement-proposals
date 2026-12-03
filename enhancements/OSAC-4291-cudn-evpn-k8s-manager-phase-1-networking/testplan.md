@@ -3,13 +3,15 @@
 ## Overview
 
 - **Feature:** OSAC-4291 — CUDN EVPN K8s Manager Phase 1 Networking: VM-to-Fabric Bridging
-- **Total test cases:** 17
+- **Total test cases:** 18
 - **Requirements covered:** 9 of 9 (R1-R9)
 - **Interface changes covered:** IC-1, IC-2, IC-3, IC-5, IC-6; no case has IC-4
 - **Additional operational tests:** 2 deletion lifecycle tests
 - **Lab suite:** `tests/e2e/networking/vmaas/test_vmaas_networking.py` is one ordered module; the job stops it at the first failed test (`pytest -x`), so later tests of the module do not run after a failure and fixture finalizers clean up. The job then runs the ExternalIP and NATGateway billing files as a second pytest run. It keeps `test_00` to `test_03` (connectivity and isolation), `test_04` to `test_08` (cluster DNS, SecurityGroup enforcement, cross-tenant isolation), `test_09` to `test_13` (NAT egress and ExternalIP ingress) and `test_14` (one teardown test). Every kept test decides the job; none is non-gating. The ExternalIP pool check is a fixture check, so it fails the first test that needs the pool. Removed E2E requirements, not covered by an equal E2E check: node service isolation from a tenant VM, the SecurityGroup ICMP capability gate (see TC-ICMP-01) and second-tenant automatic ExternalIP ingress and garbage collection. The `external_ip/` and `references/` directories were removed. The second run covers `test_external_ip_billing.py`, `test_external_ip_reattach_billing.py` and `test_nat_gateway_billing.py`.
 - **Outside R1-R9:** TC-ICMP-01 (SecurityGroup ICMP capability gate) traces to contract FR-13 and IC-1, not to a requirement of this PRD; it is counted in the total
 - **Added for policy ownership:** TC-R3-02 (VirtualNetwork baseline deny and SecurityGroup binding) is counted in the total
+- **Added for interface roles:** `cudn_evpn` serves interface role `primary`. TC-R1-01 and TC-R2-01 check its resolved registration values and the `vm_services` input; TC-R3-03 (the VirtualNetwork namespace shared with the additional-role manager) is counted in the total
+- **Covered elsewhere:** VMs with additional interfaces, their networks and policy, and the lab run with both Kubernetes Managers are the [additional-role manager's test plan](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/testplan.md). The cases here create VMs with a primary interface only
 
 TC IDs use `TC-R<requirement>-<sequence>` for R1–R9. `TC-DELETE-*` and `TC-ICMP-*` are retained operational/contract IDs so existing references remain valid. Automation describes the intended execution method, not evidence that the complete case already passes.
 
@@ -35,6 +37,7 @@ Source references below are relative to the `osac-project/osac` checkout, not th
 | TC-R2-02 | Unit + Envtest / [DEV] | O `internal/networktask/result_test.go`, `vni_test.go`, controller networking fixtures | Existing runner; invalid output and deleting-holder cases require their listed assertions. |
 | TC-R3-01 | Unit + component integration / [DEV] | K `targets/cudn_evpn/tasks/baseline.yml`, `cases_hub_states.yaml`; `osac-aap/tests/unit/test_cudn_evpn_role.py` for planner checks | Existing target; injected readiness proves role handling, not OVN provisioning. |
 | TC-R3-02 | Component integration / [DEV] | K `baseline.yml` namespace, baseline and SecurityGroup fixtures | Existing rule-update/binding target; no VM traffic. |
+| TC-R3-03 | Component integration / [DEV] | K `baseline.yml` namespace fixtures, extended with a foreign namespace label and a MultiNetworkPolicy fixture CRD and object | Proposed assertions; the existing target must be extended. No additional-role manager role runs here. |
 | TC-R4-01 | E2E / [QE] | M; related automation: `tests/e2e/networking/stretched/test_shared_subnet_bmi_compute_instance.py` | Manual full case proposed; not covered by L. |
 | TC-R4-02 | E2E / [QE] | M with both Subnets and both physical hosts | Manual case proposed; cross-Subnet traffic is not covered by L. |
 | TC-R5-01 | Component integration + Envtest / [DEV] | K owner/sibling Subnet CR fixtures and `cases_hub_states.yaml`; O `internal/controller/computeinstance_networking_test.go` and feedback fixtures | Proposed assertions for the dedicated public failure reason, live/deleting/absent owner lookup, read errors, and post-delete claim; runtime execution remains required. |
@@ -116,7 +119,9 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 2. Verify the rendered ConfigMap is named `osac-network-k8s-manager-cudn-evpn` in the OSAC namespace
 3. Verify ConfigMap data.name = "cudn_evpn", data.ansible_role = "osac.templates.cudn_evpn", and data.network_type = "evpn"
 4. Verify the ConfigMap has no `capabilities` key (cudn_evpn does not declare `security_group_icmp`)
-5. Verify the rendered Netris registration has `capabilities: eastWestEthernet,security_group_icmp,security_group_physical_noop`
+5. Verify the rendered Netris registration has `capabilities: eastWestEthernet,security_group_icmp,security_group_physical_noop,vm_dhcp`
+6. Verify the ConfigMap has none of the keys `interface_roles`, `vm_gateway`, and `vm_dhcp`, also when the render selects an additional-role Kubernetes Manager
+7. In the controller fixtures, resolve a NetworkClass with `k8s_manager: cudn_evpn`; then one that selects `cudn_evpn` as `additional_k8s_manager`
 
 ##### Expected Results
 
@@ -124,6 +129,8 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 - `cudn_evpn` declares no capability, so a NetworkClass with it rejects ICMP rules (contract TC-CAP-03)
 - NetworkClass controller loads cudn_evpn as available k8s manager
 - A NetworkClass with Netris records `status.security_group_physical_noop` true, so CaaS surfaces that physical worker traffic is unfiltered
+- The registration resolves to interface role `primary`, VM gateway `kubernetes`, and VM DHCP `kubernetes`: the NetworkClass records `status.networkManagers.kubernetes` as `{name: cudn_evpn, ansibleRole: osac.templates.cudn_evpn, vmGateway: kubernetes, vmDhcp: kubernetes}` and is READY whether or not the Fabric registration declares `vm_dhcp`
+- The NetworkClass that selects `cudn_evpn` as `additional_k8s_manager` is FAILED, with a `status.message` saying the registration does not list `additional`
 
 ### R2: Fabric-to-k8s manager data dependency
 
@@ -149,6 +156,8 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 5. Observe controller does not create k8s job until the Fabric `create_subnet` entry is `Succeeded` and `status.networkSegment` is recorded
 6. Observe controller creates k8s AAP Job
 7. Verify the k8s job's `osac_job_vars` contains `network_segment: {type: evpn, l2_vni}` and `virtual_network.status.l3Vni` (no route targets: both sides use `0:<VNI>`)
+8. Verify both jobs' `osac_job_vars` contain `vm_services: {gateway: kubernetes, dhcp: kubernetes, default_route: true}` and that `ipam.overlay_ipv4_cidrs` is the address plan's overlay range, not empty
+9. With an additional-role Kubernetes Manager also selected in the NetworkClass fixture, create an additional-role VirtualNetwork and a Subnet in it; observe which Kubernetes role each job launches
 
 ##### Expected Results
 
@@ -156,6 +165,8 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 - K8s job receives the L2 VNI from `Subnet.status.networkSegment` and the L3 VNI from `VirtualNetwork.status.l3Vni`
 - `status.taskInput` stores the `virtual_network` snapshot with `status.l3Vni` and no `network_segment`
 - The Fabric and Kubernetes entries in `status.jobs` are `Running` then `Succeeded`; the Subnet ends `Ready=True`, reason `Succeeded` (READY)
+- `vm_services` is the same on every retry and on the delete; the VirtualNetwork is primary-role (the default) and records `cudn_evpn`
+- No job of the additional-role VirtualNetwork or its Subnet runs `osac.templates.cudn_evpn`; the primary-role resources' jobs are unchanged by the second selection
 
 #### TC-R2-02: Invalid VNI result from the fabric job
 
@@ -249,6 +260,35 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 - A VM with no binding gets only the baseline deny
 - Binding and unbinding change members without changing rules; a rule update changes rules without changing members
 - Deleting the SecurityGroup does not delete the namespace or the baseline deny
+
+#### TC-R3-03: Objects of the additional-role manager in the VirtualNetwork namespace are left alone
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-5 | high | automated |
+
+##### Preconditions
+
+- **Tier / owner:** Component integration / [DEV], lane K. `osac-aap/tests/integration/targets/cudn_evpn`, extended with a MultiNetworkPolicy fixture CRD.
+- The VirtualNetwork namespace `osac-vn-<VN API ID>` with `osac-baseline-deny`, one SecurityGroup policy and one bound VM, as in TC-R3-02
+- Placed in that namespace by the fixture, standing in for the additional-role manager: the namespace label `subnet.osac.openshift.io/<other Subnet ID>: "true"` and a MultiNetworkPolicy `osac-baseline-deny-<other Subnet ID>` with the owner labels `osac.openshift.io/owner-kind: subnet`, `osac.openshift.io/owner-id: <other Subnet ID>` and `osac.openshift.io/k8s-manager: openperouter_evpn`
+
+##### Steps
+
+1. Record the foreign label and the MultiNetworkPolicy (UID and resourceVersion)
+2. Run `create_virtual_network` again; then `create_security_group` with changed rules; then `apply_network_attachment` for a second VM
+3. Run `delete_network_attachment` for both VMs, `delete_security_group`, and the owner Subnet's `delete_subnet`
+4. Compare the foreign label and the MultiNetworkPolicy with step 1
+5. On a fresh fixture, run every task once with the input key `vm_services: {gateway: kubernetes, dhcp: kubernetes, default_route: true}` and once without it
+6. Run `delete_virtual_network`
+
+##### Expected Results
+
+- After steps 2 and 3 the foreign namespace label is present and the MultiNetworkPolicy has the same UID and resourceVersion; `cudn_evpn`'s own labels, `osac-baseline-deny` and its policies changed only as TC-R3-02 states
+- `cudn_evpn` issues no write to a MultiNetworkPolicy and never replaces the namespace's whole label set
+- Step 5: the objects and results are identical with and without `vm_services`
+- Step 6 removes the namespace, and with it whatever is still inside; no earlier task deletes the namespace
+- The order that makes step 6 safe (every VM gone before the VirtualNetwork can be deleted) is the fulfillment deletion guards', checked in TC-DELETE-01
 
 ### R4: VM-to-fabric connectivity (L2 same-subnet and L3 cross-subnet scenarios)
 
@@ -608,11 +648,11 @@ Traces to contract FR-13 and [TC-CAP-03](/enhancements/OSAC-1433-network-manager
 | Priority | Cases |
 |---|---:|
 | critical | 5 |
-| high | 9 |
+| high | 10 |
 | medium | 2 |
 | low | 1 |
-| Total | 17 |
+| Total | 18 |
 
-Planned automation: 9 automated cases and 8 manual cases. Runtime execution for this revision: not run. All R1–R9 requirements map to planned cases; this is not a passing coverage claim. No case exercises IC-4.
+Planned automation: 10 automated cases and 8 manual cases. Runtime execution for this revision: not run. All R1–R9 requirements map to planned cases; this is not a passing coverage claim. No case exercises IC-4.
 
 TC-R5-01 specifies the dedicated public failure reason and the required direct owner-Subnet lookup, including the deletion window and orphan refusal. Its extended fixtures and assertions must be implemented and executed; this document does not claim existing runtime coverage. Physical leases, cross-Subnet traffic, gateway-MAC behavior and full lifecycle acceptance require lane M. The VM-only lane L and fake-backed lane N are not substitutes. Deployed networking evidence is owned by [QE] under [OSAC-4291](https://redhat.atlassian.net/browse/OSAC-4291) and [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843); new [DEV] assertions and implementation gaps remain under OSAC-4291 until assigned a dedicated task. A stale-VRF recovery check that cannot reproduce its precondition is recorded as not exercised.

@@ -3,9 +3,10 @@ title: Unified Networking Requirements
 authors:
   - dmanor@redhat.com
 creation-date: 2026-06-03
-last-updated: 2026-10-22
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1433
+  - https://redhat.atlassian.net/browse/OSAC-6121
 see-also:
   - Unified Networking Design: /enhancements/OSAC-1433-unified-networking
   - Network Manager Integration Contract PRD: /enhancements/OSAC-1433-network-manager-integration-contract-networking/prd.md
@@ -24,7 +25,7 @@ superseded-by:
 | Author(s)   | Dan Manor (dmanor@redhat.com) |
 | Jira        | https://redhat.atlassian.net/browse/OSAC-1433 |
 | Target release | OSAC 0.2 |
-| Date        | 2026-10-22 |
+| Date        | 2026-12-02 |
 
 ## Contents
 
@@ -46,11 +47,13 @@ superseded-by:
     - [FR-4: ExternalIP is external to the VirtualNetwork (R4)](#fr-4-externalip-is-external-to-the-virtualnetwork-r4)
     - [FR-5: Clear ingress/egress separation (R5)](#fr-5-clear-ingressegress-separation-r5)
     - [FR-6: Modular networking backends with transparent selection (R6)](#fr-6-modular-networking-backends-with-transparent-selection-r6)
-    - [FR-7: Single network attachment per workload (R7)](#fr-7-single-network-attachment-per-workload-r7)
+    - [FR-7: One primary network attachment per workload (R7)](#fr-7-one-primary-network-attachment-per-workload-r7)
     - [FR-8: Create/read/delete networking contract (R8)](#fr-8-createreaddelete-networking-contract-r8)
     - [FR-9: Strict resource lifecycle enforcement (R9)](#fr-9-strict-resource-lifecycle-enforcement-r9)
     - [FR-10: Provider networking control at installation](#fr-10-provider-networking-control-at-installation)
     - [FR-11: Unified networking UI and documentation](#fr-11-unified-networking-ui-and-documentation)
+    - [FR-12: Additional interfaces for virtual machines](#fr-12-additional-interfaces-for-virtual-machines)
+    - [FR-13: Provider choice of additional interfaces](#fr-13-provider-choice-of-additional-interfaces)
   - [3.2 Non-Functional Requirements](#32-non-functional-requirements)
 - [4. Dependencies](#4-dependencies)
 - [5. Support Boundaries](#5-support-boundaries)
@@ -67,6 +70,7 @@ OSAC tenants use several workload services and infrastructures, but networking h
 
 - Tenant Admins and Tenant Users use the same networking resources and workflows with every workload service that integrates the shared model.
 - Tenants can isolate workloads, connect workloads on their networks, and control inbound and outbound external access.
+- Where the provider offers it, tenants can give a VM additional interfaces on separate networks, next to its primary interface ([FR-12](#fr-12-additional-interfaces-for-virtual-machines)).
 - Cloud Infrastructure Admins choose the provider networking implementation; tenants need not understand or select it.
 - Cloud Provider Admins choose at installation whether provider networking is enabled ([FR-10](#fr-10-provider-networking-control-at-installation)).
 - Tenant Admins and Tenant Users manage the shared model through the unified UI and the supported API and CLI.
@@ -81,7 +85,9 @@ OSAC tenants use several workload services and infrastructures, but networking h
 ### 2.3 Non-Goals
 
 - IPv6 or dual-stack networking.
-- More than one network attachment per workload.
+- A network that serves both as VMs' primary network and as a network for additional interfaces, or changing which of the two a network serves.
+- Tenant-set routes on a network, and external addresses or outbound access through an additional interface.
+- Additional interfaces for bare-metal servers and Clusters, and adding or removing an interface on an existing VM.
 - VirtualNetwork peering or other cross-VirtualNetwork connectivity.
 - Tenant-managed DNS zones, load balancers, or Internet gateways.
 - Advanced interface configuration such as NIC bonding or VLAN trunking.
@@ -96,11 +102,13 @@ OSAC tenants use several workload services and infrastructures, but networking h
 - As a Tenant Admin, I want to create isolated VirtualNetworks and Subnets for workloads of every supported service, so that the network layout is the same across workload types.
 - As a Tenant Admin, I want to define SecurityGroups and manage networking resources in the unified UI, so that I can govern my tenant's traffic and resource lifecycle.
 - As a Tenant Admin, I want clear errors when a resource is not ready or still has dependents, so that I can fix a request without leaving resources stuck or breaking a workload.
+- As a Tenant Admin, I want to create a network for VMs' additional interfaces, with its own Subnets and SecurityGroups, so that my VMs can join a second network (for example a management network) without changing how they reach the outside.
 
 #### Tenant User
 
 - As a Tenant User, I want to attach a workload to a ready Subnet and SecurityGroups, so that I use the tenant's shared networking without choosing a provider implementation.
 - As a Tenant User, I want an ExternalIP for inbound access or a NATGateway for outbound access, so that I get the access direction I need.
+- As a Tenant User, I want to create a VM with additional interfaces and see each interface's address, so that the VM takes part in every network it needs from its first start.
 - As a Tenant User, I want the unified UI to show resource relationships and whether external access is available, so that I manage networking for all supported workload services in one place.
 
 #### Cloud Infrastructure Admin
@@ -108,6 +116,7 @@ OSAC tenants use several workload services and infrastructures, but networking h
 - As a Cloud Infrastructure Admin, I want to choose a provider networking service that meets OSAC's requirements and manage shared external address capacity, so that the provider can change implementations without changing the tenant resource model.
 - As a Cloud Infrastructure Admin, I want to view the NetworkClass and ExternalIPPools in the unified UI, so that I can inspect the configured managers, east-west support, and address capacity.
 - As a Cloud Infrastructure Admin, I want to set how each Subnet's addresses are split among VMs, the provider fabric, and cluster ingress addresses, so that Subnets have room for the services I run.
+- As a Cloud Infrastructure Admin, I want to decide whether my deployment offers additional interfaces, so that I offer them only where my fabric supports them.
 
 #### Cloud Provider Admin
 
@@ -119,7 +128,7 @@ OSAC tenants use several workload services and infrastructures, but networking h
 
 #### FR-1: Network isolation and connectivity (R1)
 
-Tenants can create isolated VirtualNetworks. Workloads on one Subnet share a local network segment and communicate directly; workloads on different Subnets of one VirtualNetwork communicate through routing; both only when their SecurityGroups permit the traffic. A new connection between two workloads needs both the sender's egress rules and the receiver's ingress rules to permit it; established replies are allowed automatically. For traffic with only one OSAC workload endpoint, that workload's egress rules govern outbound and its ingress rules inbound. Workloads in separate VirtualNetworks stay isolated. This holds for every workload service that integrates the shared model.
+Tenants can create isolated VirtualNetworks. Workloads on one Subnet share a local network segment and communicate directly; workloads on different Subnets of one VirtualNetwork communicate through routing (on a network for additional interfaces, only within a Subnet; [FR-12](#fr-12-additional-interfaces-for-virtual-machines)); both only when their SecurityGroups permit the traffic. A new connection between two workloads needs both the sender's egress rules and the receiver's ingress rules to permit it; established replies are allowed automatically. For traffic with only one OSAC workload endpoint, that workload's egress rules govern outbound and its ingress rules inbound. Workloads in separate VirtualNetworks stay isolated. This holds for every workload service that integrates the shared model.
 
 Every workload interface on a Subnet gets its tenant IPv4 address by Dynamic Host Configuration Protocol (DHCP), and the workload service shows it in its normal status; tenants never set a static tenant-interface address. OSAC rejects, with a clear error, a Subnet whose range is too small for the deployment's address layout.
 
@@ -149,15 +158,15 @@ An ExternalIPAttachment gives a workload inbound access; an optional NATGateway 
 
 Cloud Infrastructure Admins can use any provider Fabric Manager that fulfills the OSAC manager contract and, to run VMs, an OSAC Kubernetes Manager whose network type that Fabric Manager supports. Resources keep their meaning across conforming managers and backend technologies; tenants do not select or need to understand the provider choice. The published test suite, not registration alone, demonstrates conformance. A deployment has exactly one NetworkClass; every VirtualNetwork and ExternalIPPool uses its managers, recorded at creation.
 
-#### FR-7: Single network attachment per workload (R7)
+#### FR-7: One primary network attachment per workload (R7)
 
-Each workload has at most one network attachment. A workload service design defines any workload-specific interface selection.
+Each workload has exactly one primary network attachment: the interface that carries its default route and its external access. A bare-metal server and a Cluster have only that one. A VM can have additional interfaces besides it ([FR-12](#fr-12-additional-interfaces-for-virtual-machines)). A workload service design defines any workload-specific interface selection.
 
 #### FR-8: Create/read/delete networking contract (R8)
 
 Tenant Admins and Tenant Users can create, list, view, and delete tenant networking resources within their tenant. Cloud Infrastructure Admins can create, list, view, and delete ExternalIPPools; they set the one NetworkClass through installation values, can view it, and delete it only to replace it. Access follows ownership and authorization.
 
-No networking resource changes in place, with one exception: a tenant can replace a SecurityGroup's complete ingress and egress rules, and OSAC applies them to every workload that uses the group. When a rule update fails, each manager keeps the rules of its last successful run, and the SecurityGroup shows the failure ([design](design.md#api-operation-constraint)). Any other change means replacing the resource. A workload's network attachment is fixed at workload creation and changes only by replacing the workload.
+No networking resource changes in place, with one exception: a tenant can replace a SecurityGroup's complete ingress and egress rules, and OSAC applies them to every workload that uses the group. When a rule update fails, each manager keeps the rules of its last successful run, and the SecurityGroup shows the failure ([design](design.md#api-operation-constraint)). Any other change means replacing the resource. A workload's network attachments, a VM's additional interfaces included, are fixed at workload creation and change only by replacing the workload.
 
 #### FR-9: Strict resource lifecycle enforcement (R9)
 
@@ -171,7 +180,26 @@ When provider networking is disabled, OSAC still manages networking objects but 
 
 #### FR-11: Unified networking UI and documentation
 
-Tenant Admins and Tenant Users can manage VirtualNetworks, Subnets, SecurityGroups, ExternalIPs, ExternalIPAttachments, and NATGateways in the unified UI, and use shared resource pickers in integrating workload services. Cloud Infrastructure Admins can inspect the provider NetworkClass and ExternalIPPools. User documentation explains the resource workflows (creation, SecurityGroup rule update, and deletion), workload network attachments, ExternalIP reachability, and provider networking control.
+Tenant Admins and Tenant Users can manage VirtualNetworks, Subnets, SecurityGroups, ExternalIPs, ExternalIPAttachments, and NATGateways in the unified UI, and use shared resource pickers in integrating workload services. Where the deployment offers additional interfaces ([FR-13](#fr-13-provider-choice-of-additional-interfaces)), the UI lets them choose what a new VirtualNetwork is for, shows it for every VirtualNetwork, and lets them add additional interfaces when they create a VM. Cloud Infrastructure Admins can inspect the provider NetworkClass and ExternalIPPools. User documentation explains the resource workflows (creation, SecurityGroup rule update, and deletion), workload network attachments, additional interfaces, ExternalIP reachability, and provider networking control.
+
+#### FR-12: Additional interfaces for virtual machines
+
+A Tenant Admin can create a VirtualNetwork for VMs' additional interfaces. The choice between a network for primary interfaces and one for additional interfaces is made when the VirtualNetwork is created and does not change; without a choice the VirtualNetwork is for primary interfaces, as before. The tenant's default network is always for primary interfaces. A network for additional interfaces has Subnets and SecurityGroups like any other VirtualNetwork, with the same creation, rule update, and deletion rules, and stays isolated from every other VirtualNetwork.
+
+A Tenant User can create a VM with one primary interface and up to seven additional interfaces, each on a Subnet of a different network for additional interfaces. When the request names no network for the primary interface, the VM gets the tenant's default network for it. The VM's status shows the address of every interface.
+
+- **What an additional interface gives.** An address on its Subnet, assigned automatically, and connectivity with the other VMs on its Subnet, as their SecurityGroups permit.
+- **What it does not give.** A default route, an ExternalIP, or outbound access through a NATGateway: those stay on the primary interface, and a network for additional interfaces cannot have a NATGateway. Bare-metal servers and Clusters cannot use such a network.
+- **SecurityGroups apply on every interface.** Each interface has its own SecurityGroups, from its own VirtualNetwork, and the rules of [FR-1](#fr-1-network-isolation-and-connectivity-r1) hold on each one. A rule update reaches every interface that uses the group.
+- **The VM's operating system asks for the address.** OSAC does not configure the operating system. An interface whose operating system never asks for an address shows no address, and the VM is not reported ready until every interface has one.
+
+OSAC rejects, with a clear error, a VM request with more than one primary interface, with two interfaces on the same VirtualNetwork, with interfaces whose Subnet ranges overlap, with more than seven additional interfaces, or with an additional interface without security groups.
+
+#### FR-13: Provider choice of additional interfaces
+
+The Cloud Infrastructure Admin decides at installation whether the deployment offers networks for additional interfaces. It is part of the deployment's fixed networking choice ([FR-6](#fr-6-modular-networking-backends-with-transparent-selection-r6)): tenants do not select or need to understand how the provider builds these networks, and the provider's fabric assigns the addresses of additional interfaces.
+
+Where the deployment does not offer them, also when provider networking is disabled ([FR-10](#fr-10-provider-networking-control-at-installation)), OSAC rejects creating a network for additional interfaces with a clear error, every VM has one interface, and everything else works as before. The API, CLI, and UI show whether the deployment offers additional interfaces, so users are not offered what would be rejected.
 
 ### 3.2 Non-Functional Requirements
 
@@ -182,7 +210,7 @@ None.
 - **Unified Networking Design:** the [design](design.md) defines the technical approach.
 - **Default Networking:** the [Default Networking Design](/enhancements/OSAC-1433-default-networking/design.md) defines tenant default resources.
 - **Workload service designs:** each integrating service documents its workload API mapping, readiness gates, status flow, and cleanup on the shared model.
-- **Network Manager Integration Contract:** its [PRD](/enhancements/OSAC-1433-network-manager-integration-contract-networking/prd.md) defines the contract and conformance. Providers write the Fabric Manager and OSAC writes the Kubernetes Managers; OSAC rejects a Kubernetes Manager whose network type the Fabric Manager does not support.
+- **Network Manager Integration Contract:** its [PRD](/enhancements/OSAC-1433-network-manager-integration-contract-networking/prd.md) defines the contract and conformance. Providers write the Fabric Manager and OSAC writes the Kubernetes Managers; OSAC rejects a Kubernetes Manager whose network type the Fabric Manager does not support. Additional interfaces need a provider fabric that assigns addresses to VM interfaces ([FR-13](#fr-13-provider-choice-of-additional-interfaces)).
 - **Multi-Fabric East-West Networking (OSAC-1382):** its [design](/enhancements/OSAC-1382-multi-fabric-east-west-networking/design.md) defines tenant-facing FabricDomain behavior; this proposal defines how FabricDomain relates to VirtualNetworks and how the NetworkClass gates the optional capability.
 - **Unified Networking UI (OSAC-2226):** tracks the standalone networking UI, its screen-level UX, and the shared resource pickers FR-11 requires.
 - **User documentation:** API, CLI, and UI guidance reflects the shared resource lifecycle and this PRD's support limits.

@@ -3,7 +3,7 @@ title: caas-networking-ui
 authors:
   - brotman@redhat.com
 creation-date: 2026-09-22
-last-updated: 2026-10-22
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1436
 prd: "prd.md"
@@ -53,6 +53,7 @@ The [rules for every networking page](/enhancements/OSAC-1433-unified-networking
 
 - **Use tenant default network** (`SwitchField`, [shared](/enhancements/OSAC-1433-unified-networking/ui-design.md#workload-network-attachment-pickers)), on by default. On: the pickers are hidden. Off: `NetworkAttachmentPickers` is shown, bound to the cluster adapter's Formik paths. Turning it back on clears the picker values.
 - The Subnet and SecurityGroup pickers stay disabled until a VirtualNetwork is selected. Subnets are filtered by `this.spec.virtual_network.id == "<selected-vn-id>"`, SecurityGroups likewise.
+- The VirtualNetwork picker lists only VirtualNetworks with interface role `primary`. An additional-role VirtualNetwork serves only the additional interfaces of VMs, and the backend rejects a Cluster on one ([CaaS check](design.md#network-attachment-and-validation)).
 - The tenant's default VirtualNetwork is that of the default Subnet, loaded on mount by `useDefaultSubnet()`.
 
 **Cluster Networking:** **Pod CIDR** and **Service CIDR** (`InputField`).
@@ -194,7 +195,7 @@ apps/osac-ui/src/pages/clusters/detail/
 
 | Suite | Coverage |
 |-------|----------|
-| `ClusterNetworkingStep` | Two FormSections; toggle on by default hides the pickers; toggle off shows them with `allOptional={true}` and `sgRequired="when-non-default-vn"`; toggle back on clears them; sends `auto_external_ip_attachment` with the network attachment payload; `pod_cidr` and `service_cidr` in Cluster Networking; each [Review step](#cluster-networking-step-wizard-step-4) label case |
+| `ClusterNetworkingStep` | Two FormSections; toggle on by default hides the pickers; toggle off shows them with `allOptional={true}` and `sgRequired="when-non-default-vn"`; toggle back on clears them; sends `auto_external_ip_attachment` with the network attachment payload; `pod_cidr` and `service_cidr` in Cluster Networking; the VirtualNetwork picker omits additional-role VirtualNetworks; each [Review step](#cluster-networking-step-wizard-step-4) label case |
 | `VmNetworkingStep` | "Use tenant default network" toggle on by default hides the pickers and omits the attachment; toggle off renders the shared pickers with `sgRequired="always"` |
 | `ClusterDetailPage` | Endpoints, "Pending" and the PROGRESSING message while empty; automatic ExternalIP and attachment status per row, or a dash; automatic SecurityGroup with the Auto badge and no delete |
 | `ExternalIpManagementSection` | Attach always shown; Detach for manual attachments only; several attachments per endpoint listed |

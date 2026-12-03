@@ -5,7 +5,7 @@
 | Author(s)   | Dan Manor |
 | Jira        | [OSAC-5073](https://redhat.atlassian.net/browse/OSAC-5073) |
 | Phase       | 1 — near-term IP storage connectivity through tenant SNAT |
-| Date        | 2026-11-05 |
+| Date        | 2026-12-02 |
 
 ## Terminology
 
@@ -64,8 +64,10 @@ out the paths and the capacity limits on its own.
 - Any product change. This feature is documentation only.
 - Storage reached over anything other than Ethernet, such as Fibre Channel or InfiniBand, and storage that
   is not IP.
-- Dedicated storage networks, second storage network cards, and per-tenant storage networks (OSAC-6121
-  and later phases of OSAC-5073).
+- Dedicated storage networks, second storage network cards, and per-tenant storage networks (later phases
+  of OSAC-5073). The additional network interfaces that OSAC-6121 gives virtual machines
+  ([VMaaS Networking PRD](/enhancements/OSAC-1435-vmaas-networking/prd.md)) are not a storage network and
+  are not used here.
 - New fields, new installation settings, new checks, and new network fabric behavior.
 - Refusing a cluster whose internal networks overlap a reserved range.
 - The path after the outbound address: routing to storage and everything between the managed network
@@ -210,7 +212,7 @@ out the paths and the capacity limits on its own.
 
 - **Owner:** Cloud Infrastructure Admin, with the network fabric provider
 - **Mitigation:** The documentation gives limits per outbound address and the steps to take when a
-  network exceeds them. A dedicated storage network (OSAC-6121 or a later phase of OSAC-5073) removes the
+  network exceeds them. A dedicated storage network (a later phase of OSAC-5073) removes the
   limit later.
 
 ### 2. Cluster internal networks over storage

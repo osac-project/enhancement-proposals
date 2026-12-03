@@ -3,7 +3,7 @@ title: bmaas-networking-ui
 authors:
   - dmanor@redhat.com
 creation-date: 2026-11-22
-last-updated: 2026-11-22
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1437
 prd: "prd.md"
@@ -73,8 +73,11 @@ section, for both network choices:
 - The step description, the network choice and `AutoExternalIpField`
   (including its bare-metal helper text) stay as they are today.
 
-Pickers: READY VirtualNetworks; Subnets and SecurityGroups of the selected
-VirtualNetwork with `status.state == READY`. The VMaaS
+Pickers: READY VirtualNetworks with interface role `primary`; Subnets and
+SecurityGroups of the selected VirtualNetwork with `status.state == READY`.
+An additional-role VirtualNetwork serves only the additional interfaces of
+VMs, and the backend rejects a server on one
+([design](design.md#network-attachment-and-validation)). The VMaaS
 `compute_instance_supported` Subnet filter and its helper text apply to the
 VM wizard only; `NetworkFields` takes the workload kind and skips them for
 bare metal.
@@ -231,6 +234,7 @@ cleanup), automatic and manual attachments.
 | `BareMetalInterfaceField` | fabric-only options in order; first selected; first port after every type change; one-port text; no-fabric-port error blocks Next; catalog lock |
 | `useBareMetalExternalIps`, `bareMetalInternalIpState` | attachment filter and joins; automatic ExternalIP without attachment; manual vs automatic split; one case per row of the design's tenant message table |
 | `buildBareMetalInstanceCreatePayload` | Custom with `interface`; Tenant default with the first port sends `[]`, with another port only `interface`; no `primary`; locked attachment omitted |
+| `BareMetalNetworkingStep` | the VirtualNetwork picker omits additional-role VirtualNetworks |
 | `BareMetalReviewStep` | Interface row |
 | `BareMetalNetworkingCard` | rows; status matched by `subnet_ref`; Internal IP for each `NETWORK_READY` case; manual and automatic external IPs; automatic ExternalIP without attachment text; no attach/detach |
 | `BareMetalActionsMenu`, `BareMetalActionButtons` | Delete aria-disabled with the tooltip for a manual attachment, including one with tenant-set auto labels; enabled with only an automatic one; list page issues one attachment query |

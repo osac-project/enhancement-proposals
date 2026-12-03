@@ -3,7 +3,7 @@ title: multi-fabric-east-west-networking
 authors:
   - vromanso@redhat.com
 creation-date: 2026-07-14
-last-updated: 2026-09-28
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1382
 prd:
@@ -240,6 +240,7 @@ Changing them requires delete + re-create. `servers` is mutable (resize).
 | FD-VAL-04 | Referenced VN must exist and be same-tenant | `NOT_FOUND` / `PERMISSION_DENIED` |
 | FD-VAL-05 | VN's NetworkClass must have `east_west_config.ethernet_ew.template_id` for `ETHERNET_EW` | `FAILED_PRECONDITION`: "NetworkClass missing template_id for ethernet_ew" |
 | FD-VAL-06 | Type `INFINIBAND_EW` / `NVLINK` rejected until Phase 2/3 | `UNIMPLEMENTED`: "type not yet supported" |
+| FD-VAL-07 | Referenced VN must have interface role `primary` ([Unified Networking — VirtualNetwork](/enhancements/OSAC-1433-unified-networking/design.md#virtualnetwork)); an additional-role VN serves only the additional interfaces of VMs | `INVALID_ARGUMENT`: "a FabricDomain needs a VirtualNetwork with interface role primary" |
 
 ### Why Phase 1 requires VirtualNetwork (1:1)
 
@@ -680,6 +681,8 @@ equivalent to "create a Server Cluster in a VPC" with an additional resource.
 - FD-VAL-05: reject `ETHERNET_EW` when VN's NetworkClass is missing
   `template_id` → `FAILED_PRECONDITION`.
 - FD-VAL-06: reject `INFINIBAND_EW` and `NVLINK` types → `UNIMPLEMENTED`.
+- FD-VAL-07: reject FabricDomain when the referenced VN has interface role
+  `additional` → `INVALID_ARGUMENT`.
 - Template resolution: operator resolves NetworkClass from VN, then
   `template_id` from `east_west_config.ethernet_ew`.
 - Condition transitions: `Ready=False` (Reason=Provisioning) → `Ready=True`

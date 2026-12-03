@@ -3,7 +3,7 @@ title: storage-connectivity-through-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-11-05
-last-updated: 2026-11-17
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-5073
 prd:
@@ -104,9 +104,14 @@ every default Cluster create there ([Known gaps](#known-gaps), [Locked: D10]).
 
 - A new storage CIDR field, NetworkClass field, capability, or manager task. [Locked: D3]
 - A creation gate for workloads on a VirtualNetwork without a NATGateway. [Locked: D4]
-- Dedicated storage networks or second NICs (OSAC-6121, open EP PRs #393 and #396), and tenant-isolated
-  storage networking (a later phase of OSAC-5073). The BMaaS `storage` port role stays reserved "for future
-  storage network attachments" ([OSAC-1201](/enhancements/OSAC-1201-baremetal-instance-types/design.md)).
+- Dedicated storage networks or second storage NICs, and tenant-isolated storage networking (a later phase
+  of OSAC-5073). OSAC-6121
+  ([VMaaS Networking](/enhancements/OSAC-1435-vmaas-networking/design.md#network-attachment-and-validation))
+  gives a ComputeInstance additional interfaces on additional-role VirtualNetworks: an address, no default
+  route, no NAT or ExternalIP, with SecurityGroups applied. It defines no storage network, and it does not
+  cover BareMetalInstances, Clusters, or the nodes that run VMs; this design does not use it. The BMaaS
+  `storage` port role stays reserved "for future storage network attachments"
+  ([OSAC-1201](/enhancements/OSAC-1201-baremetal-instance-types/design.md)).
 - Storage over transports other than Ethernet and IP: Fibre Channel, InfiniBand, and RDMA (RoCE, NVMe over
   RDMA, iSER), which cannot pass through SNAT. Also inbound connections from storage, and storage QoS.
 - The path after the NAT and storage-side access control (export rules, accounts, address rules). They
@@ -191,9 +196,12 @@ flowchart LR
 ```
 
 The diagram shows the two kinds of path. Tenant workloads always leave through their VirtualNetwork's
-NATGateway, so the storage system sees one NAT address per VirtualNetwork. VMaaS volumes never touch a
-tenant network; they use the hub node network. The provider may list that network in
-`excludedIpv4Cidrs`, which defaults to empty.
+NATGateway, so the storage system sees one NAT address per VirtualNetwork. For a VM this is the
+VirtualNetwork of its primary interface, which carries the default route; an additional-role VirtualNetwork
+takes no NATGateway, and every statement here about a VirtualNetwork's NATGateway means a primary-role one
+([VMaaS Networking](/enhancements/OSAC-1435-vmaas-networking/design.md#network-attachment-and-validation)).
+VMaaS volumes never touch a tenant network; they use the hub node network. The provider may list that
+network in `excludedIpv4Cidrs`, which defaults to empty.
 
 ### What OSAC guarantees and what is assumed outside it
 
@@ -397,7 +405,7 @@ When this is not enough, in order of effort:
 3. Spread workloads over more VirtualNetworks, each with its own NATGateway and address. A NATGateway has
    exactly one immutable ExternalIP, and a Cluster uses one Subnet, so this works per VirtualNetwork, not per
    Cluster.
-4. Move the load to a dedicated storage network once OSAC-6121 or a later phase of OSAC-5073 delivers one.
+4. Move the load to a dedicated storage network once a later phase of OSAC-5073 delivers one.
 
 #### Protocol notes
 
@@ -485,9 +493,12 @@ Manager.
 
 ## Alternatives (Not Implemented)
 
-- **Per-tenant storage VLAN or second storage NIC** (OSAC-6121, EP PRs #393 and #396; a later phase of
-  OSAC-5073). No NAT, real per-tenant isolation, and jumbo frames. It needs a multi-NIC API, per-tenant
-  storage-side VLANs, and manager work that do not exist yet. Kept as the later path.
+- **Per-tenant storage VLAN or second storage NIC** (a later phase of OSAC-5073). No NAT, real per-tenant
+  isolation, and jumbo frames. OSAC-6121 gives only ComputeInstances additional interfaces
+  ([VMaaS Networking](/enhancements/OSAC-1435-vmaas-networking/design.md#network-attachment-and-validation));
+  the storage clients that are nodes (the nodes that run VMs, CaaS workers, bare-metal hosts) are not
+  covered, and per-tenant storage-side VLANs and the manager work for them do not exist yet. Kept as the
+  later path.
 - **Fabric static routes for storage ranges.** The Fabric Manager would route storage destinations out of
   every VRF, whatever the tenant CIDRs. It needs a new contract task or capability, differs per fabric, and
   still lets a Cluster pod network capture the traffic inside the Cluster. Rejected. [Locked: D2]

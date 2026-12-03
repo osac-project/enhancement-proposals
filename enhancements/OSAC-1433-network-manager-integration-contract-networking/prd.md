@@ -3,7 +3,7 @@ title: network-manager-integration-contract
 authors:
   - dmanor@redhat.com
 creation-date: 2026-10-04
-last-updated: 2026-11-17
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1433
 see-also:
@@ -22,7 +22,7 @@ superseded-by:
 |-------|-------|
 | Author(s) | Dan Manor (dmanor@redhat.com) |
 | Jira | https://redhat.atlassian.net/browse/OSAC-1433 |
-| Date | 2026-11-11 |
+| Date | 2026-12-02 |
 
 ## Contents
 
@@ -47,16 +47,19 @@ Providers need a written statement of what the Fabric Manager must do and how OS
 ### 2.1 Goals
 
 - Providers plug in their fabric by writing only a Fabric Manager to one published contract (FR-1, FR-2, FR-7, FR-8).
-- A conforming Fabric Manager works with every workload service and with each OSAC Kubernetes Manager whose network type it declares (FR-3, FR-5).
+- A conforming Fabric Manager works with every workload service and with each OSAC Kubernetes Manager whose network type it declares and whose VM interface addressing it can serve (FR-3, FR-5, FR-15).
 - OSAC-owned standalone Kubernetes Manager profiles can run without selecting a Fabric Manager when their registration declares that capability (FR-4).
 - Providers prove their Fabric Manager with a repeatable conformance suite (FR-9, FR-11).
+- A provider's Fabric Manager can also serve the additional interfaces of VMs, and a provider that does not offer them changes nothing (FR-15).
 
 ### 2.2 Non-Goals
 
 - Provider-written Kubernetes Managers.
 - Network types other than `evpn` in this release.
 - Deployments outside the Unified Networking [support boundaries](/enhancements/OSAC-1433-unified-networking/design.md#networking-hub-support-boundary).
-- More than one network attachment per workload.
+- Additional interfaces for bare-metal servers and clusters.
+- External addresses or outbound internet access through a VM's additional interface.
+- Adding or removing an interface on a VM that already exists.
 
 ## 3. User Stories
 
@@ -66,16 +69,18 @@ Providers need a written statement of what the Fabric Manager must do and how OS
 - As a Cloud Infrastructure Admin, I want to register the Fabric Manager and select managers in NetworkClass, so that OSAC runs networking work through the contract.
 - As a Cloud Infrastructure Admin, I want to give the managers their backend settings and credentials, so that they can reach their backends.
 - As a Cloud Infrastructure Admin, I want to run the published conformance suite and know what it verifies (SecurityGroups: one VM check; full enforcement on each manager is a follow-up), so that I can tell registration apart from working connectivity, allocation, policy, and cleanup.
+- As a Cloud Infrastructure Admin, I want to know what my fabric must provide before I offer VMs with additional interfaces, and to prove it with the conformance suite, so that I offer them only when they work.
 
 ### 3.2 Tenant User
 
 - As a Tenant User, I want the same networking resources whatever manager implementation the provider uses, so that a change of implementation does not change my workflow.
+- As a Tenant User, I want the additional interfaces of my VMs to behave the same whatever fabric the provider uses, so that I can connect a VM to more than one of my networks without learning the provider's network.
 
 ## 4. Requirements
 
 ### 4.1 Functional Requirements
 
-- **FR-1:** Every Fabric Manager, whoever supplies it, follows one contract, and any conforming one works with each OSAC-shipped Kubernetes Manager whose network type it declares.
+- **FR-1:** Every Fabric Manager, whoever supplies it, follows one contract, and any conforming one works with each OSAC-shipped Kubernetes Manager whose network type it declares and whose VM interface addressing it can serve (FR-15).
 - **FR-2:** A Fabric Manager author can learn from one published contract what the Fabric Manager must do and how OSAC uses it, with no provider-specific OSAC code.
 - **FR-3:** Tenants use the same OSAC networking resources across workload services without selecting a provider backend. [Unified Networking PRD: FR-2, FR-6]
 - **FR-4:** An unknown manager name, a manager of the wrong type, an unknown capability or network type, a Kubernetes Manager not shipped by OSAC, a Kubernetes Manager whose network type the Fabric Manager does not declare, or a task outside the manager type's task set fails with a clear diagnostic; OSAC never substitutes another manager. For the standalone OSAC-7436 profile, Fulfillment accepts a structurally valid empty Fabric Manager when a Kubernetes Manager is selected, and the operator validates the registration's `fabric_manager_required` property during NetworkClass resolution.
@@ -88,7 +93,8 @@ Providers need a written statement of what the Fabric Manager must do and how OS
 - **FR-11:** A Cloud Infrastructure Admin can run the published conformance suite against a Fabric Manager and get pass, fail, or skip per test and an overall result, conformant or in progress. The suite derives a physical SecurityGroup no-op from the Fabric registration capability `security_group_physical_noop`; it skips only the blocked-port subcheck in the `baremetal` and `cluster` profiles, while every other required check still must pass. The standalone profile is outside this provider Fabric Manager suite.
 - **FR-12:** Supported workload interfaces get tenant IPv4 configuration through DHCP from the manager that owns them. OSAC computes each Subnet's address layout once at creation, from the provider's address plan, and each manager allocates only from its range, so VM and bare-metal addresses on a shared Subnet never overlap. A range the plan leaves empty is an empty list, and OSAC never allocates from it. [Unified Networking PRD: FR-1]
 - **FR-13:** Each manager enforces SecurityGroups at its own enforcement point (Kubernetes: VM pods; Fabric: bare-metal ports and VM addresses) exactly as the rules say, and never allows more. A Fabric Manager may declare the `security_group_physical_noop` registration capability when its physical SecurityGroup task or bind is a documented no-op. This is a supported provider limitation, not a temporary CaaS or BMaaS waiver: the manager flow succeeds, bare-metal traffic remains unfiltered, and OSAC does not claim that policy was applied. The NetworkClass status preserves the declaration for workload services and conformance. An enforcing manager creates one stateful policy object per group and binds the interfaces it handles to their selected groups (a VM pod before the VM exists, a bare-metal port before it carries tenant traffic, a VM address once it is known); when a tenant updates a group's rules, each enforcing manager replaces them in its object, and every bound interface follows. The Kubernetes Manager continues enforcing VM pod policy when the Fabric Manager's VM-address operation is a no-op.
-- **FR-14:** VM provisioning starts only after the Kubernetes Manager applied the VM's NetworkAttachment: VMaaS creates the VM with its requested network already configured, so its first boot uses that network.
+- **FR-14:** VM provisioning starts only after the Kubernetes Manager applied each of the VM's NetworkAttachments: VMaaS creates the VM with its requested networks already configured, so its first boot uses them.
+- **FR-15:** A provider can offer VMs with additional interfaces when its Fabric Manager serves them. For each additional interface the fabric provides the address and carries the traffic on that interface's own network, apart from the VM's primary interface and from other tenants; an additional interface has no default route and no external access, and security groups apply on it as on the primary interface. The provider declares that its Fabric Manager serves additional interfaces, and proves it with the additional-interface part of the conformance suite, which runs only for a Fabric Manager that declares it. A provider that does not offer them runs every other service unchanged, and its tenants cannot create networks for additional interfaces. [Unified Networking PRD: FR-12, FR-13]
 
 ### 4.2 Non-Functional Requirements
 
@@ -99,7 +105,7 @@ None.
 - **Unified Networking:** the shared resources, tenant-visible behavior, and SecurityGroup semantics that every conforming implementation preserves.
 - **Manager designs:** each manager's settings, network types, limits, prerequisites, and hub permissions.
 - **Workload service designs:** when each service creates and deletes NetworkAttachments and how it uses manager results.
-- **Manager implementations:** provider Fabric Managers; OSAC's Kubernetes Managers (this release: `cudn_evpn`).
+- **Manager implementations:** provider Fabric Managers; OSAC's Kubernetes Managers (this release: one for primary interfaces, one for additional interfaces).
 
 ---
 

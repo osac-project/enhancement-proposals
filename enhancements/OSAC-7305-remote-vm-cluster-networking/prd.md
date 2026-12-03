@@ -4,12 +4,13 @@
 |-------------|---------|
 | Author(s)   | Yoni Bettan (yonibettan@gmail.com) |
 | Jira        | https://redhat.atlassian.net/browse/OSAC-7305 |
-| Date        | 2026-11-09 |
+| Date        | 2026-12-02 |
 
 This PRD is tracked by OSAC-7307 and extends the
 [VMaaS Networking PRD](/enhancements/OSAC-1435-vmaas-networking/prd.md), which
-defines how a VM is attached to one tenant Subnet and SecurityGroup set, reports
-its address, and reaches the outside world. That PRD inherits the
+defines how a VM's primary interface and any additional interfaces are each
+attached to a tenant Subnet and its SecurityGroups, how the VM reports its
+addresses, and how it reaches the outside world. That PRD inherits the
 [Unified Networking deployment and hub support
 boundaries](/enhancements/OSAC-1433-unified-networking/prd.md); the hub boundary
 excludes VMs outside the hub, and this document is the increment that lifts that
@@ -38,6 +39,8 @@ boundary.
   registered, by the Cloud Infrastructure Admin together with the provider's
   network team. No per-tenant or per-VM networking setup is needed, and the
   management cluster needs this preparation only if tenants are assigned to it.
+  Where the provider offers VMs additional interfaces, the same one-time
+  preparation covers them, and a cluster without it is not prepared.
 - The Cloud Provider Admin assigns one registered VM cluster to each tenant when
   the tenant is created, so one deployment can host different tenants on
   different clusters. That cluster can be the management cluster or a workload
@@ -53,9 +56,13 @@ boundary.
 - A cluster can be removed from VM hosting only when no tenant is assigned to
   it; a removed cluster is no longer available for assignment.
 - When provider networking is enabled, a VM on its tenant's assigned cluster
-  attaches to one tenant Subnet and its SecurityGroups, either selected
+  attaches its primary interface to one tenant Subnet and its SecurityGroups,
+  either selected
   explicitly or resolved from tenant defaults, receives its tenant IPv4 address,
-  and reports network readiness before it reports ready.
+  and reports network readiness before it reports ready. Where the provider
+  offers additional interfaces, each one attaches to its own Subnet and
+  SecurityGroups and reports its address. Every interface of a VM is on the
+  tenant's assigned cluster.
 - External access for those VMs with the same behavior as on the management
   cluster today, including pool-allocated ExternalIPs, attachments, and outbound
   translation.
@@ -127,8 +134,8 @@ boundary.
 
 ### Tenant User
 
-- As a Tenant User, I want to create a VM with my requested Subnet and
-  SecurityGroups, or with my tenant defaults, and see its address and network
+- As a Tenant User, I want to create a VM with my requested Subnets and
+  SecurityGroups, or with my tenant defaults, and see its addresses and network
   readiness, so that I can run workloads the same way I do today.
 - As a Tenant User, I want to expose my VM through a pool-allocated external
   address, so that clients outside the tenant network can reach it.

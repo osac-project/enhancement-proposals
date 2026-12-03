@@ -3,7 +3,7 @@ title: cudn-evpn-k8s-manager-phase-1-networking
 authors:
   - Benny Kopilov
 creation-date: 2026-09-03
-last-updated: 2026-11-12
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-4291
 prd:
@@ -17,6 +17,7 @@ see-also:
   - "/enhancements/OSAC-1433-default-networking"
   - "/enhancements/OSAC-2135-caas-bare-metal-worker-provisioning"
   - "/enhancements/OSAC-1382-multi-fabric-east-west-networking"
+  - "/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking"
 replaces:
   - "N/A"
 superseded-by:
@@ -34,6 +35,8 @@ The design is normative for the owner-Subnet model in [contract §4.7–§4.10](
 The data handoff from the Fabric Manager to `cudn_evpn` (the L3 and L2 VNIs, the address layout, the VM gateway, and the route targets) is the one [contract §4.8–§4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#49-network-types-and-the-network-segment) defines; this design restates it where it uses it.
 
 The manager runs on the tenant's assigned VM-hosting cluster: the namespace, CUDN, and NetworkPolicies it creates for a tenant's VirtualNetwork live on that cluster, while OSAC control CRs stay on the deployment's management hub. In this design, "hub network" and "hub namespace" mean the CUDN and namespace on that VM-hosting cluster.
+
+`cudn_evpn` serves interface role `primary` ([contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)): the NetworkClass selects it as `k8s_manager`, every primary-role VirtualNetwork records it, and it builds each VM's primary interface. A VM's additional interfaces are on additional-role VirtualNetworks, which the sibling Kubernetes Manager [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md) builds; they never reach this manager. Its behavior is the same with or without that sibling selected.
 
 This manager inherits the [Unified Networking deployment support
 boundary](/enhancements/OSAC-1433-unified-networking/design.md#deployment-support-boundary):
@@ -53,11 +56,12 @@ connects VMs from the tenant's cluster to bare-metal servers on the fabric.
 
 This design builds on and interacts with several networking designs:
 
-- **OSAC-1435 VMaaS Networking** — VMaaS creates the NetworkAttachment, then creates the VM in the namespace returned by Kubernetes `apply_network_attachment` (`vm_attachment.namespace`). That namespace belongs to the VirtualNetwork (`osac-vn-<VirtualNetwork API ID>`), not to an individual Subnet. VMaaS neither derives a namespace from the Subnet name nor applies a subnet-count gate; a non-owner Subnet attachment fails at the Kubernetes apply as final.
+- **OSAC-1435 VMaaS Networking** — VMaaS creates the NetworkAttachment of the VM's primary interface, then creates the VM in the namespace returned by its Kubernetes `apply_network_attachment` (`vm_attachment.namespace`). A VM's additional interfaces have their own NetworkAttachments, applied by the additional-role manager with that namespace as input; they add interfaces to the same VM and never choose its namespace. That namespace belongs to the VirtualNetwork (`osac-vn-<VirtualNetwork API ID>`), not to an individual Subnet. VMaaS neither derives a namespace from the Subnet name nor applies a subnet-count gate; a non-owner Subnet attachment fails at the Kubernetes apply as final.
 - **OSAC-1436 CaaS Networking** — CaaS worker BareMetalInstances belong to the owning Cluster's tenant and reference that Cluster's Subnet and SecurityGroups. Physical worker attachments use the Fabric Manager path and do not need a VM namespace or CUDN; the VirtualNetwork's namespace, baseline deny, and SecurityGroup policies still exist for VM workloads.
 - **OSAC-1437 BMaaS Networking** — Bare-metal servers provisioned via `BareMetalNetworkAttachment` are L2/L3 peers of EVPN-bridged VMs. This design validates same-subnet (L2) and cross-subnet (L3 via fabric ipVRF) connectivity in test cases.
-- **OSAC-1433 Default Networking** — Tenant onboarding uses the deployment's single NetworkClass, created from `global.networking.networkClass`, `global.networking.fabricManager`, and `global.networking.k8sManager`. VMaaS requires a Kubernetes Manager, so a deployment with VMaaS must not default to no Kubernetes Manager. When the deployment selects `cudn_evpn`, the installation prerequisites are required and the default Subnet is the owner of the CUDN because the default Subnet must be READY before another Subnet of that VirtualNetwork can be created.
+- **OSAC-1433 Default Networking** — Tenant onboarding uses the deployment's single NetworkClass, created from `global.networking.networkClass`, `global.networking.fabricManager`, `global.networking.k8sManager`, and the optional `global.networking.additionalK8sManager`. VMaaS requires a Kubernetes Manager, so a deployment with VMaaS must not default to no Kubernetes Manager. The tenant default VirtualNetwork is always primary-role, so the manager selected as `k8sManager` builds it. When the deployment selects `cudn_evpn`, the installation prerequisites are required and the default Subnet is the owner of the CUDN because the default Subnet must be READY before another Subnet of that VirtualNetwork can be created.
 - **OSAC-2135 CaaS BM Worker Provisioning** — Worker BareMetalInstances use the owning Cluster's tenant and reference the Cluster's tenant Subnet and SecurityGroups. If the Subnet uses `cudn_evpn`, the worker uses the Fabric physical-attachment path; it does not join the VM CUDN or use the VM namespace. Worker lifecycle remains owned by OSAC-2135.
+- **OSAC-6121 OpenPERouter EVPN Kubernetes Manager** — The [additional-role Kubernetes Manager](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md) builds additional-role VirtualNetworks and a VM's additional interfaces. The two managers never call each other. A VM with additional interfaces runs in this manager's VirtualNetwork namespace, where the additional-role manager writes its own owner-labelled objects and removes them in its delete tasks. Each manager has its own EVPN endpoint on every VM-capable node. Both are described under [the role](#osac-aap-cudn_evpn-k8s-manager-role).
 - **OSAC-1382 Multi-Fabric East-West** — Phase 1 east-west isolation domains will need to work across EVPN-bridged and non-EVPN subnets. Inter-domain routing with EVPN transport is TBD (out of scope for Phase 1).
 
 ## Motivation
@@ -87,7 +91,8 @@ OSAC's NetworkClass dispatcher supports dual-manager provisioning (fabric + k8s)
 
 - Cross-cluster VM networking: one tenant's VMs on more than one cluster, or VMs on different clusters sharing a VirtualNetwork or Subnet (deferred to OSAC-3667 Phase 2)
 - Inter-subnet L3 routing between VMs on same cluster (requires OVN Connectors)
-- Multiple fabric-reachable VM networks per VirtualNetwork, or multi-NIC VMs with a NIC per Subnet (deferred to Phase 2 when OVN-K supports secondary CUDNs)
+- Multiple fabric-reachable VM networks per VirtualNetwork (needs several networks per IP-VRF in OVN-Kubernetes, [contract §4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#osac-kubernetes-manager-tasks-osac-internal))
+- Interface role `additional`: a VM's additional interfaces are built by [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md), because OVN-Kubernetes supports EVPN only on primary networks. This manager builds the primary interface only
 - IPv6 or dual-stack support (Phase 1 is IPv4-only)
 - Automatic gateway MAC coordination (manual prerequisite) (physical hosts on an EVPN Subnet only; open, contract §4.9)
 - Automatic VTEP provisioning (manual prerequisite)
@@ -96,9 +101,9 @@ OSAC's NetworkClass dispatcher supports dual-manager provisioning (fabric + k8s)
 
 **Central Design Statement:**
 
-Phase 1 extends an existing Netris VPC and its VNets into OpenShift. **A VirtualNetwork has one hub CUDN, owned by the first Subnet whose Kubernetes create claims it.** Every Subnet with `cudn_evpn` is provisioned through both managers, and sibling Subnets are accepted. The owner Subnet keeps the CUDN and supports VMs; a VM attachment on a sibling Subnet fails at apply; the tenant sees its eligibility fields and `SubnetDoesNotSupportVMs` with fixed guidance to choose a supported Subnet. Bare-metal attachments on that sibling continue to work. Secondary CUDNs and multi-NIC VMs remain deferred.
+Phase 1 extends an existing Netris VPC and its VNets into OpenShift. **A VirtualNetwork has one hub CUDN, owned by the first Subnet whose Kubernetes create claims it.** Every Subnet with `cudn_evpn` is provisioned through both managers, and sibling Subnets are accepted. The owner Subnet keeps the CUDN and supports VMs; a VM attachment on a sibling Subnet fails at apply; the tenant sees its eligibility fields and `SubnetDoesNotSupportVMs` with fixed guidance to choose a supported Subnet. Bare-metal attachments on that sibling continue to work. `cudn_evpn` serves interface role `primary`: the CUDN is the VM's primary network and carries its primary interface. A VM's additional interfaces are delivered by the sibling manager [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md) on additional-role VirtualNetworks, not by this one.
 
-This design introduces a new k8s manager (`cudn_evpn`) registered via osac-installer ConfigMap, used when a NetworkClass declares `k8s_manager: "cudn_evpn"`.
+This design introduces a new k8s manager (`cudn_evpn`) registered via osac-installer ConfigMap, used when a NetworkClass declares `k8s_manager: "cudn_evpn"`, the Kubernetes Manager for primary-role VirtualNetworks.
 
 **Resource Mapping:**
 
@@ -108,7 +113,7 @@ This design introduces a new k8s manager (`cudn_evpn`) registered via osac-insta
 | Owner Subnet (first Kubernetes create to claim) | Netris VNet (L2 macVRF) | CUDN (primary) | ✅ VMs allowed |
 | Sibling Subnet | Netris VNet (L2 macVRF) | — (owner's CUDN persists) | ❌ VM attachment fails as final; bare metal works |
 
-- **One CUDN per VirtualNetwork** (Phase 1 limitation - OVN-K lacks secondary CUDN support)
+- **One CUDN per VirtualNetwork** (Phase 1 limitation - OVN-Kubernetes needs a distinct IP-VRF VNI per network, and the fabric has one per VirtualNetwork)
 - **Multiple VNets per VPC** (Netris fabric capability - all share same IP-VRF)
 - **CUDN created on Subnet provisioning** (not on VM creation)
 - **CUDN persists when sibling Subnets are added**; only the owner Subnet's Kubernetes delete removes it
@@ -141,10 +146,10 @@ This design introduces a new k8s manager (`cudn_evpn`) registered via osac-insta
 
 Key resources:
 - **VirtualNetwork** (fulfillment-service + osac-operator CRD): Fabric `create_virtual_network` creates the Netris VPC; its L3 VNI is recorded in `status.l3Vni`
-- **NetworkClass** (fulfillment-service): extended with `k8s_manager` field (already exists)
+- **NetworkClass** (fulfillment-service): `k8s_manager` (already exists) selects the Kubernetes Manager for primary-role VirtualNetworks, here `cudn_evpn`. `additional_k8s_manager` selects the one for additional-role VirtualNetworks; selecting `cudn_evpn` as `additional_k8s_manager` sets the NetworkClass FAILED, because its registration does not list that role
 - **Subnet** (fulfillment-service + osac-operator CRD): triggers fabric (VNet) and Kubernetes (CUDN claim) provisioning; its L2 VNI is recorded in `status.networkSegment`
 - **ClusterUserDefinedNetwork** (OVN-Kubernetes CRD): k8s manager creates with EVPN transport, macVRF/ipVRF VNI and explicit route targets `0:<VNI>`
-- **VirtualNetwork namespace** (Kubernetes): `osac-vn-<VirtualNetwork API ID>`, owned by the VirtualNetwork; every VM and every SecurityGroup policy of the VirtualNetwork lives there
+- **VirtualNetwork namespace** (Kubernetes): `osac-vn-<VirtualNetwork API ID>`, owned by the VirtualNetwork; every VM whose primary interface is on the VirtualNetwork, and every SecurityGroup policy of the VirtualNetwork, lives there. It may also hold objects of the additional-role manager for those VMs' additional interfaces
 - **FRRConfiguration** (FRR operator CRD): installation prerequisite (not created by k8s manager), auto-updated by OVN-Kubernetes when CUDN appears
 
 ### Workflow Description
@@ -223,7 +228,7 @@ sequenceDiagram
 - `VTEP` (k8s.ovn.org/v1, OVN-Kubernetes) — prerequisite, not created by k8s manager
 - `Namespace` and `NetworkPolicy` (core/v1 and networking.k8s.io/v1, Kubernetes) — the VirtualNetwork namespace, its baseline deny, and SecurityGroup policy objects
 
-**No changes** to existing fulfillment-service proto schema. NetworkClass.k8s_manager field already exists.
+**No changes** to existing fulfillment-service proto schema. NetworkClass.k8s_manager field already exists. The interface-role fields (`VirtualNetwork.spec.interface_role`, `NetworkClass.additional_k8s_manager`) are [Unified Networking's](/enhancements/OSAC-1433-unified-networking/design.md#virtualnetwork); this manager adds none.
 
 **Topology admission and ownership:**
 
@@ -283,17 +288,17 @@ The fulfillment service does not count Subnets, count VMs, inspect Kubernetes, o
 - in a tenant's default VirtualNetwork, the default Subnet is READY before another Subnet may be created, so the default Subnet becomes the `cudn_evpn` owner ([Unified — Creation readiness gates](/enhancements/OSAC-1433-unified-networking/design.md#creation-readiness-gates));
 - the CIDR, address plan, and ordinary field checks pass.
 
-Every Subnet whose NetworkClass has `cudn_evpn` is stored and provisioned by both managers. Otherwise-valid sibling Subnets are accepted and become READY; only Kubernetes `create_subnet` knows whether a Subnet may serve VMs. A non-owner Subnet's VM attachments fail at apply with `retryable: false` ([contract §4.7, Implementation limits](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)).
+Every Subnet of a primary-role VirtualNetwork whose NetworkClass has `cudn_evpn` as `k8s_manager` is stored and provisioned by both managers. A Subnet of an additional-role VirtualNetwork records the additional-role manager and never reaches `cudn_evpn`. Otherwise-valid sibling Subnets are accepted and become READY; only Kubernetes `create_subnet` knows whether a Subnet may serve VMs. A non-owner Subnet's VM attachments fail at apply with `retryable: false` ([contract §4.7, Implementation limits](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)).
 
 **Deletion guard, not workload deletion.** The fulfillment service rejects a Subnet delete with `FAILED_PRECONDITION` while any workload's stored network attachment references the Subnet, naming the first blocking workload ID ([Unified — Deletion dependency guards](/enhancements/OSAC-1433-unified-networking/design.md#deletion-dependency-guards)). Networking never deletes a ComputeInstance, BareMetalInstance, or Cluster; the owning workload service does. This guard is the only Subnet-level workload constraint this feature adds, and it applies to every Subnet, owner or sibling.
 
 #### VMaaS: VM Placement Validation
 
-VMaaS does not validate the Subnet count or the CUDN owner. It creates the NetworkAttachment first, then creates the VM in the namespace Kubernetes `apply_network_attachment` returns ([OSAC-1435 — Create](/enhancements/OSAC-1435-vmaas-networking/design.md#create)):
+VMaaS does not validate the Subnet count or the CUDN owner. It creates the NetworkAttachments first, then creates the VM in the namespace the primary interface's Kubernetes `apply_network_attachment` returns ([OSAC-1435 — Create](/enhancements/OSAC-1435-vmaas-networking/design.md#create)):
 
-1. The ComputeInstance controller creates `NetworkAttachment computeinstance-<API ID>` with the selected Subnet and SecurityGroups.
-2. The networking controller runs Kubernetes `apply_network_attachment`. On the owner Subnet it binds the VM to the SecurityGroup policies and returns `vm_attachment: {namespace: osac-vn-<VirtualNetwork API ID>}`.
-3. VMaaS creates the VM in that namespace. The namespace belongs to the VirtualNetwork, not to the Subnet; VMaaS never derives it from a Subnet name.
+1. The ComputeInstance controller creates `NetworkAttachment computeinstance-<API ID>` for the VM's primary interface, with its Subnet and SecurityGroups. This is the only attachment of a VM that `cudn_evpn` receives: an additional interface's NetworkAttachment (`computeinstance-<API ID>-net<i>`) is on an additional-role VirtualNetwork and goes to that role's manager.
+2. The networking controller runs Kubernetes `apply_network_attachment`. On the owner Subnet it binds the VM to the SecurityGroup policies and returns `vm_attachment: {namespace: osac-vn-<VirtualNetwork API ID>}`. The result has no `network` key: the interface uses the namespace's own network, and OSAC rejects a `network` from a primary-role manager.
+3. VMaaS creates the VM in that namespace. The namespace belongs to the VirtualNetwork, not to the Subnet; VMaaS never derives it from a Subnet name. For a VM with additional interfaces, OSAC passes this namespace to the additional-role manager as `vm_namespace` before the VM is created ([VMaaS — Create](/enhancements/OSAC-1435-vmaas-networking/design.md#create)).
 4. A non-owner Subnet's apply fails with `retryable: false`. Its diagnostic uses VM eligibility terms: `Subnet <X> does not support VMs (VM supported: false): Only one Subnet in this VirtualNetwork supports VMs at a time. Create the VM on a Subnet that supports VMs, such as Subnet <Y>.` Here X is the selected Subnet and Y is the current owner in the same tenant and VirtualNetwork, identified from the current CUDN; Y is not necessarily the first Subnet created. Omit the example when a current supported Subnet cannot be identified. Once the Kubernetes apply has failed finally and the selected Subnet records `computeInstanceSupported: false`, VMaaS sets `NetworkReady=False`, reason `SubnetDoesNotSupportVMs`, and phase `Failed`; no VM is created. Feedback exposes that reason with the fixed public message `The selected Subnet does not support VMs. Create the VM on a Subnet that supports VMs.` in the existing ComputeInstance network condition, so API, CLI and UI show the same guidance. The detailed diagnostic stays in hub `status.jobs`. True or unknown eligibility keeps `NetworkAttachmentFailed`; retryable failures stay progressing. This classification runs after failure, never as a create/apply gate, and adds no manager result field ([VMaaS — Network status](/enhancements/OSAC-1435-vmaas-networking/design.md#network-status-and-address-discovery)). The tenant recreates the VM on a supported Subnet; no automatic retry or attachment update is introduced. VMaaS does not pre-check ownership, because only the Kubernetes Manager knows the owner ([contract §4.7, Implementation limits](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)).
 
 | Subnet | Kubernetes `create_subnet` | VM attachment |
@@ -306,7 +311,7 @@ VMaaS does not validate the Subnet count or the CUDN owner. It creates the Netwo
 
 #### osac-operator: Sequential Provisioning
 
-The Subnet controller plans one target per manager in the Subnet's `status.networkManagers` and runs the contract's jobs in order ([contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)). It does not count Subnets, read the CUDN, or decide ownership.
+The Subnet controller plans one target per manager in the Subnet's `status.networkManagers` and runs the contract's jobs in order ([contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)). It does not count Subnets, read the CUDN, or decide ownership. A VirtualNetwork takes the Kubernetes Manager of its interface role at create and its children copy it, so `cudn_evpn` is in `status.networkManagers.kubernetes` exactly for resources under a primary-role VirtualNetwork.
 
 **Create order:**
 
@@ -338,6 +343,7 @@ The data path is the contract's: Fabric `create_virtual_network` publishes `l3_v
 | `network_segment: {type: evpn, l2_vni}` | Fabric `create_subnet` returns the L2 segment; OSAC validates and stores it before launching the Kubernetes task. The CUDN uses it for `macVRF.vni` and route target `0:<l2_vni>`. |
 | `ipam` | OSAC's recorded Subnet layout, sent to both managers. `cudn_evpn` derives `reservedSubnets`, `infrastructureSubnets`, and `defaultGatewayIPs` from it; the Fabric returns no address ranges. |
 | `ipam.gateway_ipv4` | OVN-Kubernetes serves it to VMs. Netris also serves this address to physical hosts; its gateway MAC behavior is documented in OSAC-2434. |
+| `vm_services` | From this manager's registration and the VirtualNetwork's interface role: always `{gateway: kubernetes, dhcp: kubernetes, default_route: true}` ([contract §4.5](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#45-task-input)). It states what this manager already does: OVN-Kubernetes serves the VM gateway and DHCP and offers the gateway as router. The role accepts the key and does not branch on it. |
 
 The [Netris Fabric Manager design, OSAC-2434](/enhancements/OSAC-2434-netris-fabric-manager-networking/design.md) owns its task files, naming, registration, physical attachment behavior, SecurityGroup no-ops, ExternalIP/NAT, FabricDomain, lab evidence, and implementation gaps. In particular, see [Gateway and DHCP](/enhancements/OSAC-2434-netris-fabric-manager-networking/design.md#gateway-and-dhcp) for physical DHCP and [Cluster ingress addresses](/enhancements/OSAC-2434-netris-fabric-manager-networking/design.md#cluster-ingress-addresses) for fulfillment-owned LB VIP allocation and guest MetalLB announcements. None of those provider internals is an additional input to `cudn_evpn`.
 
@@ -394,7 +400,7 @@ The role reads the CUDN before deciding what to write. The executable task and i
 | Being deleted, with its owner still present | Fail with `retryable: true`; after it is gone the next create can claim a new CUDN. This includes an existing sibling whose create task is rerun, not just a newly created Subnet. A missing owner takes the orphan failure path below. |
 | Foreign ownership | Fail with `retryable: false`; never adopt or overwrite it. |
 
-An owned CUDN carries `osac.openshift.io/owner-kind: Subnet`, `osac.openshift.io/owner-id: <Subnet API ID>`, `osac.openshift.io/k8s-manager: cudn_evpn`, tenant and VirtualNetwork labels, and the `owner-reference` and `owner-subnet` annotations. An owner succeeds and publishes `compute_instance_supported: true` with an empty reason only after `TransportAccepted`, `NetworkCreated`, and `NetworkAllocationSucceeded` are all True. Missing or unaccepted VTEP and CUDN readiness timeouts are retryable.
+An owned CUDN carries `osac.openshift.io/owner-kind: subnet`, `osac.openshift.io/owner-id: <Subnet API ID>`, `osac.openshift.io/k8s-manager: cudn_evpn`, tenant and VirtualNetwork labels, and the `owner-reference` and `owner-subnet` annotations. An owner succeeds and publishes `compute_instance_supported: true` with an empty reason only after `TransportAccepted`, `NetworkCreated`, and `NetworkAllocationSucceeded` are all True. Missing or unaccepted VTEP and CUDN readiness timeouts are retryable.
 
 When the CUDN belongs to another Subnet, the role must read that owner's CR from the hub API server, not an informer cache, using `osac.openshift.io/subnet-uuid=<owner-subnet>` in the OSAC namespace. Verify a unique match in the same tenant and VirtualNetwork. A deletion timestamp makes the create retryable even while the CUDN has none; after deletion finishes, the next successful create can claim the network. If the owner CR is gone but the CUDN still exists, fail finally with an orphaned-hub-network diagnostic, change nothing, and adopt nothing, even if the CUDN is terminating. API read errors retry; an ambiguous or mismatched owner is a final ownership conflict. The role reads Subnet CRs only for this ownership check and never mutates them.
 
@@ -418,6 +424,16 @@ An already successful sibling is not automatically promoted. Its overlay range r
 - Kubernetes `create_security_group` creates `osac-sg-<SecurityGroup ID>` in that namespace. Its rules are the group's rules (`tcp`/`udp` with port/endPort, `all` without ports, the CIDR as `ipBlock`); its podSelector matches no pod until an attachment binds one, so the create needs no Subnet, CUDN, or VM.
 - Kubernetes `apply_network_attachment` adds `osac.openshift.io/compute-instance-id: <VM ID>` to each selected group's podSelector and returns `vm_attachment: {namespace: osac-vn-<VN ID>}`. `delete_network_attachment` removes the VM ID. A rule update replaces the rules and keeps the members; a bind or unbind changes the members and keeps the rules.
 - A VM with no SecurityGroup gets only the baseline deny. On a sibling Subnet, `apply_network_attachment` fails as final with the VM eligibility diagnostic; its delete succeeds because nothing was bound.
+- The contract identifies an attachment by its target and Subnet. A VM has exactly one primary interface, so `cudn_evpn` receives one attachment per VM, and keying policy membership by the VM ID alone is that identity.
+- These NetworkPolicies act on the pod's primary network, which is the VM's primary interface. They neither allow nor block traffic on a VM's additional interfaces; the additional-role manager enforces those with its own policy objects.
+
+**Namespace sharing with the additional-role manager:**
+
+When the deployment selects an additional-role Kubernetes Manager, a VM with additional interfaces still runs in `osac-vn-<VirtualNetwork API ID>` of its primary interface. OSAC passes that namespace to the additional-role manager's attachment tasks; the managers never call each other ([contract §4.1](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#41-manager-types)).
+
+- The namespace may therefore hold objects that are not `cudn_evpn`'s: for [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md), a namespace label `subnet.osac.openshift.io/<Subnet API ID>` per attached additional-role Subnet, MultiNetworkPolicies, and the NetworkAttachmentDefinition that OVN-Kubernetes creates from the label. The MultiNetworkPolicies carry the additional manager's owner labels (`osac.openshift.io/k8s-manager: openperouter_evpn`); it removes them and its namespace label in its delete tasks, and OVN-Kubernetes then removes the NetworkAttachmentDefinition.
+- `cudn_evpn` changes and deletes only objects whose owner labels are its own. A re-run of `create_virtual_network` restores its own namespace labels and annotations with a merge patch and leaves every label it does not own in place; it never replaces the namespace's label set.
+- `cudn_evpn` removes the namespace only in `delete_virtual_network`. That task still runs only after every VM of the namespace is gone ([Deletion order and ownership](#osac-aap-cudn_evpn-k8s-manager-role)), so the additional-role manager's delete tasks have already removed its objects.
 
 **`delete_subnet` ownership:**
 
@@ -428,12 +444,18 @@ The [role](https://github.com/osac-project/osac/blob/main/osac-aap/collections/a
 1. The fulfillment service rejects the Subnet delete with `FAILED_PRECONDITION` while any workload's stored network attachment references the Subnet, naming the first blocking workload ID ([Unified — Deletion dependency guards](/enhancements/OSAC-1433-unified-networking/design.md#deletion-dependency-guards)). The workload service deletes the workload and its NetworkAttachment; networking does not.
 2. OSAC then runs Kubernetes `delete_subnet` (only after every overlay attachment is gone), followed by Fabric `delete_subnet` ([contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)).
 3. The owner Subnet's Kubernetes task deletes the CUDN and waits until it is gone, so OVN releases the VNIs before Fabric `delete_subnet` frees the L2 VNI. A sibling's Kubernetes task changes nothing; Fabric removes its VNet.
-4. The VirtualNetwork namespace, the `osac-baseline-deny` policy, and the `osac-sg-<SecurityGroup ID>` policies remain. They are owned by the VirtualNetwork and its SecurityGroups, not by a Subnet. Kubernetes `delete_virtual_network` removes the namespace and, with it, the baseline deny, only after the VirtualNetwork's children are gone.
+4. The VirtualNetwork namespace, the `osac-baseline-deny` policy, and the `osac-sg-<SecurityGroup ID>` policies remain. They are owned by the VirtualNetwork and its SecurityGroups, not by a Subnet. Kubernetes `delete_virtual_network` removes the namespace and, with it, the baseline deny, only after the VirtualNetwork's children are gone. That is also after every VM that runs in the namespace is gone, including a VM with additional interfaces: each such VM's stored primary attachment references a Subnet of this VirtualNetwork, the reference blocks that Subnet's delete, and the Subnet blocks the VirtualNetwork's delete. A VM's NetworkAttachments, of every interface, are deleted with the VM, so the additional-role manager has removed its objects from the namespace before `delete_virtual_network` runs; deleting the namespace would remove any leftover with it.
 5. Networking never deletes VMs, BareMetalInstances, or Clusters. A rejected Subnet delete leaves every workload untouched.
 
 The Fabric's backend cleanup and child-object checks are defined in [OSAC-2434](/enhancements/OSAC-2434-netris-fabric-manager-networking/design.md). They are a safety net after OSAC's dependency guards, not a workload-deletion mechanism.
 
 **VirtualNetwork finalizer:** the VirtualNetwork keeps `osac.openshift.io/virtualnetwork-finalizer` while any child Subnet, SecurityGroup, NATGateway, or FabricDomain exists. After its children are gone, Kubernetes `delete_virtual_network` removes the namespace and baseline, and Fabric deletion removes the VPC ([Unified — Deletion dependency guards](/enhancements/OSAC-1433-unified-networking/design.md#deletion-dependency-guards)).
+
+**EVPN endpoint:**
+
+`cudn_evpn`'s EVPN endpoint ([contract §4.1](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#41-manager-types)) is FRR-K8s on the host of every VM-capable node, with the VTEP of OVN-Kubernetes: the node's BGP sessions to the fabric come from the installation-time FRRConfiguration, and its VTEP address from the CIDR of the VTEP CR `tenant-vtep`. The provider's fabric peers with it. The Fabric extends every VirtualNetwork's IP-VRF and every Subnet's MAC-VRF to every EVPN endpoint; `cudn_evpn` imports only those of primary-role VirtualNetworks. Per VM-hosting cluster, the Cloud Infrastructure Admin and the provider agree on its AS, its BGP addresses, and its VTEP CIDR.
+
+A deployment that also selects [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md) has a second, separate EVPN endpoint on the same nodes (OpenPERouter, with its own BGP sessions and its own VTEP CIDR). The fabric peers with both, and the two VTEP CIDRs must not overlap. `cudn_evpn` configures neither endpoint.
 
 **FRRConfiguration Handling:**
 
@@ -497,10 +519,18 @@ data:
   name: cudn_evpn  # Field name 'name' per OSAC-1433 schema (not 'manager')
   ansible_role: osac.templates.cudn_evpn
   network_type: evpn
+  # No `interface_roles`, `vm_gateway`, or `vm_dhcp` key: the defaults apply
+  # (`primary`, `kubernetes`, `kubernetes`).
   # No `capabilities` key: IPv4 is mandatory and is not a capability, and
   # cudn_evpn does not declare security_group_icmp (a NetworkPolicy cannot
   # match ICMP).
 ```
+
+**Resolved registration values:**
+- The registration is unchanged and sets none of the optional keys `interface_roles`, `vm_gateway`, and `vm_dhcp` ([contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)), so it resolves to `interface_roles: primary`, `vm_gateway: kubernetes`, and `vm_dhcp: kubernetes`.
+- A NetworkClass may select `cudn_evpn` as `k8s_manager`. Selecting it as `additional_k8s_manager` sets the NetworkClass FAILED, because the registration does not list `additional`.
+- The NetworkClass records the entry `status.networkManagers.kubernetes: {name: cudn_evpn, ansibleRole: osac.templates.cudn_evpn, vmGateway: kubernetes, vmDhcp: kubernetes}`. A primary-role VirtualNetwork copies it and its children copy it; the values are fixed for the resource's life.
+- Every task of those resources gets `vm_services: {gateway: kubernetes, dhcp: kubernetes, default_route: true}`. Because `vm_dhcp` is `kubernetes`, `cudn_evpn` does not need the Fabric capability `vm_dhcp`, and its Subnets keep the address plan's overlay range.
 
 **Capability Fields:**
 - The registration declares no capability. In particular it does not declare
@@ -531,13 +561,13 @@ The role does not modify FRRConfiguration. Registration follows the contract's m
 **Tenant Isolation:**
 
 All OSAC resources include standard tenant isolation metadata:
-- `osac.openshift.io/tenant` annotation on CUDN and namespace
+- `osac.openshift.io/tenant` label and annotation on the CUDN and the namespace; the additional-role manager checks the namespace's label before it attaches an interface there
 - `osac.openshift.io/owner-reference` annotation linking CUDN to the Subnet that owns it
 - OPA policies enforce read/write isolation at fulfillment-service API layer
 
 **New Isolation Boundary:**
 
-CUDN namespace selector uses `matchLabels: {osac.openshift.io/virtualnetwork-id: "<VN ID>", osac.openshift.io/tenant: "<tenant>"}`. Each VirtualNetwork has one VirtualNetwork-owned namespace, `osac-vn-<VirtualNetwork API ID>`, and one owner CUDN. VMs live in that namespace and on the owner Subnet's network; sibling Subnets have no CUDN and accept no VMs. VMs in different VirtualNetworks cannot communicate at L2 or L3 (separate macVRF + ipVRF).
+CUDN namespace selector uses `matchLabels: {osac.openshift.io/virtualnetwork-id: "<VN ID>", osac.openshift.io/tenant: "<tenant>"}`. Each VirtualNetwork has one VirtualNetwork-owned namespace, `osac-vn-<VirtualNetwork API ID>`, and one owner CUDN. VMs live in that namespace, with their primary interface on the owner Subnet's network; sibling Subnets have no CUDN and accept no VMs. A VM's additional interfaces are on other VirtualNetworks, through networks of the additional-role manager that are attached by name in the same namespace; they do not join this CUDN, and this manager's isolation and policy statements cover the primary interface only. VMs in different VirtualNetworks cannot communicate at L2 or L3 (separate macVRF + ipVRF).
 
 **Node reachability:**
 
@@ -609,7 +639,7 @@ Status is the contract's: the `Ready` condition and `status.jobs`. Retryable and
 
 - The fulfillment-service API filters Subnet list/get by the `osac.openshift.io/tenant` annotation through OPA.
 - The VirtualNetwork namespace, baseline deny, CUDN, and SecurityGroup policies carry tenant labels and annotations for traceability. They are hub objects, not tenant-facing APIs.
-- VM traffic policy is enforced on the hub. `osac-baseline-deny` selects every pod in the VirtualNetwork namespace, sets both `Ingress` and `Egress`, and allows only the DHCP exchange; OVN-Kubernetes always allows ARP/ND past NetworkPolicy, but not DHCP. `osac-sg-<SecurityGroup ID>` objects carry the group's rules and select only the VMs bound to the group by `apply_network_attachment`, through `osac.openshift.io/compute-instance-id`. A VM with no SecurityGroup gets only the baseline deny.
+- VM traffic policy is enforced on the hub. `osac-baseline-deny` selects every pod in the VirtualNetwork namespace, sets both `Ingress` and `Egress`, and allows only the DHCP exchange; OVN-Kubernetes always allows ARP/ND past NetworkPolicy, but not DHCP. `osac-sg-<SecurityGroup ID>` objects carry the group's rules and select only the VMs bound to the group by `apply_network_attachment`, through `osac.openshift.io/compute-instance-id`. A VM with no SecurityGroup gets only the baseline deny. These policies govern the VM's primary interface; policy on its additional interfaces belongs to the additional-role manager.
 - The CUDN namespace selector matches `osac.openshift.io/virtualnetwork-id` and `osac.openshift.io/tenant`. VMs of different VirtualNetworks cannot reach each other at L2 or L3.
 
 **No tenant-facing RBAC:** tenants interact only through the fulfillment-service API. The AAP network jobs run with the two identities in [contract §4.12](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#412-security-rbac-and-tenancy) (the job pod's hub service account for OSAC control objects, and the tenant's per-cluster kubeconfig for the VM-hosting cluster); a tenant has no direct access to namespaces, `NetworkPolicy`, or CUDNs.
@@ -619,7 +649,7 @@ Status is the contract's: the `Ready` condition and `status.jobs`. Retryable and
 - CUDN: `osac.openshift.io/owner-reference: "Subnet/<subnet-name>"` and `osac.openshift.io/owner-subnet: <subnet-id>`. The owner Subnet's `delete_subnet` removes it.
 - Namespace: `osac.openshift.io/owner-reference: "VirtualNetwork/<vn-name>"`. Kubernetes `delete_virtual_network` removes it.
 - SecurityGroup policies: `osac.openshift.io/owner-reference: "SecurityGroup/<sg-name>"`. `delete_security_group` removes them.
-- The namespace and the CUDN also carry the labels `osac.openshift.io/owner-kind`, `osac.openshift.io/owner-id`, and `osac.openshift.io/k8s-manager: cudn_evpn`; the role matches objects by their owner labels before it changes or deletes them.
+- The namespace and the CUDN also carry the labels `osac.openshift.io/owner-kind`, `osac.openshift.io/owner-id`, and `osac.openshift.io/k8s-manager: cudn_evpn`; the role matches objects by their owner labels before it changes or deletes them. Objects in the namespace that carry another manager's `osac.openshift.io/k8s-manager` value (the additional-role manager's) are not `cudn_evpn`'s: it never changes or deletes them, and normally their manager has already removed them; otherwise they go with the namespace.
 - Cleanup is by the owning task, not by cross-API-group Kubernetes owner references. Deleting a VirtualNetwork is rejected while any child exists.
 
 ### Observability and Monitoring
@@ -644,6 +674,7 @@ There is no `status.phase`, no `jobHistory`, and no per-manager reconcile histog
 | **IPv4-only regression** — future IPv6 support breaks existing CUDNs | CUDN VNI is immutable (delete+recreate required), no in-place upgrade |
 | **FRRConfiguration conflict** — multiple OSAC installations on same cluster, label collision | Installation guide warns against multi-instance deployments, OR use namespace-scoped FRRConfiguration selector |
 | **Incorrect DHCP pool configuration** — workload addresses could overlap infrastructure or another manager's pool | OVN-Kubernetes answers VM DHCP inside the logical switch; Netris serves physical hosts. Verify the recorded pool boundaries, infrastructure exclusions, router, and DNS in TC-R6-01. |
+| **Shared VirtualNetwork namespace** — a `cudn_evpn` task changes or removes an object the additional-role manager wrote there, or removes the namespace while a VM still uses it | `cudn_evpn` acts only on objects with its own owner labels and merge-patches its own namespace labels; `delete_virtual_network` runs only after every VM of the namespace is gone. Component test: each `cudn_evpn` task leaves foreign labels and MultiNetworkPolicies unchanged (TC-R3-03). |
 | **cudn_evpn coupled to Netris-specific outputs** — k8s manager expects Netris VPC/VNet concepts, won't work with other fabric managers | Generic contract ([contract §4.9](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#49-network-types-and-the-network-segment)): `l3_vni` from `create_virtual_network`, `network_segment: {type, l2_vni}` from `create_subnet`, and the `ipam` layout. Any fabric manager (OpenStack Neutron, Cisco ACI, Netris) can provide this contract without k8s manager changes. Netris role is first implementation of the contract. |
 
 ### Drawbacks
@@ -658,7 +689,7 @@ Cloud Infrastructure Admin must configure VTEP, FRRConfiguration, BGP underlay, 
 
 Only the first Subnet whose Kubernetes `create_subnet` claims the VirtualNetwork's hub network can host VMs. Every Subnet with `cudn_evpn` is accepted and provisions its Fabric VNet; sibling Subnets carry bare-metal workloads, and a VM attachment on one fails finally. Tenants see Subnet eligibility and the ComputeInstance `SubnetDoesNotSupportVMs` reason with fixed guidance to choose a supported Subnet.
 
-**Trade-off justification:** OVN Connectors (inter-subnet routing) and OVN-K secondary CUDN support (multi-NIC VMs) are pending. Phase 1 delivers EVPN bridging on each tenant's VM-hosting cluster with one CUDN per VirtualNetwork. Phase 2 will enable: (1) OVN Connectors for inter-subnet routing between VMs, (2) OVN-K secondary CUDN support for multi-NIC VMs (one NIC per subnet).
+**Trade-off justification:** OVN Connectors (inter-subnet routing) and several networks per IP-VRF are pending in OVN-Kubernetes. Phase 1 delivers EVPN bridging on each tenant's VM-hosting cluster with one CUDN per VirtualNetwork. Phase 2 will enable OVN Connectors for inter-subnet routing between VMs. VMs with additional interfaces do not wait for either: the sibling manager [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md) delivers them on additional-role VirtualNetworks, where every Subnet supports VMs.
 
 **Sequential Provisioning Latency:**
 
@@ -716,6 +747,21 @@ Subnet provisioning takes 2× the time of parallel provisioning (fabric job + k8
 
 [Demo: Phase 2.6 global FRRConfiguration, Phase 5.3 auto-update]
 
+### Alternative 4: Serve the additional interface role from `cudn_evpn`
+
+**Approach:** Let `cudn_evpn` declare `interface_roles: primary,additional` and build a VM's additional interfaces too, either as EVPN networks of OVN-Kubernetes or by driving a second backend from this role.
+
+**Pros:**
+- One Kubernetes Manager, one EVPN endpoint per node, and OVN-Kubernetes address management on every interface.
+
+**Cons:**
+- OVN-Kubernetes supports EVPN on primary networks only, and a pod has one primary network, so a second EVPN interface cannot be built this way today.
+- Driving another backend from inside this role would hide which backend built a network: `status.networkManagers.kubernetes` would say `cudn_evpn` for both, and a later backend change would leave existing networks without a recorded builder for their deletes.
+
+**Rejection reason:** One manager per backend. The additional role is served by [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md).
+
+**Extensibility:** When OVN-Kubernetes supports EVPN on secondary networks, `cudn_evpn` can declare the additional role (`interface_roles: primary,additional`) and the NetworkClass can select it for both roles ([contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)). It then builds new additional-role VirtualNetworks; existing ones keep the manager they recorded at create, so their tasks and deletes still reach it. Selecting it follows [Replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass). That change is a revision of this design, not part of it.
+
 ## Open Questions
 
 ### 1. Gateway MAC Coordination Mechanism
@@ -762,6 +808,8 @@ The defined behavior is not evidence of a new deployed run. The test plan separa
   - Compute eligibility: consume mocked successful Kubernetes results (`true`, `false` with reason, or omitted), persist them with task completion, and verify feedback mapping; actual CUDN claims belong to the role tests
   - Deletion order: launch Kubernetes `delete_subnet` before Fabric `delete_subnet` and keep the finalizer until both succeed; CUDN and namespace side effects belong to the role tests
   - Networking never deletes a VM, BareMetalInstance, or Cluster CR
+  - Interface role: a NetworkClass whose `k8s_manager` is `cudn_evpn`, with the registration that has none of `interface_roles`, `vm_gateway`, and `vm_dhcp`, resolves and records `status.networkManagers.kubernetes` with `vmGateway: kubernetes` and `vmDhcp: kubernetes`; selecting `cudn_evpn` as `additional_k8s_manager` sets the NetworkClass FAILED
+  - Interface role: a primary-role VirtualNetwork records `cudn_evpn` and its Subnet's Kubernetes task gets `vm_services: {gateway: kubernetes, dhcp: kubernetes, default_route: true}` and the plan's overlay range; with an additional-role manager also selected, an additional-role VirtualNetwork and its children never launch a `cudn_evpn` job
 
 **VMaaS (Go + Ginkgo):**
 
@@ -771,6 +819,7 @@ The defined behavior is not evidence of a new deployed run. The test plan separa
   - No Subnet-count or CUDN-owner pre-check runs in VMaaS
   - A final Kubernetes apply failure with explicit false Subnet eligibility sets ComputeInstance `NetworkReady=False`, reason `SubnetDoesNotSupportVMs`, with fixed public message `The selected Subnet does not support VMs. Create the VM on a Subnet that supports VMs.`; raw diagnostics stay in hub status. True/unknown eligibility retains the ordinary failure reason, retryable applies stay pending, and final Fabric failures do not select the new reason
   - A retryable apply failure keeps the ComputeInstance pending and retries
+  - For a VM with an additional interface, only the primary interface's NetworkAttachment launches `cudn_evpn`; the VM is created in the namespace its result returns, and a `cudn_evpn` result with a `network` key is rejected
 
 ### Component Role Tests
 
@@ -797,13 +846,15 @@ The defined behavior is not evidence of a new deployed run. The test plan separa
   - A sibling's create reads the owner Subnet from the API server: a live owner permits the no-op, an owner with a deletion timestamp retries before CUDN termination, a missing owner with a surviving CUDN fails finally without adoption, and a read error retries. A create also retries while the CUDN terminates and can claim a new one after deletion, including on a sibling rerun; sibling delete leaves the owner CUDN unchanged
   - `delete_subnet.yaml` removes the CUDN only when this Subnet owns it, waits until it is gone, and never deletes the VirtualNetwork namespace or the baseline policy
   - A VM attachment on a non-owner Subnet fails as final with the eligibility diagnostic, selected Subnet ID, and current supported Subnet ID when known; its delete succeeds because nothing was bound
+  - Shared namespace: with a foreign namespace label `subnet.osac.openshift.io/<ID>` and a MultiNetworkPolicy that carries another manager's owner labels in `osac-vn-<VN API ID>`, a re-run of `create_virtual_network`, `create_security_group`, `apply_network_attachment`, and their deletes leaves both unchanged; only `delete_virtual_network` removes the namespace
+  - Every task accepts the input key `vm_services` and behaves the same with and without it
   - Stale VRF recovery (if needed) is manual — see Support Procedures (not automated due to ovnkube-node restart impact)
 
 ### Integration Tests
 
 **osac-operator (Envtest, fake AAP):**
 
-Envtest serves one API server, so these tests exercise the single-cluster path only. The two-cluster cases, including a namespace that exists only on the assigned cluster, are the remote-cluster test plan's ([TC-R2-04](/enhancements/OSAC-7305-remote-vm-cluster-networking/testplan.md#tc-r2-04-the-networking-instance-group-mounts-one-kubeconfig-key-per-registered-cluster), [TC-R7-03](/enhancements/OSAC-7305-remote-vm-cluster-networking/testplan.md#tc-r7-03-namespace-cudn-and-securitygroup-policies-are-created-on-the-assigned-cluster)).
+Envtest serves one API server, so these tests exercise the single-cluster path only. The two-cluster cases, including a namespace that exists only on the assigned cluster, are the remote-cluster test plan's ([TC-R2-04](/enhancements/OSAC-7305-remote-vm-cluster-networking/testplan.md#tc-r2-04-a-networking-job-uses-the-shared-credential-for-its-target-only), [TC-R7-03](/enhancements/OSAC-7305-remote-vm-cluster-networking/testplan.md#tc-r7-03-namespace-cudn-and-securitygroup-policies-are-created-on-the-assigned-cluster-while-the-subnet-cr-stays-on-the-hub)).
 
 - Create NetworkClass with fabric_manager="netris", k8s_manager="cudn_evpn"
 - Create Subnet, verify the dispatcher plan includes both Fabric and Kubernetes targets for every `cudn_evpn` Subnet
@@ -827,7 +878,7 @@ Envtest serves one API server, so these tests exercise the single-cluster path o
 
 **`tests/e2e/networking/vmaas/test_vmaas_networking.py` (pytest, real Netris fabric + OCP cluster):**
 
-The bare-metal and cross-Subnet steps below are not in this module; run them by hand (TC-R4-01, TC-R4-02).
+The bare-metal and cross-Subnet steps below are not in this module; run them by hand (TC-R4-01, TC-R4-02). This flow creates VMs with a primary interface only. VMs with additional interfaces, including that the primary interface built here keeps working beside them, are covered by the [additional-role manager's test plan](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/testplan.md).
 
 **Preconditions:**
 - OCP cluster with OVN-Kubernetes, FRR operator, NMState operator installed
@@ -884,7 +935,7 @@ The bare-metal and cross-Subnet steps below are not in this module; run them by 
 
 ## Graduation Criteria
 
-Release labels are not assigned by this design. Phase 1 acceptance requires the contract task and component checks plus the deployed checks in [the test plan](testplan.md), with the one-control-object-hub, per-tenant single-cluster placement, one-CUDN-per-VirtualNetwork limit, and remaining physical-gateway limitations documented. Cross-cluster VM networking, gateway-MAC automation, OVN Connectors, and secondary networks remain future work; they are not promises for specific release numbers.
+Release labels are not assigned by this design. Phase 1 acceptance requires the contract task and component checks plus the deployed checks in [the test plan](testplan.md), with the one-control-object-hub, per-tenant single-cluster placement, one-CUDN-per-VirtualNetwork limit, and remaining physical-gateway limitations documented. Cross-cluster VM networking, gateway-MAC automation, OVN Connectors, and EVPN on OVN-Kubernetes secondary networks remain future work; they are not promises for specific release numbers. VMs with additional interfaces are not among them: the sibling manager [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md) delivers them, with its own acceptance criteria.
 
 ## Upgrade / Downgrade Strategy
 
@@ -897,6 +948,7 @@ A VirtualNetwork from before the EVPN handoff has no `status.l3Vni`; it cannot b
 **Backward Compatibility:**
 
 - A NetworkClass with an empty `k8s_manager` follows the Fabric-only path.
+- The registration is unchanged. Without the keys `interface_roles`, `vm_gateway`, and `vm_dhcp` it resolves to `primary`, `kubernetes`, and `kubernetes`, which is this manager's behavior before interface roles existed; a deployment that selects no additional-role manager is unaffected.
 - No subnet-count or VM-count API gate is added; the Kubernetes attachment task remains authoritative.
 - Omitted successful manager eligibility results default to supported; absent API status stays unknown until reported, as defined in [Unified — Compute eligibility](/enhancements/OSAC-1433-unified-networking/design.md#compute-eligibility).
 
@@ -965,11 +1017,11 @@ If a VRF device persists on a worker node after CUDN deletion:
 
 Disabling is an ordered cleanup; the fulfillment-service dependency guards reject out-of-order deletes instead of leaving orphaned backend objects.
 
-1. Delete every workload and its NetworkAttachment that references a Subnet of a VirtualNetwork using `cudn_evpn`.
+1. Delete every workload and its NetworkAttachment that references a Subnet of a VirtualNetwork using `cudn_evpn`. A VM whose primary interface is on such a Subnet may also have additional interfaces; deleting the VM deletes all its NetworkAttachments, and the additional-role manager removes its objects from the VirtualNetwork namespace.
 2. Delete the Subnets. Each owner Subnet's Kubernetes `delete_subnet` removes the CUDN; a sibling's changes nothing; Fabric deletes each VNet.
 3. Delete the SecurityGroups; `delete_security_group` removes each `osac-sg-<SecurityGroup ID>` policy.
-4. Delete the VirtualNetworks; Kubernetes `delete_virtual_network` removes `osac-vn-<VN ID>` and `osac-baseline-deny`, then Fabric deletes the VPC.
-5. Delete the NetworkClass.
+4. Delete the VirtualNetworks; Kubernetes `delete_virtual_network` removes `osac-vn-<VN ID>` and `osac-baseline-deny`, then Fabric deletes the VPC. Additional-role VirtualNetworks are not `cudn_evpn`'s; they are deleted through their own manager, in any order relative to these once the VMs are gone.
+5. Delete the NetworkClass, after the VirtualNetworks of both interface roles are gone.
 6. Delete the ConfigMap `osac-network-k8s-manager-cudn-evpn` to prevent new registrations.
 
 A VirtualNetwork delete is rejected with `FAILED_PRECONDITION` while any child Subnet, SecurityGroup, NATGateway, or FabricDomain exists; it never succeeds while children remain. A Subnet delete is rejected while any workload's stored network attachment references it. Networking never deletes a VM, BareMetalInstance, or Cluster.
@@ -977,7 +1029,7 @@ A VirtualNetwork delete is rejected with `FAILED_PRECONDITION` while any child S
 **Consequences:**
 - **Cluster health:** no impact.
 - **Existing workloads:** they must be deleted before their Subnets; the guards block the Subnet delete otherwise.
-- **New workloads:** tenants cannot create new `cudn_evpn` Subnets without the NetworkClass and registration.
+- **New workloads:** tenants cannot create new `cudn_evpn` Subnets without the NetworkClass and registration. Without a Kubernetes Manager for primary-role VirtualNetworks the deployment runs no VMs, so an additional-role manager cannot stay selected either.
 
 **Re-Enabling:**
 

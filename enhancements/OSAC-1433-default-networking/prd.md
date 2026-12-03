@@ -3,7 +3,7 @@ title: default-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-07-08
-last-updated: 2026-10-22
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1433
 see-also:
@@ -21,7 +21,7 @@ superseded-by:
 |-------------|---------|
 | Author(s)   | Dan Manor (dmanor@redhat.com) |
 | Jira        | https://redhat.atlassian.net/browse/OSAC-1433 |
-| Date        | 2026-10-22 |
+| Date        | 2026-12-02 |
 
 The Unified Networking [deployment](/enhancements/OSAC-1433-unified-networking/prd.md#deployment-support-boundary) and [hub](/enhancements/OSAC-1433-unified-networking/prd.md#networking-hub-support-boundary) support boundaries apply.
 
@@ -68,6 +68,7 @@ Default networking supports IPv4 only.
 
 - Custom defaults per tenant (all tenants of a deployment get the same default CIDRs and SecurityGroup rules).
 - Auto-provisioning VirtualNetworks or Subnets beyond the defaults (tenants create more themselves).
+- Defaults for a VM's additional interfaces ([Unified PRD FR-12](/enhancements/OSAC-1433-unified-networking/prd.md#fr-12-additional-interfaces-for-virtual-machines)): tenants create those networks and select them explicitly.
 - UI simplified creation beyond the workload wizards' "Use tenant default network" toggle ([UI design](/enhancements/OSAC-1433-unified-networking/ui-design.md#workload-network-attachment-pickers)); other simplified creation is API and CLI only.
 
 ## 3. User Stories
@@ -105,7 +106,7 @@ Default networking supports IPv4 only.
 
 #### Optional Network Attachment with Defaults
 
-- **FR-6:** A supported workload can be created without a network selection and use the tenant's defaults. For an incomplete selection, OSAC fills only the missing values and keeps the supplied ones; it applies the default SecurityGroup only when it belongs to the selected Subnet's VirtualNetwork, otherwise the caller must select compatible SecurityGroups. The resolved network is visible when the workload is retrieved.
+- **FR-6:** A supported workload can be created without a network selection and use the tenant's defaults. For an incomplete selection, OSAC fills only the missing values and keeps the supplied ones; it applies the default SecurityGroup only when it belongs to the selected Subnet's VirtualNetwork, otherwise the caller must select compatible SecurityGroups. The resolved network is visible when the workload is retrieved. The defaults serve a workload's primary interface: a VM request that selects only networks for additional interfaces still gets the tenant's default network for its primary interface, and an additional interface is never filled from defaults ([Unified PRD FR-12](/enhancements/OSAC-1433-unified-networking/prd.md#fr-12-additional-interfaces-for-virtual-machines)).
 - **FR-7:** A complete explicit attachment is kept as supplied, never replaced by a default.
 
 #### Automatic External Access
@@ -128,6 +129,7 @@ Automatic external access is designed in [Unified — Automatic external access]
 - [ ] Tenants can read default resources but cannot delete them; the only in-place change is replacing the default SecurityGroup's rules; a Tenant Admin can create and select other resources.
 - [ ] Tenants with identical default CIDRs stay isolated.
 - [ ] A complete explicit network selection is kept; an omitted or incomplete one resolves to the tenant defaults where the shared rules permit, and the result is visible through the API.
+- [ ] A VM created with only networks for additional interfaces gets the tenant's default network as its primary interface; no additional interface is filled from defaults.
 - [ ] Each integrating workload service can request automatic inbound access without pre-creating an ExternalIP or ExternalIPAttachment (FR-8 to FR-11 verified per workload service design).
 - [ ] With provider networking disabled, the default VirtualNetwork, IPv4 Subnet, and SecurityGroup stay available for defaulting, the default ExternalIP and NATGateway are absent, and no provider egress is promised.
 - [ ] IPv6 and dual-stack default ranges are rejected.

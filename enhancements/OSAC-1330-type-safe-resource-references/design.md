@@ -3,7 +3,7 @@ title: type-safe-resource-references
 authors:
   - Haim Tayrie
 creation-date: 2026-07-15
-last-updated: 2026-07-15
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1330
 prd:
@@ -123,9 +123,11 @@ Starting state: A Tenant User has a Subnet named `app-subnet` and a
 SecurityGroup named `app-sg`, both in READY state within their tenant and
 project.
 
-The `network_attachments` examples in this document use the plural VMaaS
-field for API compatibility. The current VMaaS contract accepts zero or one
-entry; the reference-resolution design does not enable multi-NIC workloads.
+The `network_attachments` examples in this document show one entry. A
+ComputeInstance accepts up to eight: one for its primary interface and up to
+seven for additional interfaces
+([VMaaS Networking](/enhancements/OSAC-1435-vmaas-networking/design.md#network-attachment-and-validation)).
+Reference resolution treats every entry alike and reports each by its index.
 
 1. The user submits a CreateComputeInstance request. In the REST/JSON body,
    network attachments use nested reference objects:

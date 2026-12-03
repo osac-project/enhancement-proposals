@@ -3,9 +3,9 @@
 ## Overview
 
 - **Feature:** OSAC-2434 — Netris Fabric Manager
-- **Total test cases:** 38
-- **Requirements covered:** 11 of 11 (R1–R11)
-- **Anchors:** the PRD has no numbered requirements, so R1–R11 name its In
+- **Total test cases:** 45
+- **Requirements covered:** 12 of 12 (R1–R12)
+- **Anchors:** the PRD has no numbered requirements, so R1–R12 name its In
   Scope items and user stories.
 - **Status** (true for osac `main` at `dbcde0d75`):
   - **Covered:** a named test on `main` runs the case and passes.
@@ -32,12 +32,13 @@
 | CaaS assigns the ingress address and drops the ingress task calls | [OSAC-1436](https://redhat.atlassian.net/browse/OSAC-1436) |
 | FabricDomain template in the task input | [OSAC-1382](https://redhat.atlassian.net/browse/OSAC-1382) |
 | Live Netris beyond the lab suites | [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843) |
+| VM services in the role, the `vm_dhcp` registration, OSAC's VM-services inputs, the `openperouter_evpn` Kubernetes Manager | [OSAC-6121](https://redhat.atlassian.net/browse/OSAC-6121) |
 | EVPN DHCP at create; ingress task files removed | osac#2286 (no Jira) |
-| Serialization, capacity check, attachment delete, settings, site ownership, pool delete check, SG bind test, same-CIDR E2E, hairpin, conformance run | unresolved |
+| Serialization, capacity check, attachment delete, settings, site ownership, pool delete check, SG bind test, same-CIDR E2E, hairpin, conformance run, the lab's second EVPN endpoint, a DHCP router option per V-Net | unresolved |
 
 | ID | Scenario | Tier | Priority | Status |
 |----|----------|------|----------|--------|
-| TC-R1-01 | Installer renders the Netris registration | Unit (installer) | high | Covered |
+| TC-R1-01 | Installer renders the Netris registration | Unit (installer) | high | Gap |
 | TC-R1-02 | A bad setting is retryable and named | per row | high | Covered |
 | TC-R1-03 | Class map and CA bundle settings | Integration | high | Gap |
 | TC-R2-01 | VirtualNetwork becomes a VPC and returns its L3 VNI | Integration | critical | Covered |
@@ -75,6 +76,13 @@
 | TC-R11-01 | SecurityGroup and overlay tasks send no request | Integration | high | Covered |
 | TC-R11-02 | Physical apply ignores `security_group_ids` | Integration | medium | Gap |
 | TC-R11-03 | Conformance profiles on the Netris lab | E2E | high | Gap |
+| TC-R12-01 | `create_subnet` obeys `vm_services` | Integration | critical | Gap |
+| TC-R12-02 | Overlay apply with a MAC checks capacity, turns DHCP on and moves no port | Integration | critical | Gap |
+| TC-R12-03 | Lease query returns a VM interface's address | per row | critical | Gap |
+| TC-R12-04 | Overlay delete with a MAC releases the address | Integration | high | Gap |
+| TC-R12-05 | A VM's additional interface gets its address and gateway from Netris | E2E | critical | Blocked |
+| TC-R12-06 | A VM's additional interface keeps one address | E2E | high | Blocked |
+| TC-R12-07 | The V-Net gateway drops sources outside the Subnet | E2E | high | Blocked |
 
 ## Test Cases
 
@@ -83,7 +91,7 @@
 #### TC-R1-01: Installer renders the Netris registration
 
 **Steps:** 1. Render the `osac` chart with `global.networking.fabricManager: netris` → 2. Render it with another Fabric Manager.
-**Expected:** With `netris`, one immutable ConfigMap `osac-network-fabric-manager-netris` labelled `osac.openshift.io/network-fabric-manager: "true"` with `name: netris`, `ansible_role: osac.templates.netris`, `network_types: evpn`, `capabilities: eastWestEthernet,security_group_icmp`; otherwise no such ConfigMap. Existing: `test-networking-values.py` `test_netris_registration_is_contract_format`, `test_no_netris_registration_for_another_fabric_manager`.
+**Expected:** With `netris`, one immutable ConfigMap `osac-network-fabric-manager-netris` labelled `osac.openshift.io/network-fabric-manager: "true"` with `name: netris`, `ansible_role: osac.templates.netris`, `network_types: evpn`, `capabilities: eastWestEthernet,security_group_icmp,security_group_physical_noop,vm_dhcp`; otherwise no such ConfigMap. Today the ConfigMap has `capabilities: eastWestEthernet,security_group_icmp`, and `test-networking-values.py` `test_netris_registration_is_contract_format` asserts that; `test_no_netris_registration_for_another_fabric_manager` stays as it is.
 
 #### TC-R1-02: A bad setting is retryable and named (parameterized)
 
@@ -340,7 +348,7 @@ Every message carries the step name and no response body, cookie or password. Ex
 
 #### TC-R11-01: SecurityGroup and overlay tasks send no request
 
-**Steps:** 1. Run `create_security_group`, `delete_security_group`, and the overlay `apply_network_attachment` and `delete_network_attachment`.
+**Steps:** 1. Run `create_security_group`, `delete_security_group`, and the overlay `apply_network_attachment` and `delete_network_attachment` of an interface without `mac_address`.
 **Expected:** Each succeeds with no Netris request. Existing: `netris_fabric` `baseline.yml` lifecycle (`noreq`), `cases_attachment.yaml`.
 
 #### TC-R11-02: Physical apply ignores `security_group_ids`
@@ -350,19 +358,90 @@ Every message carries the step name and no response body, cookie or password. Ex
 
 #### TC-R11-03: Conformance profiles on the Netris lab
 
-**Steps:** 1. Run the contract conformance suite (§4.11) with Netris as the Fabric Manager and `cudn_evpn`.
-**Expected:** `vm` conformant; `baremetal` conformant with the blocked-port check skipped as the documented SecurityGroup no-op; `cluster` conformant, including hairpin. The suite is not on `main`; `baremetal` also needs OSAC-1437 and `cluster` OSAC-1436.
+**Steps:** 1. Run the contract conformance suite (§4.11) with Netris as the Fabric Manager, `cudn_evpn`, and `openperouter_evpn` as `additional_k8s_manager`, with the profiles `vm`, `vm_additional`, `baremetal`, and `cluster` selected.
+**Expected:** `vm` conformant; `baremetal` conformant with the blocked-port check skipped as the documented SecurityGroup no-op; `cluster` conformant, including hairpin. `vm_additional` conformant, which it must be because the Netris lab selects it: its task tests (`create_subnet` with VM services and the folded plan, the overlay apply with a MAC, `query_dhcp_lease` for a ComputeInstance) and its additional-interface scenario pass. The suite is not on `main`; `baremetal` also needs OSAC-1437, `cluster` OSAC-1436, and `vm_additional` OSAC-6121.
+
+### R12: VM additional interfaces
+
+Every case is new with OSAC-6121. The role cases run the real role with the
+inputs the contract defines; the E2E cases need the `openperouter_evpn`
+Kubernetes Manager and the lab leaves peering with its EVPN endpoints.
+
+#### TC-R12-01: `create_subnet` obeys `vm_services` (parameterized)
+
+Every row runs `create_subnet` with `network_type: evpn` and reads the V-Net from the fake.
+
+| Input | Expected Result |
+|---|---|
+| No `vm_services`; `{gateway: kubernetes, dhcp: kubernetes, default_route: true}` | Same requests, V-Net and result as TC-R3-01; DHCP over the physical range as TC-R3-05 |
+| `{gateway: fabric, dhcp: fabric, default_route: false}`; Subnet `10.200.5.0/24`, `overlay_ipv4_cidrs: []`, `physical_ipv4_cidrs: [10.200.5.0/24]`, `lb_vip_ipv4_cidrs: []` | Gateway `10.200.5.1/24`; DHCP from `10.200.5.2` to `10.200.5.254`; DHCP offers no router option; `network_segment: {type: evpn, l2_vni: <V-Net VXLAN ID>}` |
+| The same `vm_services`; Subnet `10.0.1.0/24`, `physical_ipv4_cidrs: [10.0.1.0/25, 10.0.1.128/26]`, `lb_vip_ipv4_cidrs: [10.0.1.192/26]` | DHCP from `10.0.1.2` to `10.0.1.191`, before the LB VIP range |
+| `{gateway: fabric, dhcp: fabric, default_route: true}` | DHCP offers `gateway_ipv4` as router |
+| Rerun of the second row; rerun after DHCP was turned off in the fake | No write; one update that restores DHCP |
+
+Today the role ignores the key; the ranges already come out as expected, and the router option is always offered (the fake does not model DHCP options yet).
+
+#### TC-R12-02: Overlay apply with a MAC checks capacity, turns DHCP on and moves no port (parameterized)
+
+Every row runs the overlay `apply_network_attachment` with `vm_services: {gateway: fabric, dhcp: fabric, default_route: false}`, `target: {kind: ComputeInstance, id}` and `interface: {type: overlay, name: net1, mac_address: 02:1a:2b:3c:4d:5e}` on a Subnet whose DHCP range holds three addresses.
+
+| Condition | Expected Result |
+|---|---|
+| Two addresses held on the V-Net (IPAM hosts of other MACs), none for the MAC | Success; V-Net DHCP stays on over the range; no port or ACL request; no result key |
+| The same, with `security_group_ids: [<id>]` and with `[]` | Same requests both times |
+| Rerun; rerun after the MAC has an IPAM host | Success, no write |
+| Three addresses held, none for the MAC | Final, the message names the full range; no write |
+| V-Net DHCP turned off in the fake | One update turns it on over the range; success |
+| Empty `physical_ipv4_cidrs` | Final, "no fabric address range for VM DHCP"; no write |
+| `mac_address` malformed | Final, "network_attachment.interface.mac_address must be a MAC address like aa:bb:cc:dd:ee:ff"; no request |
+| Subnet V-Net missing | Retryable, "the Subnet must be created first" |
+| V-Net with the name in another VPC | Final, not OSAC's; no write |
+
+Today every overlay apply is a no-op.
+
+#### TC-R12-03: Lease query returns a VM interface's address (parameterized)
+
+Every row runs `query_dhcp_lease` with the TC-R12-02 input.
+
+| IPAM hosts with the MAC | Expected Result | Tier |
+|---|---|---|
+| One | `dhcp_lease: {ip_address: <host IP>, mac_address: <input MAC>}`; no write | Integration |
+| None | retryable, "no DHCP lease for the interface MAC address yet" | Integration |
+| Two | retryable, "more than one IPAM host has the interface MAC address" | Unit (osac-aap) |
+| One, stored by Netris in another letter case than the input MAC | the same lease; `mac_address` is the input MAC as it came | Unit (osac-aap) |
+
+Today the task is final for every overlay interface ("query_dhcp_lease needs a physical interface").
+
+#### TC-R12-04: Overlay delete with a MAC releases the address
+
+**Steps:** 1. V-Net with an IPAM host for the attachment's MAC and one for another MAC → 2. Run the overlay `delete_network_attachment` with the TC-R12-02 input → 3. Rerun it → 4. Apply for a new MAC on the range that was full before step 2.
+**Expected:** Step 2 removes only the IPAM host of the attachment's MAC and changes no port; step 3 writes nothing and succeeds; step 4 succeeds. Today the delete is a no-op and the vendored collection cannot delete an IPAM host.
+
+#### TC-R12-05: A VM's additional interface gets its address and gateway from Netris
+
+**Steps:** 1. Create a VirtualNetwork with interface role `additional`, two Subnets and a SecurityGroup that allows TCP 8080 inside the VirtualNetwork → 2. Create two VMs, each with the default primary interface and one additional interface, one on each Subnet → 3. Read each VM's `compute_network_attachment_statuses` and the guest's addresses and routes → 4. In each guest, add a route to the other Subnet through its own Subnet's `gateway_ipv4` → 5. From the first VM, connect to the second VM's additional address on TCP 8080 and on TCP 8081 → 6. Read both V-Nets and their IPAM hosts in Netris.
+**Expected:** Each VM is Ready; entry 1 of its status has an address from its additional Subnet, equal to the guest's address on `net1` and to the IPAM host of the interface's MAC on `osac-sn-<id>`. After step 3 the guest's only default route is through the primary interface, and `net1` has the on-link route of its Subnet only. TCP 8080 connects through the two V-Net gateways; TCP 8081 does not. Each V-Net serves DHCP from the address after the gateway to the address before broadcast. Proposed: `tests/e2e/networking/vmaas/` (`/test vmaas-netris`). Blocked by OSAC-6121, the lab's second EVPN endpoint, and the router-option gap; this case also settles whether a V-Net without a member port serves its gateway and DHCP.
+
+#### TC-R12-06: A VM's additional interface keeps one address
+
+**Steps:** 1. With a VM from TC-R12-05, record entry 1 of `compute_network_attachment_statuses` and the MAC's IPAM host → 2. Reboot the guest → 3. Restart the VM → 4. Live-migrate the VM → 5. Stop the VM, wait longer than the DHCP lease time, start it → 6. In the guest, ask for a second address on `net1` with another client identifier → 7. Delete the VM and read the V-Net's IPAM hosts.
+**Expected:** After each of steps 2–4 the guest has the recorded address on `net1`, the status shows it, and the V-Net has exactly one IPAM host for the MAC. Steps 5 and 6 record whether the address survives a lease that ran out and whether a second address is handed out; both are documented limits of range DHCP, as for bare metal, not failures. After step 7 the MAC has no IPAM host. Blocked by OSAC-6121.
+
+#### TC-R12-07: The V-Net gateway drops sources outside the Subnet
+
+**Steps:** 1. With the two VMs of TC-R12-05, add to the first guest's `net1` a second address outside its Subnet's CIDR → 2. Send TCP 8080 to the second VM's additional address from that source, and capture on the second guest → 3. Repeat from the interface's leased address.
+**Expected:** Step 2 delivers no packet to the second guest; step 3 connects. Blocked by OSAC-6121 and the fabric's source-address check (an installation prerequisite, not configured in the lab).
 
 ## Summary
 
 | Status | Cases |
 |---|---|
-| Covered | 19 |
-| Gap | 14 |
-| Blocked | 5 |
+| Covered | 18 |
+| Gap | 19 |
+| Blocked | 8 |
 
 | Priority | Cases |
 |---|---|
-| critical | 14 |
-| high | 20 |
+| critical | 18 |
+| high | 23 |
 | medium | 4 |

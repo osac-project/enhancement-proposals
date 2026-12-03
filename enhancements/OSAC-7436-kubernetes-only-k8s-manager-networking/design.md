@@ -5,7 +5,7 @@
 | Author(s) | Ori Amizur |
 | Jira | [OSAC-7436](https://redhat.atlassian.net/browse/OSAC-7436) |
 | PRD | [prd.md](prd.md) |
-| Date | 2026-11-16 |
+| Date | 2026-12-02 |
 
 # 1. Overview
 
@@ -28,6 +28,7 @@ Tenant networking APIs and lifecycles remain the shared OSAC model. The profile 
 - BMaaS and CaaS networking, remote workload clusters, conversion of existing deployments, multi-hub networking, IPv6, and dual stack. [PRD: §Out of Scope]
 - OSAC configuration of provider switches, routers, or BGP peers. [PRD: §In Scope, item 3]
 - More than one VM-capable Subnet per VirtualNetwork or inter-Subnet VM routing. [Locked: D9]
+- Additional VM interfaces. They need a Fabric Manager that serves their gateway and DHCP, and this profile has none: its NetworkClass has no additional Kubernetes Manager (a standalone NetworkClass that sets one is FAILED, [contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)), a VirtualNetwork create with interface role `additional` is rejected with `INVALID_ARGUMENT`, and every VM has one interface, the primary one.
 - ICMP or arbitrary IP-level forwarding through VM ExternalIP Services. Explicit ICMP-only SecurityGroup rules remain unsupported. [Locked: D4] [Locked: D10]
 
 # 3. Motivation / Background
