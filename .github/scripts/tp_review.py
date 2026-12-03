@@ -307,16 +307,25 @@ def request_verdict(prompt_text, *, max_tokens, model, complete_fn=None,
     )
 
 
-def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model):
+def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model, after_review=None):
     """Run with exclusive use of work_dir, from the skip check through tracing."""
     with ReviewTrace(work_dir, skill_name, model) as telemetry:
         try:
-            return _run_review(
+            result = _run_review(
                 hooks, skill_name, ticket_key, ticket, work_dir,
                 model=model, telemetry=telemetry,
             )
-        except scope.ReviewSkipped:
-            telemetry.root.outcome = "stale"
+            if after_review is not None:
+                after_review()
+            return result
+        except (scope.ReviewSkipped, scope.ReviewReadError) as error:
+            if isinstance(error, scope.ReviewSkipped):
+                telemetry.root.outcome = "stale"
+            for filename in ("verdict.json", "testplan-output.md"):
+                try:
+                    (Path(work_dir) / filename).unlink(missing_ok=True)
+                except OSError:
+                    pass
             raise
 
 
@@ -469,12 +478,15 @@ def review_pr(pr_number, head_sha, mode, shadow, model):
     ticket_key = f"TP-{pr_number}"
     print(f"EP slug: {ep_slug}, branch: {pr.get('head', {}).get('ref', '')}")
 
-    try:
-        work_dir = Path(f"workdir-{skill_name}")
-        run_review(hooks, skill_name, ticket_key, ticket, work_dir, model=model)
+    def after_review():
         if mode == "respond" and not shadow and pr_data["head_repo"] != REPO:
             ensure_current()
             scope.set_output("response_snapshot", snapshot.serialize())
+
+    try:
+        work_dir = Path(f"workdir-{skill_name}")
+        run_review(hooks, skill_name, ticket_key, ticket, work_dir,
+                   model=model, after_review=after_review)
     except (scope.ReviewSkipped, scope.ReviewReadError):
         raise
     except Exception as exc:

@@ -314,7 +314,8 @@ class EntryPointTests(unittest.TestCase):
                         mock.patch.object(tp_review, "gh", gh), \
                         mock.patch.object(tp_review, "fetch_pr_documents",
                                           return_value={"head_repo": head_repo}), \
-                        mock.patch.object(tp_review, "run_review") as review:
+                        mock.patch.object(tp_review, "run_review", side_effect=lambda *args, **kw:
+                                          kw["after_review"]()) as review:
                     tp_review.main()
                 self.assertEqual(review.call_args.args[1], "test-plan-review")
                 if head_repo == REPO:

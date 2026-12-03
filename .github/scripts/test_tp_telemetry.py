@@ -282,6 +282,8 @@ class ReviewTelemetryTests(unittest.TestCase):
                         self.run_review(skill)
                     self.assertIs(caught.exception, failure)
                     self.hooks.apply_labels.assert_not_called()
+                    self.assertFalse((self.work_dir / "verdict.json").exists())
+                    self.assertFalse((self.work_dir / "testplan-output.md").exists())
                     attempt, root = self.spans()
                     self.assertEqual(attempt["status"], {"code": 1})
                     if error_type is tp_review.scope.ReviewSkipped:
@@ -290,6 +292,76 @@ class ReviewTelemetryTests(unittest.TestCase):
                     else:
                         self.assertEqual(root["status"], {"code": 2})
                         self.assertEqual(attributes(root)["error.type"], "publication_error")
+
+    def test_stale_output_cleanup_holds_ownership_and_keeps_attempt_trace(self):
+        original_unlink = Path.unlink
+        removed = []
+
+        def unlink(path, *args, **kwargs):
+            if path.name == "testplan-output.md" and path.exists():
+                removed.append(path.name)
+                with self.assertRaisesRegex(RuntimeError, "already in use"):
+                    with ReviewTrace(self.work_dir, "test-plan-review", "claude-opus-4-6"):
+                        self.fail("A competing review acquired the work directory")
+                attempt, = self.spans()
+                self.assertEqual(attempt["name"], "test-plan-model-attempt")
+            return original_unlink(path, *args, **kwargs)
+
+        self.current.side_effect = [None, tp_review.scope.ReviewSkipped(SENTINELS[3])]
+        with patch.object(Path, "unlink", unlink):
+            with self.assertRaises(tp_review.scope.ReviewSkipped):
+                self.run_review("test-plan-review")
+        self.assertEqual(removed, ["testplan-output.md"])
+        self.assertEqual(len(self.spans()), 2)
+        self.assertFalse((self.work_dir / "testplan-output.md").exists())
+
+    def test_output_cleanup_failure_does_not_mask_currentness_exception(self):
+        for error_type in (tp_review.scope.ReviewSkipped, tp_review.scope.ReviewReadError):
+            with self.subTest(error_type=error_type):
+                failure = error_type(SENTINELS[3])
+                self.current.side_effect = [None, failure]
+                with patch.object(Path, "unlink", side_effect=OSError(SENTINELS[0])):
+                    with self.assertRaises(error_type) as caught:
+                        self.run_review()
+                self.assertIs(caught.exception, failure)
+                self.hooks.apply_labels.assert_not_called()
+                self.assertEqual(len(self.spans()), 2)
+
+    def test_fork_handoff_currentness_is_checked_before_ownership_and_trace_finish(self):
+        self.work_dir = Path(self.temp.name) / "workdir-test-plan-review"
+        snapshot = tp_review.scope.PullSnapshot("head", "base", "main", 1)
+        metadata = ({"head": {"ref": "plan"}}, snapshot, [], {
+            "test plan": "enhancements/example/TestPlan.md",
+        })
+        for error_type in (None, tp_review.scope.ReviewSkipped, tp_review.scope.ReviewReadError):
+            failure = error_type(SENTINELS[3]) if error_type else None
+
+            def current(*args, **kwargs):
+                with self.assertRaisesRegex(RuntimeError, "already in use"):
+                    with ReviewTrace(self.work_dir, "test-plan-review", "claude-opus-4-6"):
+                        self.fail("Fork handoff released ownership too soon")
+                attempt, = self.spans()
+                self.assertEqual(attempt["name"], "test-plan-model-attempt")
+                if failure:
+                    raise failure
+
+            with self.subTest(error_type=error_type), chdir(self.temp.name), patch.dict(
+                os.environ, {"REVIEW_COMMENT_ID": ""},
+            ), patch.object(tp_review.scope, "load_review_scope", return_value=metadata), patch.object(
+                tp_review.scope, "require_current", side_effect=current,
+            ), patch.object(tp_review.scope, "set_output") as output, patch.object(
+                tp_review, "fetch_pr_documents", return_value={"head_repo": "contributor/repo"},
+            ), patch.object(tp_review, "TestPlanHooks", return_value=self.hooks):
+                if failure:
+                    with self.assertRaises(error_type) as caught:
+                        tp_review.review_pr("1", "head", "respond", False, "claude-opus-4-6")
+                    self.assertIs(caught.exception, failure)
+                    output.assert_not_called()
+                    self.assertFalse((self.work_dir / "testplan-output.md").exists())
+                else:
+                    tp_review.review_pr("1", "head", "respond", False, "claude-opus-4-6")
+                    output.assert_called_once_with("response_snapshot", snapshot.serialize())
+                self.assertEqual(len(self.spans()), 2)
 
     def test_span_times_share_an_epoch_anchor_and_monotonic_offsets(self):
         with patch("tp_telemetry.time.time_ns", side_effect=[1000, 900, 800, 700]) as wall, patch(
