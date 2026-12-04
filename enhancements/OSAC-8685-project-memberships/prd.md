@@ -57,7 +57,7 @@ Project access currently depends on project group information carried in the use
 - [ ] A tenant administrator can view and manage projects and resources within the tenant.
 - [ ] An existing valid token observes a grant, role change, and revocation without refresh, re-login, or token replacement.
 - [ ] A stale or absent project claim does not grant project access and does not block access that is allowed by authoritative membership.
-- [ ] A missing authoritative membership produces a fail-closed authorization denial.
+- [ ] For users whose access requires project membership, a missing authoritative membership produces a fail-closed authorization denial; tenant administrators authorized under FR-5 retain access within their own tenant without project membership.
 - [ ] A temporary failure that prevents authoritative membership resolution produces a retryable error while access remains denied.
 - [ ] The project creator receives the `MANAGER` membership during project creation and can manage the project and its project memberships.
 - [ ] A request using the legacy `VIEWER` role is accepted as the `MEMBER` role during the transition, while existing UI and generic CLI request formats continue to work.
@@ -93,8 +93,11 @@ None.
 
 ## Provenance
 
-Committed: commit @ prd 0.12.0 - 5e62d34 (dirty), workspace prd/OSAC-8685 @ 4bf3d23 (dirty)
+Authored: commit @ prd 0.12.0 - 5e62d34 (dirty), workspace prd/OSAC-8685 @ e2fd940
+Final: respond @ prd 0.12.0 - 5e62d34 (dirty), workspace prd/OSAC-8685 @ 4adedff
 
-> Authoring phases not recorded this session (commit-time snapshot only).
+> Context changed between commit and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"commit_only","workflow":"prd","workflow_version":"0.12.0","ai_workflows":"5e62d34 (dirty)","source_repo":"4bf3d23 (dirty)","source_repo_branch":"prd/OSAC-8685","commits_behind_main":0,"commits_ahead_main":1,"main_ref":"main","phases":["commit","commit"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+> This document's phase history does not include an initial /draft — structure was not verified against the template from origin.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.12.0","ai_workflows":"5e62d34 (dirty)","source_repo":"4adedff","source_repo_branch":"prd/OSAC-8685","commits_behind_main":0,"commits_ahead_main":1,"main_ref":"main","phases":["commit","commit","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":true} -->

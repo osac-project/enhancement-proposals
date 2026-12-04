@@ -96,15 +96,15 @@ When authoritative membership cannot be resolved, what should the user observeâ€
 
 #### Answer
 
-The outcome depends on why membership cannot be resolved. If the authoritative membership does not exist, deny access as a normal fail-closed authorization result. If a temporary service or dependency outage prevents membership resolution, deny access for safety but return a retryable error so the client or operator knows the request may succeed after retrying.
+The outcome depends on why membership cannot be resolved. Tenant administrators authorized under D2 and FR-5 do not require project membership for access within their own tenant. For requests from users whose access requires project membership, if the authoritative membership does not exist, deny access as a normal fail-closed authorization result. If a temporary service or dependency outage prevents membership resolution for such a request, deny access for safety but return a retryable error so the client or operator knows the request may succeed after retrying.
 
 #### Impact
 
-The PRD must distinguish a definitive lack of membership from a transient failure to evaluate membership. Both cases prevent access, but only transient resolution failures are retryable and must be surfaced as temporary errors.
+The PRD must distinguish tenant-administrator access that does not require project membership from requests whose access requires membership. For the latter requests, a definitive lack of membership denies access, while only transient resolution failures are retryable and must be surfaced as temporary errors.
 
 #### Decision (D5)
 
-Missing authoritative membership produces a fail-closed authorization denial. Temporary failures while resolving authoritative membership produce a retryable error while still denying access.
+For requests whose access requires project membership, missing authoritative membership produces a fail-closed authorization denial. Temporary failures while resolving authoritative membership produce a retryable error while still denying access. Tenant administrators authorized under D2 and FR-5 retain access within their own tenant without project membership.
 
 ---
 
