@@ -324,20 +324,22 @@ therefore cannot bypass the OS-specific Secret type rule by switching images.
 User-data update validation uses the effective candidate after applying the
 update mask to the stored ComputeInstance. The source is selected when the
 mask contains `spec.user_data_source`, a child path such as
-`spec.user_data_source.secret`, or the parent `spec`. An omitted mask means
-full-object replacement and also selects the source. An explicit, non-nil
-mask with no paths selects no fields and makes no changes. A mask that does
-not select the source leaves it untouched, even if the request body supplies
-a different source; it triggers no user-data lookup, canonicalization, or XML
-validation. [User] [Codebase:
+`spec.user_data_source.secret`, or the parent `spec`. The public API infers
+an omitted mask from populated request fields; a nil mask at the private
+handler means full-object replacement. An explicit empty mask selects no fields.
+When the source is unselected, the handler leaves it unchanged and skips
+user-data resolution and XML validation. Earlier generic reference validation
+still checks supplied references and may reject the request, even with an
+empty or unrelated mask. [User] [Codebase:
 fulfillment-service/internal/servers/generic_server.go]
 
 Do not gate validation on a nonempty request value. A selected but omitted
 source clears the candidate value and must still undergo immutability checks.
 Once a Secret reference is set, replacing it, removing it, or switching to
 inline data returns `InvalidArgument` without changing the stored object;
-reject these changes before resolving a proposed replacement. An unchanged
-Secret reference receives the same DiskImage-specific type, tenant/project
+the handler checks this before its Secret resolution. Earlier reference or
+schema validation may reject the request first. An unchanged Secret reference
+receives the same DiskImage-specific type, tenant/project
 access, non-shared-reference, key, and size checks as creation. Inline content
 may change or switch to a Secret, with the corresponding XML or full
 Secret-reference validation. Resolve the image through the existing
