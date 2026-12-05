@@ -1,6 +1,6 @@
 ---
 title: OSAC-4500 Quota Foundation Test Plan
-last-updated: 2026-11-11
+last-updated: 2026-12-02
 ---
 
 # Test Plan — OSAC-4500 Quota Foundation
@@ -10,6 +10,7 @@ Tests for the [Quota Foundation design](design.md).
 ## Unit Tests
 
 - Each annotated resource's price, including what OSAC creates for it.
+- A VirtualNetwork with interface role `additional` counts in `network.virtual_networks`; a VM's additional network attachments add to no dimension.
 - The larger-of rule before, while and after OSAC creates resources.
 - The limit order: override, default, 0.
 - A resource with no quota annotations fails a test, unless it is on the list of resources that use nothing.

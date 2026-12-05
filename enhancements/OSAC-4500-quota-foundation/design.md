@@ -3,7 +3,7 @@ title: quota-foundation
 authors:
   - ovishlit@redhat.com
 creation-date: 2026-11-03
-last-updated: 2026-11-11
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-4500
 prd:
@@ -188,12 +188,16 @@ A **dimension** is one quantity a limit counts, such as `compute.vcpus`, `storag
 - `images.count`
 - `network.external_ips`
 - `network.nat_gateways`
-- `network.virtual_networks`
+- `network.virtual_networks` (a VirtualNetwork counts whatever its interface role, `primary` or `additional`)
 - `bare_metal.instances.<host type>`
 - `caas.control_planes`
 
 A **type** is a resource that other resources point to for their size, such as an
 instance type or a host type. A type itself counts toward no limit.
+
+A VM's network attachments use no dimension: a VM with additional interfaces
+([VMaaS Networking](/enhancements/OSAC-1435-vmaas-networking/design.md#network-attachment-and-validation)) costs what
+the same VM with one interface costs. Subnets and SecurityGroups, of either interface role, also use none.
 
 | Option | Where it goes | What it means |
 |---|---|---|

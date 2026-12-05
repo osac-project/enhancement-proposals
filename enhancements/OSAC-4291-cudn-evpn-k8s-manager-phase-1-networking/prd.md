@@ -4,7 +4,7 @@
 |-------------|---------|
 | Author(s)   | Benny Kopilov |
 | Jira        | https://redhat.atlassian.net/browse/OSAC-4291 |
-| Date        | 2026-08-30 |
+| Date        | 2026-12-02 |
 
 This Phase 1 PRD inherits the [Unified Networking deployment support
 boundary](/enhancements/OSAC-1433-unified-networking/prd.md#deployment-support-boundary):
@@ -41,6 +41,7 @@ The OVN EVPN spike (OSAC-1717) validated the technical approach: VMs can join th
 - **Diagnostic tooling documentation** — documented tools for Cloud Infrastructure Admins to verify network segment state and troubleshoot connectivity issues [Clarify: R3.Q2]
 - **Gateway MAC coordination prerequisite** — Cloud Infrastructure Admin must ensure gateway MAC addresses match between overlay and fabric before enabling EVPN, or accept and document two MACs, to prevent L3 traffic failures [Clarify: R1.Q5]
 - **Per-tenant single-cluster placement** — all VMs of one tenant run on one registered VM-hosting cluster; a deployment may register several
+- **Each VM's primary interface** — this feature connects the primary interface of every VM to the fabric: the interface that carries the VM's default route and its external access. It behaves the same whether or not the deployment also offers additional VM interfaces
 - **Release 0.3**
 
 ## Out of Scope
@@ -49,11 +50,11 @@ The following are explicitly deferred to Phase 2 (OSAC-3667, release 0.4):
 
 - **Multi-cluster hosting** — subnet provisioned on multiple clusters with VMs on different clusters sharing the same subnet via fabric
 - **Inter-subnet L3 routing between VMs** on the same cluster (requires OVN Connectors for inter-CUDN routing)
-- **Multi-NIC VMs with all NICs fabric-reachable** (future scope; current VMaaS accepts at most one tenant attachment; requires EVPN support for secondary UDN interface advertisement)
 - **DPU-based bridging** — hardware offload of OVN-to-fabric bridging via SmartNICs
 
 The following are out of scope for Phase 1:
 
+- **Additional VM interfaces** — a VM can have additional interfaces on separate networks beside its primary interface. They are not deferred to Phase 2 and not provided by this feature: [Additional VM Interfaces on the Provider's Routed Fabric](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/prd.md) delivers them. A VM with additional interfaces still gets its primary interface, and the place where it runs, from this feature
 - **IPv6 and dual-stack support** — not supported by the shared Unified Networking contract. [Clarify: R2.Q4]
 - **Standardized route-target format** — deferred until fabric manager implements it [Clarify: R1.Q3, D3, D7] [User]
 - **MetalLB IPAddressPool creation** — handled separately in OSAC-1436 (CaaS Networking) [Clarify: R3.Q3, D9]
@@ -122,7 +123,9 @@ The following are out of scope for Phase 1:
 
 - **NMState Operator (openshift-nmstate):** Required for network interface configuration on OCP workers. Must be installed before EVPN configuration.
 
-- **OSAC-3667 (Phase 2):** Blocked by this feature. Adds multi-cluster hosting, inter-subnet routing, and future multi-NIC support.
+- **OSAC-3667 (Phase 2):** Blocked by this feature. Adds multi-cluster hosting and inter-subnet routing.
+
+- **OSAC-6121 (Additional VM interfaces):** Builds on this feature. A VM's additional interfaces are added to a VM whose primary interface this feature provides; the networks this feature creates for a tenant stay in place until every VM that uses them, with or without additional interfaces, is deleted.
 
 - **OSAC-1435 (VMaaS Networking API Integration):** Blocked by this feature. Requires k8s manager (CUDN LocalNet or OVN EVPN) to be available before end-to-end VM networking works.
 

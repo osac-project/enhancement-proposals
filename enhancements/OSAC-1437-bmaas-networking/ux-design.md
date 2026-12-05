@@ -3,7 +3,7 @@ title: bmaas-networking-ux
 authors:
   - dmanor@redhat.com
 creation-date: 2026-11-22
-last-updated: 2026-11-22
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1437
 prd: "prd.md"
@@ -42,7 +42,9 @@ networking pages follow the [Unified Networking UX](/enhancements/OSAC-1433-unif
   ([VMaaS UX](/enhancements/OSAC-1435-vmaas-networking/ux-design.md)). It adds
   one field, **Interface**.
 - **One network per server.** A bare-metal server has exactly one network
-  attachment; the console offers no second network or NIC.
+  attachment; the console offers no second network or NIC, and the network
+  pickers leave out virtual networks created for the additional interfaces of
+  VMs.
 - **Interface always shown, default chosen.** A server joins its subnet
   through one physical port, and the type may have several that can. **Interface** lists only the instance type's
   ports that carry tenant networks (role `fabric`), in order, with the first

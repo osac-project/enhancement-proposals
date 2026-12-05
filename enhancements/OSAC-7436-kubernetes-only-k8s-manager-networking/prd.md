@@ -4,7 +4,7 @@
 |-----------|-------|
 | Author(s) | Ori Amizur |
 | Jira      | [OSAC-7436](https://redhat.atlassian.net/browse/OSAC-7436) |
-| Date      | 2026-11-17 |
+| Date      | 2026-12-02 |
 
 ## Problem Statement
 
@@ -31,6 +31,7 @@ Cloud providers that operate a connected, preconfigured network and want to reta
 - Existing fabric-backed profiles remain supported with their current behavior. Converting an existing deployment to the no-Fabric-Manager profile is out of scope. [Clarify: R1.Q5] [User]
 - VMaaS workloads placed on separate workload clusters. [Jira: OSAC-7436]
 - VM attachment to multiple Subnets within one VirtualNetwork and inter-Subnet VM routing in this profile. [Clarify: R4.Q1]
+- Additional interfaces for VMs. In this profile a VM has one interface, its primary interface, and tenants cannot create networks for additional interfaces. [Jira: OSAC-6121]
 
 ## User Stories
 

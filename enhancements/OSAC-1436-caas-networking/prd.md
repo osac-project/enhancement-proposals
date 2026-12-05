@@ -3,7 +3,7 @@ title: caas-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-07-08
-last-updated: 2026-11-11
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1436
 see-also:
@@ -21,7 +21,7 @@ superseded-by:
 |-------------|---------|
 | Author(s)   | Dan Manor (dmanor@redhat.com) |
 | Jira        | https://redhat.atlassian.net/browse/OSAC-1436 |
-| Date        | 2026-11-11 |
+| Date        | 2026-12-02 |
 
 This PRD extends the [Unified Networking PRD](/enhancements/OSAC-1433-unified-networking/prd.md) for clusters and inherits its [deployment](/enhancements/OSAC-1433-unified-networking/design.md#deployment-support-boundary) and [hub](/enhancements/OSAC-1433-unified-networking/design.md#networking-hub-support-boundary) support boundaries and [create/read/delete contract, with its SecurityGroup rule update](/enhancements/OSAC-1433-unified-networking/prd.md#fr-8-createreaddelete-networking-contract-r8).
 
@@ -117,7 +117,7 @@ Cluster provisioning has no networking configuration. Tenants cannot choose the 
 
 #### Network Attachment
 
-- **FR-1:** A tenant can attach a Cluster to one Subnet, shared by all of its node sets, with SecurityGroups of that Subnet's VirtualNetwork. The selection is fixed at Cluster creation. The service chooses a suitable tenant-facing interface for each node set.
+- **FR-1:** A tenant can attach a Cluster to one Subnet, shared by all of its node sets, with SecurityGroups of that Subnet's VirtualNetwork. The selection is fixed at Cluster creation. A VirtualNetwork created for the additional interfaces of VMs ([VMaaS Networking PRD](/enhancements/OSAC-1435-vmaas-networking/prd.md)) cannot be used; such a request is rejected with a clear error. The service chooses a suitable tenant-facing interface for each node set.
 
 #### Optional Network Attachment with Defaults
 

@@ -3,7 +3,7 @@ title: catalog-items-v2-field-governance
 authors:
   - Ilya Skornyakov
 creation-date: 2026-08-20
-last-updated: 2026-08-25
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-3538
 prd:
@@ -260,7 +260,7 @@ flowchart TD
 
 A **Template** defines how a resource is provisioned. It may supply defaults for first-class resource fields and defines its own Template parameters.
 
-A **resource field** is a field in the resource API whose type and valid domain are owned by OSAC, for example `ComputeInstance.spec.instance_type`, `boot_disk.size_gib`, or `network_attachments`. A **governable resource field** is one of the supported resource fields a Catalog Item may govern. For current VMaaS and BMaaS resources, `network_attachments` remains plural for API compatibility but the service contract permits at most one entry; catalog policies cannot expand that cardinality. CaaS uses the singular `Cluster.network_attachment` policy, which also represents exactly one cluster-wide attachment and cannot express per-node-set or multi-NIC placement.
+A **resource field** is a field in the resource API whose type and valid domain are owned by OSAC, for example `ComputeInstance.spec.instance_type`, `boot_disk.size_gib`, or `network_attachments`. A **governable resource field** is one of the supported resource fields a Catalog Item may govern. For VMaaS, `network_attachments` holds up to eight entries: the one primary interface and up to seven additional interfaces ([VMaaS — Network attachment and validation](/enhancements/OSAC-1435-vmaas-networking/design.md#network-attachment-and-validation)). For BMaaS, `network_attachments` remains plural for API compatibility but the service contract permits at most one entry. Catalog policies cannot expand either cardinality. CaaS uses the singular `Cluster.network_attachment` policy, which also represents exactly one cluster-wide attachment and cannot express per-node-set or multi-NIC placement.
 
 A **Template parameter** is an input defined by the selected Template, not by the resource API. Its name, type, requiredness, and default come from that Template.
 
@@ -581,7 +581,7 @@ Governable lists keep their ordinary `repeated` shape. A `repeated` field has no
 | `boot_disk.size_gib` | Int32 | Value only |
 | `run_strategy` | Enum | Value only |
 | `user_data` | String | Value only |
-| `network_attachments` | Whole list (max one entry) | Subnet, SecurityGroup |
+| `network_attachments` | Whole list (up to eight entries) | Subnet, SecurityGroup |
 | `auto_external_ip_attachment` | Bool | Value only |
 
 The governable Compute fields collect into one `Fields` message, one policy per field:
@@ -668,6 +668,7 @@ Notes on the fields above:
   `ComputeInstanceSpec.run_strategy` and `ComputeInstanceTemplateSpecDefaults.run_strategy` remain optional, and a supplied value must be defined and non-zero. The config-as-code client maps the friendly value in `meta/osac.yaml` to the enum, and the Ansible metadata stays unchanged.
 - `storage_tier` and `additional_disks` stay ordinary resource fields until `storage_tier` becomes a typed reference.
 - Network attachment policy references use the Catalog Item's scope, so a tenant-owned item may reference its own Subnets and SecurityGroups.
+- The `network_attachments` policy covers the whole list, the primary attachment and every additional one. A locked or default value satisfies the list's normal rules: at most seven entries on additional-role VirtualNetworks plus at most one on a primary-role VirtualNetwork, and explicit SecurityGroups on each additional entry. A list of eight additional-role entries is rejected with `InvalidArgument` and the message the API uses for more than 8 attachments, "at most 8 network attachments are supported", because the default primary attachment would make it nine ([VMaaS — Network attachment and validation](/enhancements/OSAC-1435-vmaas-networking/design.md#network-attachment-and-validation)). OSAC adds no interface of its own to the list; the one service-level addition is the tenant's default primary attachment when the resolved list has none ([Resource Create](#resource-create)).
 
 ### Cluster
 
@@ -864,7 +865,7 @@ authenticate and resolve visibility
 
 Catalog resolution requires the effective tenant and project, so Create attribution happens before Catalog or Template resolution. The resulting object then follows the normal persistence path.
 
-Compute default-network injection moves after Catalog and Template resolution [Codebase: internal/servers/private_compute_instances_server.go]. It runs only when the resolved attachment list remains empty, preserving the resource's existing empty-list behavior. The same final resource validation applies to BMaaS's zero-or-one repeated list and CaaS's singular `network_attachment`; a Catalog policy cannot add a second attachment or override service-level field defaulting and VirtualNetwork membership rules.
+Compute default-network injection moves after Catalog and Template resolution [Codebase: internal/servers/private_compute_instances_server.go]. It runs when the resolved attachment list has no entry on a primary-role VirtualNetwork, which includes the empty list, and adds the tenant's default Subnet and default SecurityGroup as the primary attachment ([VMaaS — Network attachment and validation](/enhancements/OSAC-1435-vmaas-networking/design.md#network-attachment-and-validation)). Nothing else is added to the resolved list. The same final resource validation applies to Compute's list of up to eight entries, BMaaS's zero-or-one repeated list and CaaS's singular `network_attachment`; a Catalog policy cannot exceed the resource's attachment limit or override service-level field defaulting and VirtualNetwork membership rules.
 
 Resource Create validates dependencies and Template parameters again. A later Template or lifecycle change may make a Catalog Item temporarily unprovisionable even though the item remains structurally valid. Reference-valued policies are materialized like other field values; reference lifecycle semantics are defined in [Reference semantics](#reference-semantics).
 
@@ -1119,9 +1120,9 @@ Infrastructure: fulfillment-service Ginkgo suite (`ginkgo run -r internal`), whi
 - Locked policy with an explicitly empty tenant list applies the locked value.
 - Locked policy with a non-empty tenant list returns `InvalidArgument`.
 - Empty `locked` value or empty editable default is rejected at Catalog Item Create and Update operations for `network_attachments`, whose resource semantics treat empty as unset.
-- Catalog Item Create and Update accept one-entry locked and editable-default lists, reject two-entry lists with `InvalidArgument`, and preserve the service-level maximum-one rule even when a field-level schema is absent.
+- Catalog Item Create and Update accept Compute locked and editable-default lists of one to eight entries with at most seven entries on additional-role VirtualNetworks and at most one on a primary-role VirtualNetwork, and reject nine entries, two primary-role entries, or an additional entry without SecurityGroups with `InvalidArgument`. They reject a list of eight additional-role entries with `InvalidArgument` and the message "at most 8 network attachments are supported". For Bare Metal they accept one-entry lists, reject two-entry lists with `InvalidArgument`, and preserve the service-level maximum-one rule even when a field-level schema is absent.
 - Cluster `network_attachment` policy tests cover an omitted/empty policy falling through to CaaS defaulting, a single typed attachment preserving supplied values, and final validation of subnet/security-group references; the singular field cannot express a second attachment or per-node-set placement.
-- Default network injection runs after Catalog resolution and triggers whenever the resolved list is still empty after tenant input, Catalog policy, and Template defaults, including an editable policy with no Catalog default that the tenant did not supply.
+- Default network injection runs after Catalog resolution and triggers whenever the resolved list is still empty after tenant input, Catalog policy, and Template defaults, including an editable policy with no Catalog default that the tenant did not supply. For Compute it also triggers when the resolved list holds only additional-role entries, for example a locked list with one additional attachment: the stored list is the default primary attachment followed by the resolved entries.
 
 **Authoring validation and references.**
 

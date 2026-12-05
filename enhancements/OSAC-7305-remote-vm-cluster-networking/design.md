@@ -7,7 +7,7 @@
 | Task        | [OSAC-7308](https://redhat.atlassian.net/browse/OSAC-7308)               |
 | PRD         | [prd.md](prd.md)                                                         |
 | Date        | 2026-11-16                                                               |
-| Last updated | 2026-11-24                                                              |
+| Last updated | 2026-12-02                                                              |
 
 Requirement identifiers `R-1`–`R-12`, `US-1`–`US-8`, and `NG-1`–`NG-8`
 are the traceability keys derived from the PRD in
@@ -128,7 +128,9 @@ placement, and credential delivery.
   and forwards the CR's target as `cluster.id`. Networking adds no remote watches.
 - **osac-aap** uses the matching credential delivered by the shared mechanism.
   `cudn_evpn` checks and applies networking on the target and keeps hub reads on
-  the job pod's service account.
+  the job pod's service account. The additional Kubernetes Manager, when the
+  deployment selects one, does the same for a VM's additional interfaces
+  (§4.1.4).
 - **osac-installer** extends the existing networking admission policy. This
   design adds no cluster setup command and does not retire legacy configuration.
 - **The fabric manager and the fabric** are unchanged and stay registered once
@@ -225,9 +227,12 @@ or add a tenant-create rule.
 
 **Dispatch (fulfillment → CR).** When a resource needs VM-targeted networking,
 Fulfillment stamps the recorded cluster on the `VirtualNetwork`, `Subnet`, and
-`SecurityGroup` it creates. VMaaS supplies the immutable target on
-`ComputeInstance`. The operator copies it onto the `NetworkAttachment` it
-creates for that VM. The `osac.openshift.io/vm-cluster` annotation is written
+`SecurityGroup` it creates, whatever the VirtualNetwork's interface role.
+VMaaS supplies the immutable target on `ComputeInstance`. The operator copies
+it onto every `NetworkAttachment` it creates for that VM, one per interface,
+so the primary interface and every additional interface of a VM are on the
+tenant's one assigned cluster.
+The `osac.openshift.io/vm-cluster` annotation is written
 once at creation and uses the recorded target ID. Adding another cluster
 does not change it; resource creation and retries never re-resolve placement
 [R-4, Locked: D10]. Fabric Manager tasks do not use a VM target (§4.1.8).
@@ -300,6 +305,20 @@ idempotency rules, created on a different cluster. VNI allocation is unaffected
 because the fabric remains the single VNI authority and each tenant's networks
 live on exactly one cluster [NG-4].
 
+**The additional Kubernetes Manager.** When the deployment's `NetworkClass`
+selects a Kubernetes Manager for additional-role VirtualNetworks
+([`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md)),
+its tasks are targeted exactly like `cudn_evpn`'s: the same
+`cluster: {id: <VM target ID>}` from the CR's annotation, the same matching
+credential, the same failure without a valid `cluster.id`, and no fallback.
+Everything it creates is on the VM cluster, including its own per-cluster
+bookkeeping, so one cluster's allocations and limits never involve another
+cluster; any hub read its design lists uses the job pod's service account.
+An additional interface's Kubernetes apply writes into the VM's namespace,
+which `cudn_evpn` created on that same cluster for the primary interface;
+OSAC passes that namespace in the task input (`vm_namespace`), and the two
+managers never call each other.
+
 ### 4.1.5 Cluster preparation
 
 Before registering a remote VM host, the Cloud Infrastructure Admin and
@@ -310,11 +329,28 @@ They do this once per cluster, not per tenant or per VM [R-1, R-2].
   `RouteAdvertisements`, FRR/NMState, and the EVPN peers using the agreed
   VTEP CIDR and cluster AS. The existing EVPN tooling can verify established
   BGP sessions with `waitForEstablished`.
+- **OpenShift side, additional Kubernetes Manager:** when the deployment
+  selects one, the cluster admin also configures that manager's per-cluster
+  prerequisites, which its
+  [design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#per-cluster-prerequisites)
+  defines: OpenPERouter with an `Underlay` on every VM-capable node (its AS,
+  leaf neighbors, underlay interface, and VTEP CIDR), the OVS bridge of the
+  OVN-Kubernetes bridge mapping `osac-additional`, the `L2Trunk`
+  `osac-additional` on that bridge, and MultiNetworkPolicy enabled in the
+  cluster network configuration. OpenPERouter is a second EVPN endpoint on
+  each VM-capable node, beside `cudn_evpn`'s. These prerequisites are prepared
+  the same way as `cudn_evpn`'s on that cluster.
 - **Fabric side:** the provider network team configures the matching peers
+  for every EVPN endpoint of the cluster
   and confirms the switches serving the new cluster meet the Fabric Manager
   contract (§4.9), including making existing fabric segments reachable where
   required without replaying OSAC tasks. This does not copy CUDNs to another
   cluster or enable direct routes between tenants' VirtualNetworks.
+
+The AS, the BGP addresses, and the VTEP CIDR are agreed per cluster and per
+selected Kubernetes Manager. VTEP CIDRs must not overlap across clusters or
+across the managers of one cluster, because the fabric routes each one in the
+underlay (contract §4.12).
 
 `TenantNetworkingReady` checks the cluster-side prerequisites (§4.1.6), not
 fabric forwarding. The provider confirms fabric readiness before registration.
@@ -335,11 +371,25 @@ resources or use ACM as a readiness dependency.
 | CUDN support | `clusteruserdefinednetworks.k8s.ovn.org` served | `CUDNNotAvailable` |
 | VTEP | `VTEP` `tenant-vtep` `Accepted=True` | `VTEPNotAccepted` |
 | Advertisement | `RouteAdvertisements` `osac-evpn` `Accepted=True`, or `ConfigurationPending` with no CUDN | `RouteAdvertisementsNotAccepted` |
+| Additional EVPN endpoint | As the [manager design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#per-cluster-prerequisites) lists it | `OpenPERouterNotInstalled`, `UnderlayNotReady` |
+| Additional trunk | As the [manager design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#per-cluster-prerequisites) lists it | `L2TrunkNotReady` |
+| Additional bridge mapping | As the [manager design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#per-cluster-prerequisites) lists it | `BridgeMappingNotConfigured` |
+| Policy on additional interfaces | As the [manager design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#per-cluster-prerequisites) lists it | `MultiNetworkPolicyNotEnabled` |
+
+The last four rows apply only when the deployment's `NetworkClass` records an
+additional Kubernetes Manager (`status.networkManagers.additionalKubernetes`);
+a deployment without one never probes them. With one, a cluster reports
+`True` only when they also pass: a cluster that can build primary interfaces
+but not additional ones is not prepared. Their predicates are the
+[prerequisite checks](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#per-cluster-prerequisites)
+of that manager's design, which owns them; this table only names the rows and
+their reason codes.
 
 This ordered checklist is the shared specification for the probe and the
-live `cudn_evpn` checks. Both use the same predicates and reason codes for the
+live checks of `cudn_evpn` and, for its four rows, of the additional
+Kubernetes Manager. They use the same predicates and reason codes for the
 prerequisites they check and are tested against the same cases for those rows
-(TC-R2-02 and TC-R7-06). The first-CUDN exception in the advertisement row
+(TC-R2-02, TC-R7-06, and TC-R7-09). The first-CUDN exception in the advertisement row
 prevents a cycle: an advertisement may stay `ConfigurationPending` until a
 CUDN exists, but the first CUDN needs a tenant assignment. The probe reports
 `True/AwaitingFirstNetwork` when all other prerequisites pass and that
@@ -360,7 +410,11 @@ prerequisites, including allowing `ConfigurationPending` before the first
 CUDN. If one is unmet, the task does not apply changes and returns a provider
 diagnostic with the cluster and the failed check. A queued job does not use a
 cached probe result or reason. Teardown still requires target access but is not
-gated on prerequisites that are only needed for provisioning.
+gated on prerequisites that are only needed for provisioning. The additional
+Kubernetes Manager checks the prerequisite rows each task needs, as the
+[manager design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#per-cluster-prerequisites) lists them, the same way before
+its create or apply task changes objects; an unmet one fails the task retryably with the
+cluster and the failed check, and does not affect `cudn_evpn`'s tasks.
 
 **Condition ownership.** The operator reports only `TenantNetworkingReady`
 through the private Fulfillment write contract in §4.3. Fulfillment merges by
@@ -409,7 +463,8 @@ Kubernetes or Fabric Manager task runs, no `NetworkAttachment` is created, the V
 is placed in the tenant namespace, and `NetworkReady` reports
 `ReasonProvisioningDisabled` [Codebase: osac-operator/internal/controller/computeinstance_controller.go].
 VM placement is independent of provider networking. VMaaS still uses its
-recorded cluster; no networking task consumes it on this path.
+recorded cluster; no networking task consumes it on this path. A VM has one
+interface in this configuration: the API rejects additional interfaces.
 When networking is disabled the operator reports the VM's pod-network address
 rather than a tenant address, so readiness does not depend on a tenant address or
 on provider connectivity [R-10]. This path remains CI-only and is the one blocked
@@ -492,7 +547,11 @@ single digits.
   not add remote informers.
 - **Readiness probes.** One probe per cluster every five minutes, with discovery
   and prerequisite reads. The probe lists CUDNs only to distinguish initial
-  preparation from an advertisement failure when needed.
+  preparation from an advertisement failure when needed. With an additional
+  Kubernetes Manager selected it adds that manager's four prerequisite reads.
+- **Additional-role Subnets.** With an additional Kubernetes Manager, a cluster
+  holds at most 4093 additional-role Subnets, shared by all tenants on that
+  cluster ([manager design — Limits](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#limits)).
 - **Network task latency.** Create and apply tasks add direct prerequisite reads
   before changing the target. The job templates, polling cadence, and retry
   backoff otherwise stay the same.
@@ -514,7 +573,15 @@ reads of `HyperConverged`, VTEP, `RouteAdvertisements`, and namespaces,
 including listing CUDNs for the initial readiness check. `cudn_evpn` needs
 the applicable prerequisite reads and permission to create, read, update, and
 delete its namespaces, CUDNs, and NetworkPolicies. On the hub, its job service
-account still reads the owner `Subnet` CR. These are required operations,
+account still reads the owner `Subnet` CR. With an additional Kubernetes
+Manager selected, the operator also reads the objects of its four readiness
+rows (OpenPERouter `Underlay`, `L2Trunk`, and node status objects, the
+`NodeNetworkConfigurationPolicy`, and the cluster network configuration) and,
+to validate an additional interface's attachment, the
+NetworkAttachmentDefinitions in the VM's namespace; that manager needs its
+prerequisite reads and the permissions its design lists, which include
+writing its own objects into the namespace `cudn_evpn` created.
+These are required operations,
 not a claim that existing roles grant only these privileges. The accepted
 VMaaS design uses `cluster-admin` for VM host access; registration and the
 shared credential owners define the actual grants. This design does not create
@@ -536,6 +603,7 @@ VM cluster, and `cluster.id` is informational like `tenant`
 |---|---|---|
 | Cluster unreachable at task launch | Job fails; `osac_error.retryable=true`; entry `Retrying` with existing backoff | Probe sets `TenantNetworkingReady=False/ClusterUnreachable`; task succeeds on retry once reachable |
 | Cluster becomes unprepared after assignment | The task rechecks its prerequisites and fails with a message naming the unmet prerequisite [R-11] | Fix the prerequisite; retry succeeds without tenant action |
+| Additional Kubernetes Manager prerequisite unmet on the target | That manager's create or apply task fails retryably, naming the cluster and the prerequisite. A VM with an additional interface is not created until every attachment is prepared; tasks of `cudn_evpn` and VMs with only a primary interface are not affected. The probe sets `TenantNetworkingReady=False` with the row's reason | Fix the prerequisite; retry succeeds without tenant action |
 | Credential missing, rejected, or expired for a registered target | Task fails retryably without exposing credentials; a rejected credential reports `KubeconfigRejected` | Restore shared credential delivery or rotate the credential on the same registration |
 | Two tasks target the same cluster concurrently | Objects are per-VirtualNetwork and applied idempotently; the per-VirtualNetwork slot orders Subnet tasks of one VirtualNetwork and the VNI lock orders result acceptance and status writes. Neither limits concurrent jobs per cluster | — |
 | Operator restart mid-job | Unchanged: `status.jobs` attempts, label lookup, `LostLaunchTimeout`, retry seeding from the attempt | — |
@@ -543,7 +611,7 @@ VM cluster, and `cluster.id` is informational like `tenant`
 | Cluster removed with no tenant assigned | Registration stops exposing the target; networking stops probing it | — |
 | Confirmed removal despite a live resource reference | Final error; do not launch or redirect the task | Provider investigates the broken placement invariant |
 | Required target annotation missing from a CR | Do not launch the task or infer a target. Record `VmClusterNotAssigned` in provider-only diagnostics; any tenant-facing failure stays generic | Investigate why the creator omitted the annotation; no automatic backfill or recreation |
-| NetworkAttachment validation on the wrong cluster | `apply_network_attachment` returns a namespace that the operator must verify on the CR's target cluster; the local API reader would reject a valid remote namespace as "does not exist" | The operator resolves the target cluster for `ParseVMAttachment` and reads the namespace there |
+| NetworkAttachment validation on the wrong cluster | `apply_network_attachment` returns a namespace that the operator must verify on the CR's target cluster; the local API reader would reject a valid remote namespace as "does not exist". For an additional interface the result also names a network (`vm_attachment.network`), a NetworkAttachmentDefinition in that namespace | The operator resolves the target cluster for `ParseVMAttachment` and reads the namespace, and for an additional interface the NetworkAttachmentDefinition, there |
 | Delete while provisioning | Unchanged: `CancelForDelete`, cleanup tasks only, delete waits for the remote namespace to be gone | — |
 
 **Idempotency.** Kubernetes Manager tasks use the same target and resource IDs
@@ -577,7 +645,10 @@ Provider-side:
 
 Tenant isolation edge case: two tenants assigned to the same VM cluster share the
 cluster but not namespaces, VirtualNetworks, or SecurityGroups; the existing
-`osac-vn-<id>` and `osac-sg-<id>` naming keeps them disjoint [R-9].
+`osac-vn-<id>` and `osac-sg-<id>` naming keeps them disjoint [R-9]. They do share
+the cluster's limit of 4093 additional-role Subnets: one tenant's Subnets reduce
+what the others on that cluster can create
+([manager design — Limits](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#limits)).
 
 ## 4.8 Extensibility / Future-Proofing
 
@@ -586,6 +657,10 @@ cluster but not namespaces, VirtualNetworks, or SecurityGroups; the existing
   [R-2].
 - **Additional VM hosts** use the same annotation, task input, readiness
   condition, and role; networking does not depend on the number of registrations.
+- **Another OSAC Kubernetes Manager** is targeted with the same key and
+  credential and adds its rows to the readiness checklist. The additional
+  Kubernetes Manager for VM additional interfaces is the first (§4.1.4,
+  §4.1.6).
 - **Other managed services** (CaaS, BMaaS) can adopt `cluster.id` targeting
   without a new contract, because it is a contract-level key rather than a
   `cudn_evpn` detail.
@@ -603,7 +678,8 @@ cluster but not namespaces, VirtualNetworks, or SecurityGroups; the existing
 `WorkloadClusters.Get` and `WorkloadClusters.List` return conditions. The
 operator reports `TenantNetworkingReady` through a private Fulfillment status
 update that preserves the other conditions. This is the surface an administrator
-inspects for networking prerequisites. See §4.1.6.
+inspects for networking prerequisites, including those of the additional
+Kubernetes Manager when the deployment selects one. See §4.1.6.
 
 ## IC-2: Recorded tenant target (placement dependency)
 
@@ -620,7 +696,8 @@ See §4.1.2 and §4.3.
 
 Fulfillment stamps `VirtualNetwork`, `Subnet`, and `SecurityGroup` at creation
 for VM-targeted networking. The operator copies the VMaaS-provided
-`ComputeInstance` target onto its `NetworkAttachment`. The existing admission
+`ComputeInstance` target onto each of its `NetworkAttachment`s, one per
+interface. The existing admission
 policy gains an immutability rule for those networking CRs. VMaaS owns
 enforcement on `ComputeInstance`. See §4.1.2.
 
@@ -641,7 +718,9 @@ Kubernetes Manager jobs use the credential corresponding to
 NetworkPolicies. Live prerequisite checks run inside `cudn_evpn` before create
 or apply. OSAC `Subnet` reads stay on the hub. Missing target or credential
 fails the task without fallback. Object names, labels, owner annotations, and
-idempotency are unchanged. See §4.1.4 and §4.1.6.
+idempotency are unchanged. The additional Kubernetes Manager, when selected,
+follows the same rules for its own objects and live checks. See §4.1.4 and
+§4.1.6.
 
 ## IC-6: Per-cluster clients and engagement in the operator
 
@@ -785,8 +864,13 @@ already recorded.
   delivery, not a required mount; §4.10 requires live checks before provisioning
   applies; §4.11 covers non-hub conformance; §4.14 owns the standalone
   management-target ID source.
-- OSAC-2434 (Netris): per-cluster AS, VTEP, and peering values, and V-Net
-  placement on the leaves that face each cluster.
+- OSAC-2434 (Netris): per-cluster AS, VTEP, and peering values for every EVPN
+  endpoint of the cluster, and V-Net placement on the leaves that face each
+  cluster.
+- **OSAC-6121 (VM additional interfaces):** the additional Kubernetes
+  Manager's [design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md)
+  owns its per-cluster prerequisites and live checks. This design targets its
+  tasks by `cluster.id` and adds its rows to `TenantNetworkingReady`.
 - **OSAC-1435 (VMaaS networking):** use the same VM target ID as networking for
   `cluster.id`. VMaaS owns stamping and protecting the `ComputeInstance`
   annotation and using shared credential delivery for VM jobs.
@@ -838,10 +922,12 @@ states.
 
 - **Owner:** Provider network team
 - **Impact:** §4.1.5 and the readiness probe's VTEP advertisement check. The
-  contract already requires non-overlapping VTEP CIDRs per cluster; OSAC keeps no
+  contract already requires non-overlapping VTEP CIDRs per cluster and, with
+  an additional Kubernetes Manager, per manager on each cluster; OSAC keeps no
   copy, so it cannot validate uniqueness at registration. Two VM clusters with
   overlapping VTEP CIDRs or the same cluster AS will both report
-  `TenantNetworkingReady=True` and then break at the fabric. The preparation step
+  `TenantNetworkingReady=True` and then break at the fabric, and so will one
+  cluster whose two managers' VTEP CIDRs overlap. The preparation step
   or the Fabric Manager settings must become the recorded value if OSAC is to
   detect it.
 

@@ -3,7 +3,7 @@ title: caas-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-07-08
-last-updated: 2026-11-11
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1436
 prd: "prd.md"
@@ -93,7 +93,7 @@ A Cluster needs a tenant network for its workers, a path from them to the hosted
 ### Non-Goals
 
 - VMaaS and BMaaS networking, and VM-based node sets.
-- More than one network attachment per Cluster, or per-node-set Subnets.
+- More than one network attachment per Cluster, per-node-set Subnets, or additional interfaces: the one attachment is on a VirtualNetwork with interface role `primary` ([validation](#network-attachment-and-validation)).
 - A tenant DNS API; CaaS publishes only its own endpoint records.
 - How OSAC runs manager tasks and retries them (the contract).
 - Enabling CaaS on a deployment that already has networking resources ([Unified — Subnet address plan](/enhancements/OSAC-1433-unified-networking/design.md#subnet-address-plan)).
@@ -463,6 +463,7 @@ The UI uses the same Create, Get, and Delete calls and gates. Screens: [UI desig
 |---|---|
 | The Cluster's pod and service CIDRs (`spec.network.pod_cidr` and `spec.network.service_cidr`, or their defaults `10.128.0.0/14` and `172.30.0.0/16`) overlap the VirtualNetwork CIDR, any range in `global.networking.excludedIpv4Cidrs`, or any ExternalIPPool CIDR (the error names no pool CIDR). | `INVALID_ARGUMENT` |
 | Each node set's BareMetalInstanceType has a `fabric` port. | `INVALID_ARGUMENT` |
+| The Subnet belongs to a VirtualNetwork with interface role `additional` ([Unified — VirtualNetwork](/enhancements/OSAC-1433-unified-networking/design.md#virtualnetwork)); a Cluster attaches only to a primary-role VirtualNetwork. | `INVALID_ARGUMENT`, "Subnet <ID> belongs to a VirtualNetwork with interface role additional; only ComputeInstance additional interfaces can use it" |
 | `auto_external_ip_attachment` is omitted or `true` (checked also with provider networking disabled). | `INVALID_ARGUMENT` |
 | Update of `network_attachment` or `auto_external_ip_attachment` | `INVALID_ARGUMENT` |
 
@@ -628,7 +629,7 @@ Manual ExternalIPAttachments get no record. So that a record never outlives its 
 
 #### Kubernetes Manager and address ranges
 
-CaaS networking needs BMaaS enabled ([OSAC-3046](/enhancements/OSAC-3046-per-service-enablement/design.md)), because every worker is a BMI. Apart from the [automatic Cluster SecurityGroup](#automatic-cluster-securitygroup)'s tasks, CaaS runs no Kubernetes Manager task; a deployment without VMaaS need not select one ([contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)). If the NetworkClass selects OSAC's Kubernetes Manager for VMs, it still serves every Subnet (`create_virtual_network`, `create_subnet`). Workers take addresses from the Subnet's fabric range (`physical_ipv4_cidrs`) and the guest ingress address from its LB VIP range; their sizes follow the provider's address plan ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#subnet-address-layout), [contract §4.8](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#48-addressing)). The [address plan](/enhancements/OSAC-1433-unified-networking/design.md#subnet-address-plan) gives every Subnet both ranges while CaaS is enabled, so worker DHCP and OSAC ingress allocation always have a range; size Subnets for the workers ([BMaaS risks](/enhancements/OSAC-1437-bmaas-networking/design.md#risks-and-mitigations)). CaaS reads neither `network_type` nor `network_segment`, so a Cluster works on any Subnet, also one where `cudn_evpn` serves no VMs ([VMaaS risks](/enhancements/OSAC-1435-vmaas-networking/design.md#risks-and-mitigations)).
+CaaS networking needs BMaaS enabled ([OSAC-3046](/enhancements/OSAC-3046-per-service-enablement/design.md)), because every worker is a BMI. Apart from the [automatic Cluster SecurityGroup](#automatic-cluster-securitygroup)'s tasks, CaaS runs no Kubernetes Manager task; a deployment without VMaaS need not select one ([contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)). If the NetworkClass selects OSAC's Kubernetes Manager for VMs (`k8s_manager`), it still serves every Subnet of a primary-role VirtualNetwork (`create_virtual_network`, `create_subnet`), so every Subnet a Cluster can use; the Kubernetes Manager for additional-role VirtualNetworks never serves a Cluster's Subnet. Workers take addresses from the Subnet's fabric range (`physical_ipv4_cidrs`) and the guest ingress address from its LB VIP range; their sizes follow the provider's address plan ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#subnet-address-layout), [contract §4.8](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#48-addressing)). The [address plan](/enhancements/OSAC-1433-unified-networking/design.md#subnet-address-plan) gives every Subnet both ranges while CaaS is enabled, so worker DHCP and OSAC ingress allocation always have a range; size Subnets for the workers ([BMaaS risks](/enhancements/OSAC-1437-bmaas-networking/design.md#risks-and-mitigations)). CaaS reads neither `network_type` nor `network_segment`, so a Cluster works on any Subnet of a primary-role VirtualNetwork, also one where `cudn_evpn` serves no VMs ([VMaaS risks](/enhancements/OSAC-1435-vmaas-networking/design.md#risks-and-mitigations)).
 
 #### ExternalIPAttachment target `cluster`
 
@@ -816,7 +817,7 @@ Shared cases: [contract test plan](/enhancements/OSAC-1433-network-manager-integ
 
 ### Unit Tests
 
-- Fulfillment service: every [CaaS check](#network-attachment-and-validation) (each CIDR overlap, including an ExternalIPPool CIDR not shown in the error, `auto_external_ip_attachment: false`, port-less node set added by update) and Unified gate on every create path (NATGateway gate only with provider networking enabled).
+- Fulfillment service: every [CaaS check](#network-attachment-and-validation) (each CIDR overlap, including an ExternalIPPool CIDR not shown in the error, `auto_external_ip_attachment: false`, port-less node set added by update, a Subnet of an additional-role VirtualNetwork) and Unified gate on every create path (NATGateway gate only with provider networking enabled).
 - Fulfillment service: `fabric_interface` resolution picks the first `fabric` port (never `lifecycle`); two node sets on one Subnet get their own ports; a node set added by update; no caller can set or override it.
 - Fulfillment service: automatic Cluster SecurityGroup identity, rules, provider networking enabled and disabled, `securityGroupRefs` placement, lookup by name, tenant delete or selection rejected; Cluster record removed only after the SecurityGroup record.
 - Fulfillment service: every [authorization](#caas-worker-network-authorization) row (missing or different extra group, wrong `interface`); pinned `fabric_interface` replaces only first-fabric-port default selection, while BareMetalInstanceType membership, `fabric` role, and DNS-label-safe port-name validation still run.

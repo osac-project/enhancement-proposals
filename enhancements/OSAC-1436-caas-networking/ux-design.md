@@ -3,7 +3,7 @@ title: caas-networking-ux
 authors:
   - ekim@redhat.com
 creation-date: 2026-10-13
-last-updated: 2026-10-13
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1436
 prd: "prd.md"
@@ -54,7 +54,9 @@ isolating clusters across virtual networks (Tenant Admin stories in the PRD).
 ## 3. Virtual network picker
 
 Lists tenant virtual networks (`name · description`) and offers
-**+ Create virtual network** without leaving the wizard.
+**+ Create virtual network** without leaving the wizard. Virtual networks
+created for the additional interfaces of VMs are not listed: a cluster cannot
+use them ([prd.md](prd.md) FR-1).
 
 ![Virtual network picker open](assets/03-virtual-network-picker.png)
 

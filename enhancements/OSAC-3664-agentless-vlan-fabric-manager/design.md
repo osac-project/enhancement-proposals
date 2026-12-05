@@ -3,7 +3,7 @@ title: agentless-vlan-fabric-manager
 authors:
   - yonibettan@gmail.com
 creation-date: 2026-09-08
-last-updated: 2026-11-11
+last-updated: 2026-12-02
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-3664
   - https://redhat.atlassian.net/browse/OSAC-4307
@@ -1010,7 +1010,11 @@ undiscovered manager must not silently fall back to Netris. [IC-1, IC-2]
 AgentlessNet's `meta/osac.yaml` describes `supports_ipv4: true`,
 `supports_ipv6: false`, and `supports_dual_stack: false`. Those informational
 role fields are not registration capabilities. No Kubernetes network type
-(such as `evpn`) is advertised. IPv4-only support remains NFR-1; do not infer
+(such as `evpn`) is advertised. Without one, no Kubernetes Manager pairs with
+AgentlessNet and the deployment runs no VMs, so the registration does not
+declare the capability `vm_dhcp` either, and a deployment on AgentlessNet has
+no VirtualNetworks with interface role `additional`. IPv4-only support
+remains NFR-1; do not infer
 IPv6 rejection or end-to-end service conformance solely from this metadata.
 See shared contract §4.2 for registration semantics. [PRD: FR-1, NFR-1]
 [Locked: D10, D11]

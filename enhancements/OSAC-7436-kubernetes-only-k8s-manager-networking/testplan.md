@@ -158,7 +158,7 @@ This is an installation qualification test; the no-Fabric test-infra profile and
 | IC-4 | high | automated | [QE] VMaaS networking — E2E |
 
 **Steps:** 1. Create tenant-owned VirtualNetworks, one Subnet, and SecurityGroups with the same supported rules as the current API → 2. Attach VMs and probe allowed and denied traffic, including an unbound VM pod.
-**Expected:** Tenant ownership is enforced; bound VMs follow their selected SecurityGroup rules and unbound workloads remain denied; one tenant cannot reach another tenant's VirtualNetwork.
+**Expected:** Tenant ownership is enforced; bound VMs follow their selected SecurityGroup rules and unbound workloads remain denied; one tenant cannot reach another tenant's VirtualNetwork. The rejection of a VirtualNetwork with interface role `additional` in this profile (`INVALID_ARGUMENT`, "this deployment does not support VirtualNetworks with interface role additional") is a pure API check of a NetworkClass without `additional_k8s_manager`; the fulfillment tests of [Unified Networking — Test Plan](/enhancements/OSAC-1433-unified-networking/design.md#test-plan) cover it, not this E2E case.
 
 #### TC-IS4-03: ICMP-only SecurityGroup rules are rejected and `all` includes ICMP
 

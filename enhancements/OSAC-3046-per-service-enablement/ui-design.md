@@ -5,7 +5,7 @@
 | Author(s)   | Rastislav Wagner |
 | Jira        | [OSAC-5450](https://redhat.atlassian.net/browse/OSAC-5450) |
 | PRD         | [prd.md](prd.md) |
-| Date        | 2026-09-21 |
+| Date        | 2026-12-02 |
 
 The source PRD does not assign FR/NFR identifiers. This design uses six local
 traceability labels—`PRD-UI-1` through `PRD-UI-6`—for the UI-relevant PRD
@@ -152,6 +152,18 @@ and private generated TypeScript descriptors must be regenerated with
 edited manually. The generated `ServiceTier` enum is consumed directly by the
 UI mapping; the UI does not parse or compare wire-format strings.
 
+`CapabilitiesGetResponse` also carries a networking part with the boolean
+`additional_interfaces` ([design](design.md)). It is not a service tier and
+does not enter the service mapping. The networking pages read it from the same
+session Capabilities result: the interface-role control on the VirtualNetwork
+create form
+([Unified Networking UI](/enhancements/OSAC-1433-unified-networking/ui-design.md))
+and the additional-interface rows on the VM create form
+([VMaaS Networking UI](/enhancements/OSAC-1435-vmaas-networking/ui-design.md))
+are shown only when it is true. Unlike the service tiers, the networking part
+can change at runtime: it turns true when the NetworkClass becomes READY. So
+the UI re-reads Capabilities when it opens a networking or VM create page.
+
 ## 4.3 API Changes
 
 The UI adds no endpoint. It consumes the existing public endpoint:
@@ -178,8 +190,9 @@ mutation; installation and day-2 changes remain Helm operations. [Locked: D4]
 
 The change adds one small unary read when the application session is
 initialized. Capabilities are not polled or automatically refetched during a
-running session; a deployment change is observed by starting a new application
-session. A user-initiated retry is available only when the initial request
+running session, except that opening a networking or VM create page re-reads
+them for the networking part (§4.2); a service-tier change is observed by
+starting a new application session. A user-initiated retry is available only when the initial request
 fails. The returned `ServiceTier` list is small and has negligible CPU and
 memory cost.
 
@@ -212,8 +225,9 @@ direct-route behavior are unchanged.
   centralized UI mapping. `ServiceTier.UNSPECIFIED` and values without a UI
   mapping do not enable any service surface.
 - **Deployment capability changes:** A new application session is required to
-  discover a changed Capabilities response. The running session does not poll
-  or automatically refetch the `ServiceTier` list.
+  discover a changed `ServiceTier` list. The running session does not poll
+  or automatically refetch it. The networking part is re-read when a
+  networking or VM create page opens.
 - **Capabilities succeeds but a catalog query fails:** The existing per-query
   catalog error state remains visible for that enabled service. The UI does not
   infer that the service is disabled from an individual catalog error.
