@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature:** OSAC-7339 — DiskImage Pull-Secret References.
-- **Status:** Review draft dated 2026-11-12; Version Skew / CDI ≥ v1.65.0 requirement PROPOSED (VMaaS confirms CDI wiring). Content-refresh open question closed: create-time **retained selection** locks the OSAC Secret **id**; first successful target Secret write snapshots **bytes**; after the target exists, retries reuse the target copy (not live OSAC contents). Not implementation-ready. No planned feature tests executed.
+- **Status:** Review draft dated 2026-12-06; Version Skew / CDI ≥ v1.65.0 requirement PROPOSED (VMaaS confirms CDI wiring). Accept-time **saved Secret choice** locks the OSAC Secret **id**; bytes are copied on first successful target Secret write; after the target exists, retries reuse the target copy. Volume Create stamps the saved choice from the CI (does not re-select from DiskImage); DiskImage is still read for the registry URL. No hub handoff Secret (AAP/Volume `Secrets.Get` directly; HUB-backed source Secrets still OK). Private `PullSecretReady`; source delete may succeed before DataVolume populate finishes. Not implementation-ready. No planned feature tests executed.
 - **Total test cases:** 20.
 - **Requirements covered:** 8 of 9 LOCAL requirements have behavioral cases; L9 requires the separate editorial review recorded under Gaps.
 - **Interface changes covered:** 6 of 7; IC-7 documentation review is not a behavioral test.
@@ -23,7 +23,7 @@
 | TC-L4-01 | Create before provisioning and mutate source | IC-2 | critical |
 | TC-L4-02 | Concurrent image patch/delete versus create | IC-2, IC-4 | critical |
 | TC-L4-03 | Existing secret-content update compatibility | IC-2, IC-5 | high |
-| TC-L4-04 | Retained selection vs retained target copy on retry | IC-2, IC-5 | critical |
+| TC-L4-04 | Saved Secret choice vs target copy on retry | IC-2, IC-5 | critical |
 | TC-L5-01 | Protected provider image inheritance | IC-3, IC-5 | critical |
 | TC-L5-02 | Identity/presence oracle and explicit reuse denial | IC-3 | critical |
 | TC-L5-03 | Provisioner transport confidentiality | IC-5, IC-6 | critical |
@@ -158,9 +158,9 @@ ordering; L8-01 is Secret delete / acquisition-hold races.
 | IC-2, IC-5 | high | automated |
 
 **Steps:** 1. Run the existing content-update contract against the selected Secret backend before and after enabling this feature, with source identity unchanged. → 2. Compare accepted updates and subsequent acquisition outcomes.
-**Expected:** Existing permitted/refused updates and documented reader behavior remain identical; changing content never reselects a different source Secret. The inspected baseline writes permitted Vault updates and fetches current content; HUB fetches the current referenced object and rejects nonempty OSAC data updates. This case proves ordinary update/read compatibility; retry retained-selection vs retained-target-copy behavior is TC-L4-04.
+**Expected:** Existing permitted/refused updates and documented reader behavior remain identical; changing content never reselects a different source Secret. The inspected baseline writes permitted Vault updates and fetches current content; HUB fetches the current referenced object and rejects nonempty OSAC data updates. This case proves ordinary update/read compatibility; retry saved-choice vs target-copy behavior is TC-L4-04.
 
-#### TC-L4-04: Retained selection vs retained target copy on retry
+#### TC-L4-04: Saved Secret choice vs target copy on retry
 
 | Interface Change | Priority | Automation |
 |---|---|---|
@@ -168,15 +168,16 @@ ordering; L8-01 is Secret delete / acquisition-hold races.
 
 ##### Additional Preconditions
 
-- Decided design policy (credential snapshot boundary):
+- Decided design policy (when credentials are copied):
   - **Before first successful target write:** first successful
     `Secrets.Get` + target Secret write may use **current** contents of
-    the create-time retained Secret id.
+    the accept-time saved Secret id.
   - **After target Secret exists:** retries and Volume DV create reuse
     the **target copy only** — do not re-fetch the OSAC Secret and do
-    not re-read DiskImage (even if the source Secret still exists and
-    its contents were updated to B).
-  - Same retained Secret **identity** throughout (not a DiskImage
+    not re-select the Secret from DiskImage (URL lookup from DiskImage
+    remains allowed). Even if the source Secret still exists and its
+    contents were updated to B, authentication must use the target copy.
+  - Same saved Secret **identity** throughout (not a DiskImage
     reselection).
 - Keep synthetic credentials A and B both valid at the controlled registry.
   Pause/fail deliberately around the target-write boundary. This fixture
@@ -186,7 +187,7 @@ ordering; L8-01 is Secret delete / acquisition-hold races.
   behavior.
 
 ##### Steps
-1. Accept a VM with retained selection Secret A; ensure the target Secret
+1. Accept a VM with saved Secret choice A; ensure the target Secret
    has copied A. While a first population attempt using those credentials
    is active or about to retry, update the same OSAC Secret to B via
    permitted existing methods (source still exists).
@@ -196,15 +197,15 @@ ordering; L8-01 is Secret delete / acquisition-hold races.
 3. Separately: write target Secret with A, clear DiskImage references,
    delete the OSAC Secret, then fail and retry initial acquisition;
    observe authentication and that retry can still complete from the
-   retained target copy.
+   target copy.
 
 ##### Expected Results
 
 | Decision point | Expected registry-observable outcome |
 |---|---|
 | Attempt already running with A when B is written | No automatic hot-reload of the in-flight attempt is required. |
-| Next initial attempt **after target exists**, source still present with B | Uses **retained target copy A** — not live B; no DiskImage reselection. |
-| Next initial attempt after source deleted (image guards cleared) | Uses **retained target copy A**; retry remains possible; no fallback to a different Secret. |
+| Next initial attempt **after target exists**, source still present with B | Uses **target copy A** — not live B; no DiskImage Secret reselection. |
+| Next initial attempt after source deleted (image guards cleared) | Uses **target copy A**; retry remains possible; no fallback to a different Secret. |
 
 Once initial DataVolume population is ready, this scenario does not start
 new acquisitions for VM lifetime, VM deletion, or a new post-terminal
@@ -233,12 +234,12 @@ outcome, not private-row assertions. (L3/L4/L8; User; PR #477)
 | IC-3 | critical | automated |
 
 ##### Steps
-1. Compare hidden-source configured/unconfigured controls through public/private tenant get/list, filters, sort/pagination, selectors, create/update responses, CLI JSON/text and UI details.
+1. Compare hidden-source configured/unconfigured controls through public/private tenant get/list, filters, sort/pagination, selectors, create/update responses, CLI JSON/text and UI details — including ComputeInstance / Volume **public** status and conditions during and after credential copy.
 2. Submit guessed protected IDs and nonexistent controls in the same undiscoverable scope, then trigger inherited acquisition failures.
-3. Check all captured responses/output for identity, value, origin, nonempty marker and field-dependent membership differences.
+3. Check all captured responses/output for identity, value, origin, nonempty marker, field-dependent membership differences, and any Ready/condition that appears only when a protected Secret was selected.
 
 ##### Expected Results
-- Neither identity nor inherited-secret presence is disclosed on any surface; unauthorized reuse and nonexistent controls in the same undiscoverable scope have identical generic denial codes/text (`InvalidArgument` / “not found” style — not a distinct `PermissionDenied` oracle); errors name no protected source. Authorized normal selections retain visibility on Get when discoverable.
+- Neither identity nor inherited-secret presence is disclosed on any **tenant-visible** surface (including no public `PullSecretReady` / equivalent); unauthorized reuse and nonexistent controls in the same undiscoverable scope have identical generic denial codes/text (`InvalidArgument` / “not found” style — not a distinct `PermissionDenied` oracle); errors name no protected source. Authorized normal selections retain visibility on Get when discoverable.
 - List filters (and equivalent membership probes) that reference `spec.pull_secret` are **rejected** with `InvalidArgument` so a hidden reference cannot change which images are returned; redaction of the response field alone is not sufficient evidence.
 - Timing analysis is not claimed covered by these content/membership checks.
 
@@ -248,8 +249,15 @@ outcome, not private-row assertions. (L3/L4/L8; User; PR #477)
 |---|---|---|
 | IC-5, IC-6 | critical | automated |
 
-**Steps:** 1. Provision and fail/retry with a synthetic protected sentinel while collecting tenant-visible objects/events and operator/AAP job inputs/artifacts under their documented access roles. → 2. Attempt tenant Secret read and pod-mount access to any staging location.
-**Expected:** Tenant cannot retrieve/mount credential material or identify its source, and ordinary job records/CRs/logs contain neither sentinel nor source identity; only the authorized acquisition boundary can consume it. Supported runtime placement is prerequisite G1.
+##### Steps
+1. Provision and fail/retry with a synthetic protected sentinel while collecting **tenant-visible** objects/events/status under documented tenant roles.
+2. Separately, under the **trusted** acquisition role (AAP / Volume controller), confirm the job/controller uses **only** the fulfillment-selected Secret id, validates scope + pull-secret type, and that ordinary job records/logs omit both sentinel bytes and source identity (privileged checks may confirm Get used the selected id without dumping bytes into captured output).
+3. Attempt tenant Secret read and pod-mount access to any staging location (there is no hub handoff Secret).
+
+##### Expected Results
+- Tenant-visible records never show sentinel, source identity, or Ready/presence of a protected pull-secret.
+- Trusted handoff may call `Secrets.Get` on the selected id only; ordinary job output still contains neither id nor bytes.
+- Tenant cannot retrieve/mount credential material. Supported runtime placement is prerequisite G1.
 
 ### L6: Tenant DiskImage reference visibility
 
@@ -306,11 +314,24 @@ bytes on retry): this case is Secret delete vs create/hold/copy ordering.
 
 ##### Steps
 1. While the image still references S, confirm source deletion is blocked. Race image clear against create with durable acquisition copy paused, forcing both legal image-lock orders.
-2. If create wins, clear the image and attempt source deletion before and after resuming durable copy; finish initial population. If clear wins, create an empty-selection instance and delete otherwise-unreferenced S.
+2. If create wins, clear the image and other references to S. Make a
+   separate OSAC request to delete S before boot Volume creation, through
+   its creation/retry, and after target Secret+SA verification but before
+   fulfillment records private `PullSecretReady`. Then resume, wait for
+   recorded Ready and try deletion again; finish initial population.
+   If clear wins, create an empty-selection instance and delete
+   otherwise-unreferenced S.
 3. Separately use a clearly marked stale/deleting-source fixture to test defensive nonempty-create rejection; do not claim this fixture is a reachable source-delete win against an active-image guard.
 
 ##### Expected Results
-- Active image blocks deletion. Create-first retains S and an uncopied hold after image clear; deletion is blocked until durable retention, then succeeds without breaking initial population. Clear-first yields an empty selected credential and permits otherwise-unreferenced deletion. The defensive stale-source fixture rejects nonempty creation; no accepted create loses retry access.
+- Active image blocks deletion. With other references cleared, create-first
+  still blocks the separate source-delete request from acceptance through
+  Volume creation/retry until fulfillment records private `PullSecretReady`.
+  Target Secret+SA existence alone does not release that block. After
+  recorded Ready, deletion succeeds without breaking initial population.
+  Clear-first yields an empty selected credential and permits
+  otherwise-unreferenced deletion. The defensive stale-source fixture
+  rejects nonempty creation; no accepted create loses retry access.
 
 #### TC-L8-02: Retained credential survives import retry
 
@@ -319,12 +340,23 @@ bytes on retry): this case is Secret delete vs create/hold/copy ordering.
 | IC-2, IC-5, IC-6 | critical | automated |
 
 ##### Steps
-1. Accept instance, persist retained credential, clear image reference and delete S.
-2. Force a first import/job failure, restart the responsible controller and retry initial acquisition without registry node-cache success masking authentication.
-3. Observe final provisioning and registry audit.
+1. Accept a VM with nonempty saved Secret choice S. Verify the **target**
+   Kubernetes Secret and ServiceAccount exist for this boot (SA lists that
+   Secret) and wait until fulfillment records private `PullSecretReady`
+   (delete hold released). Saving the OSAC Secret id alone is not enough.
+2. Clear the DiskImage reference to S and delete S. Confirm delete
+   succeeds only after Ready from step 1.
+3. Force a first import/job failure, restart the responsible controller,
+   and retry initial acquisition without registry node-cache success
+   masking authentication.
+4. Observe final provisioning and registry audit.
 
 ##### Expected Results
-- Source delete succeeds, initial retry completes using the retained selected credential, and failure/recovery messages expose no protected identity. No DiskImage reread changes selection.
+- Source delete succeeds only after target Secret+SA and
+  `PullSecretReady`. Initial retry completes using the **target** copy,
+  and failure/recovery messages expose no protected identity. DiskImage
+  may still be read for the registry URL; it must **not** re-select the
+  Secret.
 
 #### TC-L8-03: Success releases acquisition retention
 
@@ -333,10 +365,10 @@ bytes on retry): this case is Secret delete vs create/hold/copy ordering.
 | IC-4, IC-5 | critical | automated |
 
 ##### Steps
-1. Accept a VM that needs pull credentials; observe `PullSecretReady`
-   become True when target Secret+SA exist, **while** DataVolume populate
-   is still in progress (not yet Ready / not yet `PROVISIONED`). Clear all
-   active DiskImage references to S.
+1. Accept a VM that needs pull credentials; observe **private**
+   `PullSecretReady` become True when target Secret+SA exist, **while**
+   DataVolume populate is still in progress (not yet Ready / not yet
+   `PROVISIONED`). Clear all active DiskImage references to S.
 2. Delete S during that in-flight populate window; confirm delete succeeds
    (hold already released). Let population finish; restart VM from its
    acquired disk.
@@ -355,8 +387,14 @@ bytes on retry): this case is Secret delete vs create/hold/copy ordering.
 |---|---|---|
 | IC-4, IC-5 | high | automated |
 
-**Steps:** 1. Restart the worker after retained-object write but before acknowledgment, then let the same initial DataVolume population reach ready. → 2. Repeat completion cleanup and delete the source after other active-image guards are removed.
-**Expected:** The original population completes without duplicate acquisition or lost retry material; repeated cleanup is idempotent and source deletion succeeds while the VM remains. No general cancellation, VM-deletion or post-terminal retry feature is asserted.
+##### Steps
+1. Accept a VM that needs pull credentials. Barrier after the **target Secret** is written but **before** the ServiceAccount exists and/or before private Ready is acknowledged to fulfillment (AAP job stop or controller restart is fine).
+2. Resume the same creator path. Confirm it **adopts** the existing target Secret (no overwrite of bytes / no unnecessary re-`Secrets.Get` when Secret present), creates the SA if missing, sets private Ready, and feedback clears “copy still needed” **without** waiting for DataVolume populate.
+3. Let the same initial DataVolume population reach ready (or fail and retry using the **target** copy). Repeat completion cleanup; after other active-image guards are removed, delete the OSAC source Secret.
+
+##### Expected Results
+- Restart mid-copy does not duplicate or overwrite the target Secret; SA is created/adopted; private Ready reaches fulfillment independently of job success or populate.
+- Population/retry reuses the target copy; cleanup is idempotent; source deletion can succeed once Ready is acknowledged even if populate was still in flight earlier. No general cancellation, VM-deletion or post-terminal retry feature is asserted.
 
 ## Gaps
 
@@ -364,7 +402,7 @@ bytes on retry): this case is Secret delete vs create/hold/copy ordering.
 
 - L9 / IC-7: documentation-only requirement. Manual editorial review must verify UI/CLI/API examples, validation/error conventions, redaction and lifecycle against implementation; not counted as a behavioral test case.
 - G1: real CDI/node-pull version, format and confidentiality placement unverified. TC-L3-01/02, TC-L5-01/03 and TC-L8-02/03 require it. Owner To be determined; impact is design Version Skew / CDI ≥ v1.65.0 and deployed authentication/privacy proof. API library pins are not deployed-runtime evidence. No follow-up ticket assigned.
-- G2: content policy decided (first target write snapshots bytes; after target exists retries use the target copy even if the OSAC Secret still exists). TC-L4-04 expected outcomes follow that rule; TC-L8-01/02/04 still require retention-safety implementation for delete races.
+- G2: content policy decided (first target write copies bytes; after target exists retries use the target copy even if the OSAC Secret still exists). TC-L4-04 expected outcomes follow that rule; TC-L8-01/02/04 still require retention-safety implementation for delete races. TC-L8-02 explicitly requires target Secret+SA and `PullSecretReady` before source delete.
 - G3: all cases are planned, not existing passing feature coverage. Deployed private-registry runner command and timeout are not established in the inspected baseline; implementation/QE owners must supply these before executing G1 cases. No guessed pytest invocation substitutes for that boundary.
 
 ### Interface Change Coverage Gaps
