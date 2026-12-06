@@ -3,7 +3,7 @@ title: diskimage-pull-secret-references
 authors:
   - Idit Gavra <igavra@redhat.com>
 creation-date: 2026-11-10
-last-updated: 2026-11-26
+last-updated: 2026-03-06
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7339
 prd:
@@ -12,6 +12,8 @@ see-also:
   - https://redhat.atlassian.net/browse/OSAC-7749
   - https://github.com/osac-project/enhancement-proposals/pull/518
   - ../OSAC-7749-volume-api-vmass-provisioning/design.md
+  - https://redhat.atlassian.net/browse/OSAC-7892
+  - https://github.com/osac-project/osac/pull/2646
 replaces:
   - N/A
 superseded-by:
@@ -82,12 +84,21 @@ ServiceAccount handling to this design (OSAC-7339). Until this lands,
 7749 supports public-registry images only.
 
 This design therefore still owns: `DiskImageSpec.pull_secret`, the
-create-time Secret id saved on the ComputeInstance, hub Secret
-materialization + CR `spec.pullSecretRef`, target Secret/SA copy,
+create-time Secret id saved on the ComputeInstance, projecting that id
+onto the CI CR as a non-tenant-visible fulfillment Secret reference
+(same shape as `userDataFulfillmentSecretRef`), target Secret/SA copy,
 `serviceAccountName` / node-pull wiring on the boot DataVolume, and the
-OSAC Secret delete hold (`PullSecretReady`). 7749 changes **who
-creates the target Secret+SA and boot DataVolume** (Volume controller,
-not AAP); hub materialization and freeze semantics below are unchanged.
+OSAC Secret delete hold (`PullSecretReady`). 7749 changes **who creates
+the target Secret+SA and boot DataVolume** (Volume controller, not AAP);
+create-time **retained selection** (Secret id) and target-byte snapshot
+semantics below are unchanged.
+
+**Why CI retains the selection (not Volume):** 7749 copies a
+`DiskImageReference` onto Volume and does a **live** `DiskImages.Get` for
+the registry URL. It explicitly defers pull-secret/SA to this design and
+has no retained Secret-id field. Moving retained selection onto Volume
+requires a follow-up co-design; until then, `prepareCreate` on
+ComputeInstance is when the VM is accepted.
 
 **Handoff contract with Volume controller (required when 7749 is active):**
 
@@ -96,21 +107,24 @@ not AAP); hub materialization and freeze semantics below are unchanged.
    already-accepted ComputeInstance.
 2. **Who creates target Secret+SA after 7749:** the **Volume controller**
    (same ownership as DV create) materialises the per-VM target
-   dockerconfigjson Secret + ServiceAccount by reading the hub Secret
-   named by ComputeInstance CR `spec.pullSecretRef`. It does **not**
-   call fulfillment Secrets API and does **not** re-read DiskImage.
-   Multi-disk Volumes for the same VM **reuse one** target Secret+SA
-   (same naming / SA as today’s AAP path). Until Volume owns DV create,
-   **AAP** still creates Secret+SA+DV in one job (point 6).
+   dockerconfigjson Secret + ServiceAccount by calling Fulfillment
+   `Secrets.Get` with the **create-time retained OSAC Secret id** (from CI
+   private state / CR fulfillment Secret ref). It does **not** re-read
+   DiskImage. Multi-disk Volumes for the same VM **reuse one** target
+   Secret+SA (same naming / SA as today’s AAP path). Until Volume owns
+   DV create, **AAP** still creates Secret+SA+DV in one job (point 6) and
+   is the component that calls `Secrets.Get`.
 3. Wire `spec.serviceAccountName` on each boot DataVolume to that SA.
-4. If target credentials are not ready yet, wait / fail closed — do not
-   create a DataVolume that would pull without credentials, and do not
-   fall back to the live DiskImage reference.
+4. If the target Secret and ServiceAccount are not ready yet, wait or
+   stop — do not create a DataVolume that would pull without credentials,
+   and do not re-read the DiskImage for its current `pull_secret`.
 5. `PullSecretReady` still means “target Secret+SA exist” (OSAC
    delete-hold release only). Volume populate / DV Ready is independent
    and must not gate that hold.
-6. Pre-7749 path: AAP creates Secret+SA+DV together; freeze and Ready
-   semantics are the same.
+6. Pre-7749 path: AAP creates Secret+SA+DV together; retained-selection and Ready
+   semantics are the same. **Creator of target Secret/SA does
+   `Secrets.Get`** (AAP pre-7749; Volume post-7749). Operator does not
+   fetch pull-secret bytes for handoff.
 
 ## Proposal
 
@@ -119,38 +133,35 @@ not AAP); hub materialization and freeze semantics below are unchanged.
 2. On ComputeInstance create request, `prepareCreate` saves that Secret’s
    **OSAC id** in private ComputeInstance state (fulfillment DB / private
    proto — not a public create field).
-3. The fulfillment ComputeInstance **reconciler** `Secrets.Get`s that id,
-   creates a **hub** K8s Secret with the bytes (per-VM name, ownerRef on
-   the ComputeInstance CR — like user-data), and sets CR
-   `spec.pullSecretRef` to that hub Secret **name**
-   (`LocalObjectReference`, same idea as `userDataSecretRef`). Do **not**
-   put the OSAC Secret id on the CR for AAP.
-4. **osac-operator** starts provisioning. Consumers of the hub Secret
-   **name** on CR `spec.pullSecretRef` must not use the OSAC Secret id
-   or password bytes (no separate extra_var; name may ride in the
-   serialized CR). Operator does **not** create the hub Secret.
-5. **Target credentials + DV (pre-7749):** **AAP** reads the hub Secret
-   and **creates** on the target: K8s Secret + ServiceAccount +
-   DataVolume (pull wiring in the same job). **Post-7749:** the **Volume
-   controller** creates target Secret+SA from hub `pullSecretRef` and
-   the boot DataVolume (one SA shared across multi-disk); AAP no longer
-   owns that DV create. Operator does **not** create those target
-   objects itself.
+3. The fulfillment ComputeInstance **reconciler** projects that retained id
+   onto the CI CR as a fulfillment Secret reference (same shape as
+   `userDataFulfillmentSecretRef` — id only, not tenant-readable as a
+   Secret discovery path). Do **not** put Secret **bytes** in job vars.
+4. **osac-operator** starts provisioning. Operator does **not**
+   `Secrets.Get` pull-secret bytes for handoff and does **not** create
+   target Secret/SA/DV.
+5. **Target credentials + DV (pre-7749):** **AAP** calls Fulfillment
+   `Secrets.Get` with the retained id ([OSAC-7892](https://redhat.atlassian.net/browse/OSAC-7892)
+   / least-privilege Secrets.Get, same lookup style as
+   `fulfillment_secret_data` for user-data) and **creates** on the
+   target: K8s Secret + ServiceAccount + DataVolume (pull wiring in the
+   same job). **Post-7749:** the **Volume controller** does the same
+   `Secrets.Get` + target Secret/SA + boot DataVolume (one SA shared
+   across multi-disk); AAP no longer owns that DV create. **Creator of
+   the target Secret/SA is who calls `Secrets.Get`.**
 6. When target credentials exist, Operator sets `PullSecretReady`
    (status condition); feedback clears the **OSAC Secret** delete hold
-   (not after populate / `PROVISIONED`). The hub K8s Secret is **not**
-   deleted on Ready — it stays until the ComputeInstance is deleted
-   (ownerRef / GC), like user-data.
+   (not after populate / `PROVISIONED`).
 
 ### Who does what (provision)
 
 | Component | Role |
 |---|---|
 | fulfillment API | Validate DiskImage `pull_secret`; save OSAC Secret id in private CI state at VM create; reject List filters on `spec.pull_secret` |
-| fulfillment ComputeInstance reconciler | `Secrets.Get`; create hub K8s Secret (ownerRef); set CR `spec.pullSecretRef` to hub Secret **name** (not OSAC id) |
-| **osac-operator** | Start AAP (pre-7749); set `PullSecretReady` (OSAC delete guard only). Does **not** create/delete hub Secret; does **not** create Secret/SA/DV on the target |
-| **AAP `ocp_virt_vm` (pre-7749)** | Read hub Secret name from CR; **create** (and later **delete**) target K8s Secret + ServiceAccount + DataVolume, including pull-method wiring, in one job |
-| **Volume controller (post-7749)** | Create target Secret+SA from hub `pullSecretRef` and boot DataVolume(s) with `serviceAccountName`; do not re-read DiskImage |
+| fulfillment ComputeInstance reconciler | Project retained OSAC Secret id onto CI CR as fulfillment Secret ref |
+| **osac-operator** | Start AAP (pre-7749); set `PullSecretReady` (OSAC delete guard only). Does **not** `Secrets.Get` pull-secret bytes; does **not** create Secret/SA/DV on the target |
+| **AAP `ocp_virt_vm` (pre-7749)** | `Secrets.Get` retained id; **create** (and later **delete**) target K8s Secret + ServiceAccount + DataVolume, including pull-method wiring, in one job |
+| **Volume controller (post-7749)** | `Secrets.Get` retained id; create target Secret+SA + boot DataVolume(s) with `serviceAccountName`; do not re-read DiskImage |
 | CDI | Node pull using that ServiceAccount |
 
 ### Workflow Description
@@ -165,40 +176,31 @@ sequenceDiagram
     participant User
     participant FS as fulfillment-service
     participant Op as osac-operator
-    participant Hub as hub cluster
     participant AAP as AAP ocp_virt_vm
     participant Target as target cluster
 
     Admin->>FS: Set DiskImage.spec.pull_secret
     User->>FS: ComputeInstance create request
     FS->>FS: prepareCreate saves OSAC Secret id in private CI state
-    FS->>FS: Secrets.Get
-    FS->>Hub: Create hub Secret owned by CR
-    FS->>Hub: Set CR spec.pullSecretRef to hub Secret name
+    FS->>Op: Project CI CR with fulfillment Secret id ref
     Op->>AAP: Start AAP job
-    AAP->>Hub: Read hub Secret name from CR
-    AAP->>Hub: Read hub Secret
+    AAP->>FS: Secrets.Get retained id
     AAP->>Target: Create K8s Secret + ServiceAccount
     AAP->>Target: Create DataVolume pullMethod node
     Op->>Op: Set PullSecretReady=True on CR status
     Op->>FS: Feedback clears OSAC delete hold for this VM
-    Note over Hub: Hub Secret lives until CI deleted (ownerRef)
     Target->>Target: CDI node pull / retries
 ```
 
-Diagram is the **pre-7749** path (AAP creates target Secret+SA+DV).
-**Post-7749:** Volume controller creates those objects from hub
-`pullSecretRef` instead; AAP no longer owns DV create. Hub materialization
-and `PullSecretReady` semantics are unchanged.
-
-Same pattern as today’s user-data hub Secret: reconciler creates it on
-the hub and puts the hub Secret **name** on the CR; AAP / Volume
-controller read `spec.pullSecretRef` from the CR and copy to the target.
-Hand them the hub **name** (via the CR; may ride in the serialized CR
-like user-data), not the OSAC Secret id. Do not put the OSAC id or
-password bytes in job vars, and do not add a separate extra_var.
-`PullSecretReady` only releases the OSAC Secret delete guard — it
-does **not** delete the hub K8s Secret.
+Diagram is the **pre-7749** path (AAP `Secrets.Get` + creates target
+Secret+SA+DV). **Post-7749:** Volume controller performs the same
+`Secrets.Get` and creates those objects; AAP no longer owns DV create.
+`PullSecretReady` semantics are unchanged. Pattern for the id on the CR
+matches `userDataFulfillmentSecretRef` ([OSAC-7892](https://redhat.atlassian.net/browse/OSAC-7892)):
+hand the retained OSAC Secret **id** via the CR for the creator to
+`Secrets.Get`; do not put Secret **bytes** in job vars, and do not add a
+separate extra_var for bytes. `PullSecretReady` only releases the OSAC
+Secret delete guard.
 
 ### API Extensions
 
@@ -214,7 +216,7 @@ No new gRPC service, no new resource type.
 
 ```proto
 // Added to existing DiskImageSpec (alongside source_type, source_ref, …):
-SecretReference pull_secret = 7;
+SecretReference pull_secret = 8;
 ```
 
 Same DiskImage Create / Get / List / Update APIs as today (public and
@@ -239,26 +241,27 @@ Database Migration below.
 created, fulfillment saves the DiskImage’s OSAC Secret id in **private**
 ComputeInstance state (`prepareCreate` — private proto field and/or
 JSONB `data`). Tenants do not set that on the create request. That id is
-so later DiskImage edits do not change that VM, for hub Secret
-materialization, and for the OSAC delete guard — not for AAP.
+so later DiskImage edits do not change that VM, for the creator’s
+`Secrets.Get`, and for the OSAC delete guard.
 
 **Credential snapshot boundary:**
 
-| Stage | What is frozen | Live OSAC Secret contents |
+| Stage | What is retained / snapshotted | Live OSAC Secret contents |
 |---|---|---|
-| `prepareCreate` commit | **OSAC Secret id** (which Secret) | May still change until hub write |
-| Hub Secret materialization | **Credential bytes** copied into the hub K8s Secret | Ignored for this VM afterward |
-| After hub exists (incl. retries / Volume DV create) | Hub + target Secret/SA copies | Must **not** be re-fetched; DiskImage must **not** be re-read |
+| `prepareCreate` commit (**retained selection**) | **OSAC Secret id** (which Secret) | May still change until first successful target write |
+| First successful `Secrets.Get` + target Secret write | **Credential bytes** on the target Secret | Ignored for this VM afterward |
+| After target Secret exists (incl. retries / Volume DV create) | Target Secret/SA copy | Must **not** be re-fetched; DiskImage must **not** be re-read |
 
-So: create-time freezes **which** Secret; hub materialization freezes
-**bytes**. TC-L4-04 / retry cases follow that boundary (not “always live
-OSAC contents while the source still exists”).
+So: create-time **retained selection** locks **which** Secret; first
+successful target write snapshots **bytes**. TC-L4-04 / retry cases
+follow that boundary (not “always live OSAC contents while the source
+still exists”).
 
-**Hub CR field (like user-data):** `spec.pullSecretRef`
-(`LocalObjectReference`) = **hub** K8s Secret **name** created by the
-reconciler. Exact Go/JSON name follows existing CR style. Empty when the
-DiskImage had no `pull_secret`. AAP / Volume controller read this from
-the CR; do not put the OSAC Secret id here.
+**CR fulfillment Secret ref (like user-data):** a non-tenant-visible
+fulfillment Secret **id** on the CI CR (same shape as
+`userDataFulfillmentSecretRef`). Exact Go/JSON name follows existing CR
+style. Empty when the DiskImage had no `pull_secret`. AAP / Volume
+controller use this id for `Secrets.Get`.
 
 **New ComputeInstance condition (status, for hold release):**
 
@@ -271,11 +274,9 @@ etc. There is **no** DV-specific or credentials-copied condition — add
 this one on **status** (proto enum + CR condition). Do **not** reuse
 `PROVISIONED` (too late for the hold).
 
-**Scope of this condition:** OSAC Secret delete guard only. It does **not**
-drive hub K8s Secret lifetime (that Secret is owned by the CR and dies
-with the ComputeInstance, like user-data). Tenants may see
-`PullSecretReady` on the VM (like other conditions). That only shows a
-pull-secret was used — not which one or its contents. That is OK.
+**Scope of this condition:** OSAC Secret delete guard only. Tenants may
+see `PullSecretReady` on the VM (like other conditions). That only shows
+a pull-secret was used — not which one or its contents. That is OK.
 
 Flow: AAP (pre-7749) or Volume controller (post-7749) creates target
 Secret+SA → osac-operator sets `PullSecretReady` on the CR status →
@@ -290,7 +291,7 @@ and update). Only list Secrets the caller may discover. CLI adds
 `update diskimage --pull-secret …` / `--clear-pull-secret` (there was no
 general DiskImage update command before). Clear removes the DiskImage’s
 link to the **OSAC** Secret; it does not delete that OSAC Secret, and it
-does not delete hub/target cluster copies.
+does not delete target cluster copies.
 
 **Errors:** DiskImage write uses existing Secret-reference codes:
 malformed / missing / wrong type / undiscoverable (including
@@ -334,29 +335,26 @@ Baseline today
 [`create_resources.yaml`](https://github.com/osac-project/osac-aap/blob/main/collections/ansible_collections/osac/templates/roles/ocp_virt_vm/tasks/create_resources.yaml):
 `docker://…` + `pullMethod: node`, no credentials.
 
-**Credential handoff (mgmt → hub), then target objects:**
+**Credential handoff (retained id → target), then target objects:**
 
-1. Fulfillment reconciler reads the **private** saved OSAC Secret id,
-   calls `Secrets.Get`, and creates a **hub** Kubernetes Secret with
-   those bytes (per-VM name, e.g. derived from the ComputeInstance id —
-   same naming idea as user-data), with an **ownerRef** on the CR.
-2. Reconciler sets CR `spec.pullSecretRef` to that hub Secret **name**
-   (`LocalObjectReference`). Do **not** place the OSAC Secret id on the
-   CR for AAP or Volume.
-3. **Pre-7749:** Operator starts AAP. AAP reads the hub Secret **name**
-   from CR `spec.pullSecretRef` (like `userDataSecretRef`; may arrive
-   inside the serialized CR, not as a separate extra_var). Do **not**
-   put the OSAC Secret id or password bytes in job vars. AAP **creates
+1. Fulfillment reconciler reads the **private** saved OSAC Secret id and
+   sets the CI CR fulfillment Secret **id** ref (like
+   `userDataFulfillmentSecretRef`). The reconciler does **not**
+   `Secrets.Get` for this path — the target creator does.
+2. **Pre-7749:** Operator starts AAP. AAP reads the retained id from the CR
+   (may arrive inside the serialized CR, not as a separate extra_var for
+   bytes). AAP calls Fulfillment `Secrets.Get` (OSAC-7892) and **creates
    on the target**:
    dockerconfigjson Secret; ServiceAccount with `imagePullSecrets` (e.g.
    `osac-diskimage-pull-<ci-id>`); root DataVolume with `pullMethod:
-   node` and `spec.serviceAccountName`.
-4. **Post-7749:** Volume controller creates the same target Secret+SA
-   from hub `pullSecretRef` and the boot DataVolume(s) with
-   `serviceAccountName` (one SA shared across multi-disk). AAP no longer
-   owns that DV/Secret/SA create. Volume must **not** re-read DiskImage
-   or call fulfillment Secrets API.
-5. Operator sets `PullSecretReady=True` on status when target
+   node` and `spec.serviceAccountName`. Do **not** put Secret **bytes**
+   in job vars.
+3. **Post-7749:** Volume controller calls the same `Secrets.Get` with the
+   retained id and creates the same target Secret+SA + boot DataVolume(s)
+   with `serviceAccountName` (one SA shared across multi-disk). AAP no
+   longer owns that DV/Secret/SA create. Volume must **not** re-read
+   DiskImage.
+4. Operator sets `PullSecretReady=True` on status when target
    credentials exist (pre-7749 create job may also have created the
    DataVolume in the same playbook). Do **not** wait for DataVolume
    Ready / populate / `PROVISIONED`. That condition clears the **OSAC**
@@ -367,7 +365,6 @@ Baseline today
 | Object | Lifetime |
 |---|---|
 | OSAC pull-secret | Delete-guarded until `PullSecretReady` (and while DiskImages still ref it) |
-| Hub K8s Secret | Owned by ComputeInstance CR; GC when the CI is deleted (align with user-data; do **not** delete on Ready) |
 | Target K8s Secret + SA | Pre-7749: AAP deletes in `delete_resources.yaml` with other per-VM objects. Post-7749: Volume controller owns create/delete of those objects with the boot DV lifecycle |
 
 Do not use DataVolume `secretRef` for this path. Operator does not create
@@ -385,15 +382,15 @@ read that Kubernetes Secret via the cluster API. OSAC API still omits
 |---|---|
 | `proto/private/osac/private/v1/disk_image_type.proto` | Add `pull_secret` |
 | `proto/.../compute_instance_type.proto` (private) | Private field for create-time OSAC Secret id; `PullSecretReady` condition enum |
-| operator CRD | `spec.pullSecretRef` (hub Secret name); `PullSecretReady` status condition |
+| operator CRD | Fulfillment Secret id ref (like `userDataFulfillmentSecretRef`); `PullSecretReady` status condition |
 | `private_disk_images_server.go` + `disk_image_pull_secret.go` | Validate / clear `pull_secret`; omit it on Create / Get / List / Update responses when caller cannot discover the Secret; **reject** List filters on `spec.pull_secret` |
 | `private_compute_instances_server.go` (`prepareCreate`) | Save OSAC Secret id from DiskImage into private CI state (**provision** slice; not DiskImage API-only) |
-| fulfillment ComputeInstance controller | Create hub K8s Secret (ownerRef); set CR `spec.pullSecretRef` to hub name |
+| fulfillment ComputeInstance controller | Project retained id onto CI CR fulfillment Secret ref |
 | DB migration extending mig. 111 triggers | Block OSAC Secret delete while a DiskImage refs it; later: also while a VM still needs the cluster copy; FOR SHARE on write |
 | `computeinstance_feedback_controller.go` | Sync `PullSecretReady` like existing conditions |
-| osac-operator ComputeInstance controller | Start AAP (pre-7749); set `PullSecretReady` (OSAC guard) |
-| AAP `ocp_virt_vm` (pre-7749) | Read hub Secret via CR `pullSecretRef`; **create** target Secret+SA+DV; **delete** target Secret+SA on VM delete |
-| Volume controller (post-7749) | Create/delete target Secret+SA from hub `pullSecretRef` with boot DV(s); do not re-read DiskImage |
+| osac-operator ComputeInstance controller | Start AAP (pre-7749); set `PullSecretReady` (OSAC guard); no pull-secret `Secrets.Get` handoff |
+| AAP `ocp_virt_vm` (pre-7749) | `Secrets.Get` retained id; **create** target Secret+SA+DV; **delete** target Secret+SA on VM delete |
+| Volume controller (post-7749) | `Secrets.Get` retained id; create/delete target Secret+SA with boot DV(s); do not re-read DiskImage |
 
 `Create` only records the choice. Cluster copy runs in the provision path.
 
@@ -441,19 +438,16 @@ servers (and Secret delete protection).
   (DiskImage then Secret), so create vs image update/delete yields one
   complete selection (TC-L4-02).
 
-**Fulfillment ComputeInstance controller + hub CR:**
+**Fulfillment ComputeInstance controller + CR projection:**
 
 - Private CI state already holds the create-time **OSAC** Secret id from
   `prepareCreate`. Do **not** re-read `DiskImage.pull_secret` (create-time
   value wins).
-- Same reconcile pass (or sibling helper like `ensureUserDataSecret`):
-  `Secrets.Get` that private id; create the hub K8s Secret with an
-  ownerRef on the ComputeInstance CR; set CR `spec.pullSecretRef` to the
-  hub Secret **name** (`LocalObjectReference`, like `userDataSecretRef`).
-  Empty when there was no pull-secret. Align hub Secret lifetime with
-  user-data; do not delete it when `PullSecretReady` becomes True.
-- The operator / AAP do not use the OSAC Secret id; they use
-  `spec.pullSecretRef` on the CR.
+- Project that id onto the CI CR as a fulfillment Secret reference (same
+  pattern as `UserDataFulfillmentSecretRef`). Empty when there was no
+  pull-secret.
+- AAP (pre-7749) or Volume (post-7749) use that id for `Secrets.Get`.
+  Operator does not fetch pull-secret bytes for handoff.
 
 **Secret delete protection (DB triggers, extend mig. 111):**
 
@@ -462,8 +456,8 @@ servers (and Secret delete protection).
 - **VM copy hold (later provision work):** also reject delete while any
   ComputeInstance still needs the cluster copy for its saved Secret id
   (`PullSecretReady` not True / equivalent private flag). After
-  Ready, that VM no longer blocks delete. Hub/target K8s copies still
-  live until the VM is deleted; Ready only unblocks deleting the **OSAC**
+  Ready, that VM no longer blocks delete. Target K8s copies still live
+  until the VM is deleted; Ready only unblocks deleting the **OSAC**
   Secret.
 
 **Feedback / condition:**
@@ -488,8 +482,7 @@ as `111_add_secret_delete_protection_trigger.up.sql`):
 |---|---|
 | `DiskImage.spec.pull_secret` | Existing `disk_images.data` JSONB |
 | Per-VM saved Secret id + “copy still needed” | Existing `compute_instances.data` JSONB (private) |
-| OSAC Secret bytes | Unchanged: Vault / HUB |
-| Hub handoff | Hub K8s Secret created by fulfillment reconciler; owned by CI CR |
+| OSAC Secret bytes | Unchanged: Vault / HUB storage backend |
 | Target credentials | K8s dockerconfigjson Secret + SA on target (AAP pre-7749; Volume post-7749) |
 
 **Race with Secret delete (reuse existing mechanism):**
@@ -515,43 +508,43 @@ Do not invent a separate locking API; extend these triggers for
 |---|---|---|
 | DiskImage `pull_secret` | `DiskImageSpec.pull_secret` | Omit the whole field if the viewer cannot discover that Secret |
 | (not tenant UI) | Private CI saved OSAC Secret id | Saved at VM create; later DiskImage edits do not change it; delete guard |
-| (hub CR only) | `spec.pullSecretRef` | Hub K8s Secret **name** for AAP / Volume (like `userDataSecretRef`) |
+| (CR only) | Fulfillment Secret id ref | Retained OSAC Secret **id** for AAP / Volume `Secrets.Get` (like `userDataFulfillmentSecretRef`) |
 
 ### Implementation Details/Notes/Constraints
 
-Proto field number `7` is a proposal; confirm at generation time so it
-does not collide with any parallel DiskImageSpec change.
+Proto field number `8` is assigned (`uefi_support` already uses `7`);
+confirm at generation time if parallel DiskImageSpec changes land.
 
 ### Security Considerations
 
 - Tenants must not learn a protected OSAC pull-secret’s id or value via
   the OSAC API (omit `pull_secret` on Create / Get / List / Update when
   they cannot discover that Secret).
-- The hub handoff Secret uses the same access model as user-data hub
-  Secrets: platform identities that need it may read it; tenants do not
-  get hub-namespace read access.
+- The retained OSAC Secret id on the CI CR is a platform handoff (same idea
+  as `userDataFulfillmentSecretRef`); tenants must not discover protected
+  Secrets through that path.
 - Tenants do not have access to the target cluster, so the per-VM
   Kubernetes Secret/SA is not tenant-readable via the cluster API.
-- Do not put Secret **bytes** or the OSAC Secret id in AAP job vars, and
-  do not add a separate extra_var for the hub Secret name. The name on
-  CR `spec.pullSecretRef` may travel inside the serialized ComputeInstance
-  CR in `osac_job_vars.resource` (same as `userDataSecretRef`). Hub Secret
-  lifetime matches user-data (CI ownerRef), not `PullSecretReady`.
+- Do not put Secret **bytes** in AAP job vars. The retained Secret **id** may
+  travel inside the serialized ComputeInstance CR in
+  `osac_job_vars.resource` (same as `userDataFulfillmentSecretRef`) so AAP
+  / Volume can call `Secrets.Get`. Do not add a separate extra_var for
+  bytes.
 - Do not log secret bytes in normal AAP/job output.
 
 ### Failure Handling and Recovery
 
 | What happens | What we do |
 |---|---|
-| DiskImage pull-secret changed after VM create | Old VM keeps its saved id. New VMs use the new image value. |
-| OSAC Secret contents changed **before** hub materialization | Hub write uses **current** contents of the saved id at first successful materialization. |
-| OSAC Secret contents changed **after** hub exists | Ignored for that VM; retries and Volume DV create reuse hub/target copies only. |
+| DiskImage pull-secret changed after VM create | Old VM keeps its **retained selection** (saved id). New VMs use the new image value. |
+| OSAC Secret contents changed **before** first successful target write | First successful `Secrets.Get` + target Secret write uses **current** contents of the retained Secret id. |
+| OSAC Secret contents changed **after** target Secret exists | Ignored for that VM; retries and Volume DV create reuse the **target** copy only. |
 | Delete OSAC Secret while a DiskImage still points at it | Reject delete. |
 | Delete OSAC Secret after `PullSecretReady`, no DiskImage left | Allow delete. Running VM / in-flight DV populate does not block it. |
-| Hub Secret or target Secret/SA create fails | Keep “copy still needed”; retry same saved id (may still `Secrets.Get` until hub exists); do not re-read DiskImage |
-| Target credentials created, DataVolume or download fails later | OSAC hold already cleared (or clearable once credentials exist); hub Secret remains until CI delete; retry **reuses existing hub/target credentials** and must **not** require the OSAC Secret to still exist; existing provision failure handling on the cluster |
-| Reconcile after hub Secret already exists | Reuse the hub Secret; do **not** require another OSAC `Secrets.Get` |
-| Hub or target Secret/SA missing **after** `PullSecretReady` (manual delete, GC race) | Recreate from the **remaining** hub or target copy when either still exists; if **both** are gone, fail the VM with a generic provision error — do **not** re-`Secrets.Get` the OSAC id (it may already be deleted) and do **not** re-read DiskImage |
+| Target Secret/SA create fails | Keep “copy still needed”; retry same retained id (may still `Secrets.Get` until target exists); do not re-read DiskImage |
+| Target credentials created, DataVolume or download fails later | OSAC hold already cleared (or clearable once credentials exist); retry **reuses existing target credentials** and must **not** require the OSAC Secret to still exist; existing provision failure handling on the cluster |
+| Reconcile after target Secret already exists | Reuse the target Secret; do **not** require another OSAC `Secrets.Get` |
+| Target Secret/SA missing **after** `PullSecretReady` (manual delete, GC race) | Fail the VM with a generic provision error — do **not** re-`Secrets.Get` the OSAC id (it may already be deleted) and do **not** re-read DiskImage |
 
 ### RBAC / Tenancy
 
@@ -568,11 +561,10 @@ Operator logs may use correlation ids without secret ids or bytes.
 - Only storing the link on DiskImage → also save it on the VM at create.
 - Waiting for image download / `PROVISIONED` before allowing OSAC Secret
   delete → clear the hold on `PullSecretReady` (target Secret+SA)
-  instead. Hub K8s Secret lifetime stays aligned with user-data.
-- Putting credentials or the OSAC Secret id in AAP job vars → use the
-  hub Secret **name** on CR `spec.pullSecretRef` instead (may ride in
-  the serialized CR like user-data; no separate extra_var); reconciler
-  fetches via SecretsClient.
+  instead.
+- Putting Secret **bytes** in AAP job vars → put the retained Secret
+  **id** on the CI CR (like `userDataFulfillmentSecretRef`); AAP / Volume
+  call `Secrets.Get` (OSAC-7892).
 
 ### Drawbacks
 
@@ -583,19 +575,16 @@ Operator logs may use correlation ids without secret ids or bytes.
 ## Alternatives (Not Implemented)
 
 - Look up DiskImage pull-secret only when provisioning runs → DiskImage
-  edits could change an already-accepted VM.
-- Put credentials or the OSAC Secret id in AAP job vars → leak /
-  wrong handoff; chosen path is reconciler `Secrets.Get` + hub Secret
-  owned by the CI; AAP uses the hub **name** from CR `spec.pullSecretRef`
-  (like user-data; may ride in the serialized CR, no separate extra_var).
-- Delete hub K8s Secret when `PullSecretReady` → tighter lifetime,
-  but diverges from user-data; align with ownerRef/GC for now and revisit
-  both later if needed.
-- AAP calls fulfillment Secrets API for this path → needs extra AAP auth
-  to Fulfillment; reconciler already has SecretsClient (same as user-data).
+  edits could change an already-accepted VM (no retained selection).
+- Put Secret **bytes** in AAP job vars → leak / wrong handoff.
+- Store the retained Secret id only on Volume (no CI private field) →
+  not decided in OSAC-7749; Volume today live-Gets DiskImage for URL and
+  has no retained-id field. Keep CI retained selection until a Volume
+  co-design lands.
 - Operator creates target Secret/SA/DV → AAP (pre-7749) or Volume
   (post-7749) owns workload objects on the target; keep Operator off that
-  path.
+  path (Operator also should not `Secrets.Get` pull-secret bytes just to
+  hand them off).
 - Use DataVolume `secretRef` with node pull → wrong CDI pattern; use
   ServiceAccount instead.
 - Block Secret delete for the whole VM lifetime → against the PRD.
@@ -624,9 +613,10 @@ wiring works. Finish in-flight copies before rolling back.
 
 ## Version Skew Strategy
 
-If the reconciler cannot fetch / write the hub Secret, or AAP cannot
-create the target Secret/SA, fail the VM that needs a pull-secret. Do
-not create the DataVolume without credentials.
+If AAP (pre-7749) or the Volume controller (post-7749) cannot
+`Secrets.Get` the retained id or cannot create the target Secret/SA,
+fail the VM that needs a pull-secret. Do not create the DataVolume
+without credentials.
 
 **CDI / CNV:** nonempty `pull_secret` requires a target CDI that supports
 `DataVolume.spec.serviceAccountName` (**CDI ≥ v1.65.0**, or an OpenShift
@@ -650,8 +640,7 @@ failures. Do not dump secret contents.
 
 ## Infrastructure Needed
 
-Ability for AAP (pre-7749) or the Volume controller (post-7749) to create
-a dockerconfigjson Secret and ServiceAccount for the root-disk import in
-the DataVolume namespace, and for the fulfillment reconciler to create the
-hub handoff Secret (ownerRef on the CI, like user-data). No new
-fulfillment DB tables.
+Ability for AAP (pre-7749) or the Volume controller (post-7749) to call
+Fulfillment `Secrets.Get` and create a dockerconfigjson Secret and
+ServiceAccount for the root-disk import in the DataVolume namespace. No
+new fulfillment DB tables.
