@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Validate that new enhancement directories reference a Jira Feature.
+"""Report whether new enhancement directories reference a Jira Feature.
+
+This check is advisory. It never fails the pull request: a different issue
+type or an unresolvable key is reported as ``neutral``, which a required
+status check also accepts. Do not add ``ep-jira-type`` to the
+``ci-status-checks`` ruleset expecting enforcement; there is none.
 
 Prints one JSON object on stdout:
 
-    {"state": "success|failure|neutral", "description": "..."}
+    {"state": "success|neutral", "description": "..."}
 
 The workflow posts that object as the ``ep-jira-type`` check run on the
 pull request head commit; the state values are check-run conclusions. A
 non-zero exit is treated by the workflow as ``neutral`` so a crash can
-never leave a required check pending.
+never leave the check pending.
 
 Only directories new to the pull request are validated, using the same
 grandfathering rules as ``check_ep_naming.py``. The changed file list comes
@@ -111,7 +116,7 @@ def feature_verdict(key):
     """Return (state, description) for one Jira issue key."""
     response = jira_get(f"/rest/api/3/issue/{key}", {"fields": "issuetype"})
     if response.status_code == 404:
-        return "failure", f"{key} does not exist in Jira or is not visible to CI"
+        return "neutral", f"{key} does not exist in Jira or is not visible to CI"
     if response.status_code != 200:
         return "neutral", f"Jira returned HTTP {response.status_code} for {key}"
     issue_type = (
@@ -119,7 +124,7 @@ def feature_verdict(key):
     )
     if issue_type.lower() != "feature":
         return (
-            "failure",
+            "neutral",
             f"{key} is a {issue_type or 'unknown issue type'}, not a Feature",
         )
     return "success", f"{key} is a Feature"
@@ -211,10 +216,10 @@ def main():
         expected = expected_file_count()
         if expected is not None and len(files) < expected:
             # The files endpoint stops at 3000 entries, so a larger pull
-            # request could hide a new directory from the check. Failing is
-            # the only safe outcome: a silent pass is a policy bypass.
+            # request could hide a new directory from the check. Report the
+            # incomplete read as an advisory note instead of blocking.
             result = {
-                "state": "failure",
+                "state": "neutral",
                 "description": (
                     f"Read {len(files)} of {expected} changed files; split "
                     "the pull request"

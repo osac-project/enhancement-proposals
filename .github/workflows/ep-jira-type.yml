@@ -1,29 +1,31 @@
 ---
 name: ep-jira-type
 
-# Required check: ep-jira-type.
+# Advisory check: ep-jira-type. It is not a required status check and never
+# blocks a merge.
 #
-# Every enhancement directory new to the pull request must reference a Jira
-# issue of type Feature (see CONTRIBUTING.md). Runs on pull_request_target
-# because the Jira credential has to be available for pull requests opened
-# from forks: that trigger never exposes the checked-out pull request to
-# this job — the base branch is checked out and the changed file names come
-# from the API, so no pull request code runs with the credential in scope.
+# Every enhancement directory new to the pull request is checked against a
+# Jira issue of type Feature and the result is reported (see CONTRIBUTING.md).
+# A different issue type or an unresolvable key is reported as neutral, not
+# as a failure, so the check can never limit a contributor. Do not add it to
+# the ci-status-checks ruleset expecting enforcement; there is none. Runs on
+# pull_request_target because the Jira credential has to be available for
+# pull requests opened from forks: that trigger never exposes the
+# checked-out pull request to this job — the base branch is checked out and
+# the changed file names come from the API, so no pull request code runs
+# with the credential in scope.
 #
 # The conclusion is posted as a check run on the pull request head commit.
 # Actions' own check suite for a pull_request_target run attaches to the
-# base branch, so the explicit check run is what merge rules can require.
+# base branch, so the explicit check run is what shows in the pull request.
 #
 # Infrastructural failures (missing credential, Jira unreachable, unusable
-# base references) post a neutral conclusion rather than failing: a
-# contributor cannot fix those, so they must not block the merge the way an
-# unresolvable reference fails closed in check_ep_naming.py.
+# base references) also post a neutral conclusion: a contributor cannot fix
+# those.
 #
 # Known limitation: a check run is keyed by (head commit, name), so two pull
 # requests that share a head commit but target different bases can overwrite
-# each other's verdict. Only a base whose ruleset requires ep-jira-type is
-# affected, and today that is main alone; revisit with per-branch check
-# names if another base ever requires this check.
+# each other's verdict. This is harmless while the check is advisory.
 
 on:  # yamllint disable-line rule:truthy
   pull_request_target:

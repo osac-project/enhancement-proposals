@@ -11,7 +11,8 @@ import ep_jira_type
 
 CREDENTIALS = {"JIRA_EMAIL": "ci@example.com", "JIRA_API_TOKEN": "token"}
 
-# Conclusions the posting step accepts from this script.
+# Conclusions GitHub accepts for a check run; this script emits only
+# success and neutral.
 CHECK_RUN_CONCLUSIONS = frozenset({"success", "failure", "neutral"})
 
 
@@ -91,21 +92,21 @@ class EvaluateTest(unittest.TestCase):
         )
         self.assertEqual(result["state"], "success")
 
-    def test_non_feature_fails_and_names_the_real_type(self):
+    def test_non_feature_is_advisory_and_names_the_real_type(self):
         result, _ = self.run_evaluate(
             files_for("OSAC-1110-storage-tier", "prd.md"),
             [FakeResponse(200), FakeResponse(200, issue_payload("Task"))],
         )
-        self.assertEqual(result["state"], "failure")
+        self.assertEqual(result["state"], "neutral")
         self.assertIn("Task", result["description"])
         self.assertIn("not a Feature", result["description"])
 
-    def test_missing_issue_fails(self):
+    def test_missing_issue_is_advisory(self):
         result, _ = self.run_evaluate(
             files_for("OSAC-9999-nowhere", "prd.md"),
             [FakeResponse(200), FakeResponse(404)],
         )
-        self.assertEqual(result["state"], "failure")
+        self.assertEqual(result["state"], "neutral")
         self.assertIn("OSAC-9999", result["description"])
 
     def test_unreadable_project_is_neutral(self):
@@ -157,7 +158,7 @@ class EvaluateTest(unittest.TestCase):
             files_for("OSAC-1110-storage-tier", "ui-design.md"),
             [FakeResponse(200), FakeResponse(200, issue_payload("Task"))],
         )
-        self.assertEqual(result["state"], "failure")
+        self.assertEqual(result["state"], "neutral")
 
     def test_no_enhancement_directory_passes_without_calling_jira(self):
         result, get = self.run_evaluate(
@@ -188,11 +189,11 @@ class EvaluateTest(unittest.TestCase):
                 FakeResponse(200, issue_payload("Bug")),
             ],
         )
-        self.assertEqual(result["state"], "failure")
+        self.assertEqual(result["state"], "neutral")
         self.assertIn("OSAC-2", result["description"])
         self.assertEqual(get.call_count, 3)
 
-    def test_first_failure_stops_further_lookups(self):
+    def test_first_mismatch_stops_further_lookups(self):
         files = files_for("OSAC-1-one", "prd.md") + files_for(
             "OSAC-2-two", "design.md"
         )
@@ -200,7 +201,7 @@ class EvaluateTest(unittest.TestCase):
             files,
             [FakeResponse(200), FakeResponse(200, issue_payload("Task"))],
         )
-        self.assertEqual(result["state"], "failure")
+        self.assertEqual(result["state"], "neutral")
         self.assertEqual(get.call_count, 2)
 
     def test_two_features_pass(self):
@@ -332,7 +333,7 @@ class MainTest(unittest.TestCase):
 
     def test_verdict_is_emitted_unchanged(self):
         verdict = {
-            "state": "failure",
+            "state": "neutral",
             "description": "OSAC-1 is a Task, not a Feature",
         }
         with (
@@ -349,8 +350,7 @@ class MainTest(unittest.TestCase):
         self.assertEqual(emitted, verdict)
         self.assertIn(emitted["state"], CHECK_RUN_CONCLUSIONS)
 
-
-    def test_incomplete_enumeration_fails(self):
+    def test_incomplete_enumeration_is_advisory(self):
         with (
             mock.patch.object(
                 ep_jira_type, "resolve_refs", return_value=("abc", "origin/main")
@@ -366,7 +366,7 @@ class MainTest(unittest.TestCase):
             ),
         ):
             emitted = self.call_main()
-        self.assertEqual(emitted["state"], "failure")
+        self.assertEqual(emitted["state"], "neutral")
         self.assertIn("split", emitted["description"])
         evaluate.assert_not_called()
 
