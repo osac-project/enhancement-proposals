@@ -37,6 +37,8 @@ This feature covers names owned by ExternalIP allocations. Guest DNS configurati
 
 ## Proposal
 
+The OSAC management cluster (the **networking hub**) runs the ExternalIP controller and the DNS publisher. Tenant VMs can run on a different cluster. [Unified Networking design](../OSAC-1433-unified-networking/design.md#networking-hub-support-boundary)
+
 ```mermaid
 flowchart LR
   A["Tenant settings and ExternalIPs"] --> F["Fulfillment: Project token, claims and allocation history"]
@@ -253,4 +255,4 @@ Final: revise @ design 0.16.0 - 5e62d34, workspace main @ 26d4c2b9c
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.16.0","ai_workflows":"5e62d34","source_repo":"26d4c2b9c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":280,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","respond","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.16.0","ai_workflows":"5e62d34","source_repo":"26d4c2b9c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":280,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","respond","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
