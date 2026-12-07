@@ -295,18 +295,19 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 |---|---|---|
 | IC-1, IC-2, IC-5, IC-6, IC-7 | critical | manual |
 
-**Execution:** DB, API, VM, BROWSER, DNS. **Preconditions:** Publish two allocations in the former zone, one to retain and one to release. Save their allocation IDs, IPv4s, FQDNs, publisher and Service identities and domain ID. Derive each destination name from its existing readable and scope labels and the destination suffix. Block the publisher's access to the former authority and keep the destination accessible.
+**Execution:** DB, API, VM, BROWSER, DNS. **Preconditions:** Publish two allocations in the former zone, one to retain and one to release. Save their allocation IDs, IPv4s, FQDNs, publisher and Service identities and domain ID. Derive each destination name from its existing readable and scope labels and the destination suffix. In the same zone and view, keep a second publisher active with a distinct TXT owner ID and a disjoint Service selector. Save the A and TXT for an unrelated name it owns. Block only the original publisher’s access to the former authority. Keep the destination and the DNS admin’s authoritative reads accessible.
 
 ##### Steps
 
 1. Disable naming and wait for the hub withdrawal acknowledgements. Select the destination and re-enable. Release one allocation. List live and archived ExternalIPs by former domain ID across all pages. Check that the allocation ID, publication revision, name, zone and publisher identify each outstanding entry in the CLI and console.
-2. As infrastructure admin set `spec.closed=true`. Try Delete while withdrawals remain outstanding. Read `metadata.version` and `status.cleanup_revision`. In DB, change an archived entry’s ownership evidence during the DNS admin’s check. Use the latest domain version but submit the earlier cleanup revision and a site evidence reference. Separately submit the latest cleanup revision with a stale domain version. Check both before retrying.
+2. As infrastructure admin set `spec.closed=true`. Query both former names and the second publisher’s control name. With the old TXT owner still present and the local withdrawals acknowledged, leave the retirement evidence unverified and try Delete. Read `metadata.version` and `status.cleanup_revision`. In DB, change an archived entry’s ownership evidence during the DNS admin’s check. Use the latest domain version but submit the earlier cleanup revision and a site evidence reference. Separately submit the latest cleanup revision with a stale domain version. Check both before retrying.
 3. Restore access, verify both former names in the intended view, read the current revisions and attest with `spec.retirement_acknowledgement`. Read back the audit evidence after a simulated lost response. Race a material history change against Delete. Verify changed evidence again if the change committed first. Keep an unrelated registration on the same publisher.
 
 ##### Expected Results
 
 - Delete with outstanding use or unverified entries returns `FailedPrecondition`. Both stale attestations return `Aborted`. Neither verifies any entry. A successful acknowledgement records the authenticated actor, server time, evidence reference and exact checked revision on the matching entries. Archiving unchanged evidence preserves verification. A material change invalidates verification for the affected entry. Concurrent Delete cannot succeed on an obsolete snapshot. The other registration remains usable.
 - By the recovery deadline, both former names and the released allocation's destination name pass the authoritative cleanup check. In the destination the survivor's A set contains exactly its saved IPv4 and its TXT identifies the destination publisher and Service.
+- While the original TXT owner remains, Delete returns `FailedPrecondition` and the original publisher retains its credentials. The second publisher’s control name retains its saved A and TXT before and after retirement.
 - Local withdrawal alone never reports authoritative confirmation. For a reused name accept the replacement’s exact A/TXT after verifying the former allocation no longer owns it. After all dependencies and outstanding checks clear, deregistration succeeds with an auditable acknowledgement.
 
 #### TC-D4-05: Recover a missing Service and reject stale feedback
@@ -363,12 +364,12 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 
 1. Request release for two detached allocations. The first holds a claim and has a recorded publication attempt. The second has never received publication intent. Hold the first allocation's withdrawal acknowledgement.
 2. Exercise deletion with the hub deregistered, with a registered hub missing its ExternalIP object, and with no saved hub ID when canonical hub lookup fails. Reconcile twice. Read the finalizers, live and archived allocations, outstanding withdrawal and claim. In the DB suite, have another allocation request the first FQDN.
-3. In a fresh run, persist the matching withdrawal and let the hub finish normal Fabric release and delete its ExternalIP object. Deregister the hub before Fulfillment's final deletion pass. Run that pass and retry the contender's claim.
+3. In a fresh run, persist the matching withdrawal and pause the simulated Fabric release with the hub ExternalIP still terminating under its finalizer. Keep the hub registered and run a Fulfillment deletion pass. Inspect the hub object and the live and archived allocation. Then simulate successful Fabric release and normal deletion of the hub object. Deregister the hub before Fulfillment’s final deletion pass. Run that pass and retry the contender’s claim.
 
 ##### Expected Results
 
 - With withdrawal outstanding, the first allocation stays live with its finalizer, claim and cleanup history. Diagnostics identify the outstanding withdrawal. The contender cannot acquire the name. The controller issues no hub ExternalIP delete request across retries.
-- The allocation without publication intent follows ordinary deletion and needs no DNS acknowledgement. In the planned sequence, the first allocation archives with its matching acknowledgement and the claim becomes available after normal release.
+- The allocation without publication intent follows ordinary deletion and needs no DNS acknowledgement. During the planned drain, the first allocation stays live while Fabric release is pending, even with `Withdrawn` persisted. The terminating hub object remains visible and the allocation has no archive entry. After successful release and hub object deletion, Fulfillment archives the allocation with its acknowledgement and the contender can acquire the claim.
 
 ### D5 — Role-scoped visibility and publication evidence
 
@@ -529,7 +530,7 @@ Qualification requires both rows from the same run and the correct marker in eve
 
 ### Requirement Coverage Gaps
 
-All six decisions have planned test cases. TC-D1-03 requires two provisioned zones and publishers to verify tenant isolation on disablement. That deployed check is pending. TC-D5-02/03 check the approved 0.6 submission status against both successful DNS publication and provider-side failures. TC-D6-01 requires independent DNS evidence for each allocation mode. Per-record publisher results and runtime drift reporting remain future coverage once a supported release exposes them.
+All six decisions have planned test cases. TC-D1-03 requires two provisioned zones and publishers to verify tenant isolation on disablement. TC-D4-04 requires two independently credentialed publishers in the same zone and view so QE can interrupt only the retiring publisher. Both deployed checks are pending. TC-D5-02/03 check the approved 0.6 submission status against both successful DNS publication and provider-side failures. TC-D6-01 requires independent DNS evidence for each allocation mode. Per-record publisher results and runtime drift reporting remain future coverage once a supported release exposes them.
 
 D4's manual Infoblox case measures final ownership after delayed cleanup. In the local BIND9 experiment, the pinned publisher transferred ownership when it reconciled the withdrawal first. With only the replacement visible at its next pass, three reconciliations retained the retired Service in the TXT and the correct IPv4 in the A record. That timing did not meet the handoff criterion. For release sign-off, match both passing BIND9 timings and the passing TC-D4-02 Infoblox result to the candidate digests and site configuration. A stale TXT, missing result or blocked view keeps that production configuration disabled. If none qualify, verify the 0.6 offering stays disabled. Record any separately approved scope change and its qualification evidence. [Publisher update decision](https://github.com/openshift/external-dns/blob/dcf21fb2300736122b156d0977d34cf4ec7f9779/plan/plan.go#L219-L229)
 
