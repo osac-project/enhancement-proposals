@@ -322,7 +322,7 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 
 1. Remove a live claimant’s Service using the authorized test identity. Restart reconciliation before repair feedback persists. Observe recreation without reallocating the IPv4 or relaunching Fabric provisioning. Repeat after intentional disable or release, including replaying the old watch event.
 2. Reject the controller’s Service create and delete in separate test passes. Verify the tenant sees the submission failure while the address stays usable. Verify failed deletion holds release and retains the old destination for the infrastructure admin. Restore permission and observe both retries finish without a tenant edit.
-3. Move A→B→A, recreate the hub ExternalIP with a new UID and repeat a prior generation. Deliver old DNS feedback and a delayed delete using the stale Service UID/resource version. Check the hub source and DNS-only feedback on the reservation.
+3. Move A→B→A. In the HUB test fixture, inject a replacement hub ExternalIP with a new UID and the same generation as the original. Replay the original object's DNS feedback and a delayed delete using the stale Service UID/resource version. Check that the replacement's Service and the reservation's DNS status survive the replay. The fixture supplies the replacement solely to test stale feedback.
 4. Hold first feedback after the hostname and target reach the Service. Release the reservation immediately, restart the controller, and finish local withdrawal before delivering that first observation. Repeat with a lost response to the annotation patch. Inspect the archived former destination by domain ID. Release the never-winning contender as a control. In the disposable VM deployment, start with a detached reservation, interrupt the feedback path before enabling naming, and release after observing the annotated Service directly. Restore feedback and wait for the archive. Use HUB fixtures for precise replay ordering.
 
 ##### Expected Results
@@ -363,12 +363,13 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 ##### Steps
 
 1. Request release for two detached allocations. The first holds a claim and has a recorded publication attempt. The second has never received publication intent. Hold the first allocation's withdrawal acknowledgement.
-2. Exercise deletion with the hub deregistered, with a registered hub missing its ExternalIP object, and with no saved hub ID when canonical hub lookup fails. Reconcile twice. Read the finalizers, live and archived allocations, outstanding withdrawal and claim. In the DB suite, have another allocation request the first FQDN.
+2. Exercise deletion with the hub deregistered, with a registered hub missing its ExternalIP object, and with no saved hub ID when canonical hub lookup fails. For the permanent-loss case, keep the hub reachable and its ExternalIP absent across retries. Reconcile twice. Read the finalizers, live and archived allocations, outstanding withdrawal and claim. In the DB suite, have another allocation request the first FQDN.
 3. In a fresh run, persist the matching withdrawal and pause the simulated Fabric release with the hub ExternalIP still terminating under its finalizer. Keep the hub registered and run a Fulfillment deletion pass. Inspect the hub object and the live and archived allocation. Then simulate successful Fabric release and normal deletion of the hub object. Deregister the hub before Fulfillment’s final deletion pass. Run that pass and retry the contender’s claim.
 
 ##### Expected Results
 
 - With withdrawal outstanding, the first allocation stays live with its finalizer, claim and cleanup history. Diagnostics identify the outstanding withdrawal. The contender cannot acquire the name. The controller issues no hub ExternalIP delete request across retries.
+- After permanent loss of the hub ExternalIP, the hub object stays absent, the withdrawal stays unacknowledged and Fabric release never starts. The infrastructure admin can retrieve the allocation ID and outstanding withdrawal revision for escalation.
 - The allocation without publication intent follows ordinary deletion and needs no DNS acknowledgement. During the planned drain, the first allocation stays live while Fabric release is pending, even with `Withdrawn` persisted. The terminating hub object remains visible and the allocation has no archive entry. After successful release and hub object deletion, Fulfillment archives the allocation with its acknowledgement and the contender can acquire the claim.
 
 ### D5 — Role-scoped visibility and publication evidence
