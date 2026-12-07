@@ -3,7 +3,7 @@ title: managed-dns-names-for-externalip-allocations
 authors:
   - tohughes@redhat.com
 creation-date: 2026-12-01
-last-updated: 2026-12-02
+last-updated: 2026-12-07
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-6156
   - https://redhat.atlassian.net/browse/OSAC-6159
@@ -59,6 +59,10 @@ Fulfillment owns assignment and persists unfinished work. The OSAC operator mana
 A **name claim** reserves a normalized FQDN for one owner across the OSAC cluster. A **publication** places that name and its address in a specific DNS authority and view. In 0.6 the owner is an ExternalIP allocation. Its name contains a **scope token** shared by allocations in the same tenant and full project path. Fulfillment stores the **work** needed to publish or withdraw the record. Its immutable **work ID** identifies one publication lifetime. Its **revision** increases when desired state changes and stays the same on retry.
 
 The **source** is the Kubernetes object that supplies the name and IPv4 to the Red Hat ExternalDNS **publisher**. In OSAC 0.6, the OSAC operator creates an annotated Service for this purpose.
+
+**Coexistence with CaaS.** The CaaS installer settings (`DNS_CLASS` and `DNS_ZONE`) select the DNS driver and zone used by Ansible Automation Platform (AAP) jobs. ClusterOrder owns `api.<cluster>.<base>` and `api-int.<cluster>.<base>` at the cluster API address, and `*.apps.<cluster>.<base>` at the ingress address. It holds the automatic endpoint attachment through required DNS cleanup. ExternalIP naming uses the tenant’s registered publication domain and its Red Hat publisher. Fulfillment identifies both automatic cluster allocations from system-set owner kind, owner ID and endpoint (`api` or `ingress`) and excludes them from ExternalIP publication. [CaaS DNS configuration](https://github.com/osac-project/osac/blob/faf6729fafd48e7111ed19647559aa9da47c45bb/osac-installer/docs/dns-backend.md) · [CaaS endpoint ownership and cleanup](../OSAC-2281-local-dns-backend-bind/design.md#endpoint-jobs-and-record-ownership)
+
+When both paths write to the same DNS zone and view, the Cloud Infrastructure Admin chooses disjoint names and reviews them when either domain configuration changes. For example, `access.example.com` for reservations and `clusters.example.com` for cluster base domains can share the `example.com` zone. Keep reservation names clear of the cluster API names and outside each cluster’s `apps` subtree, where a more specific DNS name can change wildcard answers. If their managed names overlap, choose a different reservation suffix before enabling publication. The OSAC allocation claim only arbitrates between reservations. [DNS wildcard matching](https://www.rfc-editor.org/rfc/rfc4592#section-3.3.3)
 
 ### API Extensions
 
@@ -211,7 +215,7 @@ QE runs manual release qualification in the Infoblox lab for detached reservatio
 
 Migrate storage and install RBAC before enabling naming. Existing tenants start disabled. Enabling enumerates existing allocations. Before downgrade, disable publication and drain outstanding work while the writer retains zone access. Retain work and configuration if cleanup remains unconfirmed.
 
-If a supported Red Hat release adds `DNSEndpoint`, the hub operator could create it from the same publication request. OSAC could surface a current-generation `Ready=True` with reason `Programmed` as the publisher’s reconciliation result. Use the meaning documented by that release when mapping the condition to a tenant-visible status. Before migrating live Services, qualify the handoff in BIND9 and the intended Infoblox view. After cleanup, the A record must match the allocation’s IPv4 and the ownership TXT must identify the new source. [Red Hat source request](https://redhat.atlassian.net/browse/RFE-8112) · [Upstream status](https://github.com/kubernetes-sigs/external-dns/pull/6609) · [Proposed ownership fix](https://github.com/kubernetes-sigs/external-dns/pull/6833)
+A future Red Hat release could support a `DNSEndpoint` source and expose the upstream status conditions on that object. Source support alone enables a different way to request publication. With status support, OSAC could also show whether the publisher accepted the request and whether its reconciliation succeeded, failed or filtered the name. Match the observation to the current allocation, source generation and publisher. A failure can apply to a batch, so expose a tenant-safe reason. A current `Ready=True / Programmed` is the publisher’s result. Use `Published` only with the ownership, address and view evidence specified in D5. Before switching live Services, qualify the handoff in BIND9 and the intended Infoblox view. The final A record must match the allocation and the TXT must identify the new source. [Red Hat source request](https://redhat.atlassian.net/browse/RFE-8112) · [Upstream condition semantics](https://github.com/kubernetes-sigs/external-dns/blob/a18afed503e7770361d437251423619626e1217b/docs/sources/crd.md) · [Proposed ownership fix](https://github.com/kubernetes-sigs/external-dns/pull/6833)
 
 ## Version Skew Strategy
 
@@ -230,8 +234,8 @@ Provide an isolated Infoblox zone, restricted publisher credentials and a permit
 ## Provenance
 
 Authored: draft @ design 0.15.0 - 760cf64, workspace main @ cb8e5da9d
-Final: revise @ design 0.15.0 - 760cf64, workspace main @ 26d4c2b9c
+Final: revise @ design 0.16.0 - 5e62d34, workspace main @ 26d4c2b9c
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"26d4c2b9c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":280,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.16.0","ai_workflows":"5e62d34","source_repo":"26d4c2b9c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":280,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

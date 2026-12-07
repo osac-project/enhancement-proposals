@@ -107,17 +107,17 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 |---|---|---|
 | IC-2, IC-3, IC-4 | critical | automated |
 
-**Execution:** API, VM, BM. **Preconditions:** Seed a detached reservation, VM and standalone bare-metal automatic allocations, a cluster endpoint and a system default NAT allocation. Use trusted workload metadata.
+**Execution:** API, VM, BM. **Preconditions:** Seed a detached reservation, VM and standalone bare-metal automatic allocations, automatic cluster API and ingress allocations, and a system default NAT allocation. Use trusted workload metadata.
 
 ##### Steps
 
 1. Enable naming, then add another independent reservation. Include privately routed and internet-routable addresses in the test pool configuration.
-2. Call `ExternalIPs/Get` for each eligible ID. Compare the selected Service's hostname and target annotations with `object.status.dns.fqdn` and `object.status.address`. Inspect the hub for any ExternalIP publication Service belonging to the two excluded allocations.
+2. Call `ExternalIPs/Get` for each eligible ID. Compare the selected Service's hostname and target annotations with `object.status.dns.fqdn` and `object.status.address`. Inspect the hub for any ExternalIP publication Service belonging to either cluster endpoint or the system NAT allocation.
 
 ##### Expected Results
 
 - Both address classes use the chosen suffix. Eligible allocations from before and after enablement receive their own names. Automatic names start with the workload name.
-- The cluster endpoint and system NAT allocation receive no ExternalIP publication Service. Compare cluster endpoint names and addresses with their original values.
+- Neither cluster endpoint nor the system NAT allocation receives an ExternalIP publication Service. Both cluster endpoint names and addresses retain their original values.
 
 #### TC-D1-03: Disable one tenant while another publishes in a separate zone
 
@@ -187,16 +187,16 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 |---|---|---|
 | IC-3, IC-4 | critical | automated |
 
-**Execution:** VM, DNS. **Preconditions:** Enable only ExternalIP naming. Seed a separately owned A/TXT pair with the same readable first label under another subdomain of the test suffix. Include existing CaaS API and wildcard application records as controls.
+**Execution:** VM, DNS. **Preconditions:** Enable only ExternalIP naming for the test tenant. Use a disposable shared authoritative zone and view, with disjoint reservation and CaaS subdomains. Seed a separately owned A/TXT pair with the same readable first label under another subdomain of the test suffix. Use existing or seeded CaaS records for `api.demo.clusters`, `api-int.demo.clusters` and `*.apps.demo.clusters` relative to the shared zone. Record their authoritative A values and any ownership records. Choose an application name under the wildcard that has no explicit record. Seeded controls exercise DNS coexistence. TC-D1-02 separately tests eligibility using cluster allocation metadata.
 
 ##### Steps
 
-1. Create and release a named VM allocation. Read the original control records before, during and after the lifecycle.
+1. Create a named VM allocation and verify its authoritative IPv4 and ownership TXT. Release it and verify authoritative cleanup. Before creation, while published and after cleanup, read the same control records in the same view, including the literal wildcard owner. Resolve the fresh application label from the permitted client at each stage.
 2. Compare the ExternalIP name layout with the reserved external scope label in the design.
 
 ##### Expected Results
 
-- The permitted client resolves the allocation to its reserved IP while it exists. The CaaS controls retain their original values and owners.
+- The permitted client resolves the allocation to its reserved IP while it exists. Both cluster API names retain the API IPv4. The literal wildcard retains the ingress IPv4, the application lookup returns that IPv4, and any existing control ownership records retain their original values.
 - The allocation’s name uses `ext-<scope>`. Publication and withdrawal leave the same-readable-name control’s A/TXT intact.
 
 #### TC-D3-02: Deny unauthorized publication sources
