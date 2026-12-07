@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature** — [OSAC-6156](https://redhat.atlassian.net/browse/OSAC-6156). Design task [OSAC-6159](https://redhat.atlassian.net/browse/OSAC-6159).
-- **Total test cases** — 26 executions across 20 scenario IDs. Each installer setup, domain-move variant, allocation mode and BIND9 handoff timing counts separately.
+- **Total test cases** — 27 executions across 21 scenario IDs. Each installer setup, domain-move variant, allocation mode and BIND9 handoff timing counts separately.
 - **Planned coverage** — 6 of 6 [PRD decisions](clarifications.md) and 8 of 8 design interfaces (IC-1–IC-8). The PRD uses D1–D6 as its identifiers.
 - **Execution status** — Proposed coverage. The initial deployment qualifies **Infoblox as the record store**, using the latest supported GA Red Hat Operator selected for the release. Record both image digests. No release lab run is claimed here.
 
@@ -32,6 +32,7 @@ Poll for final outcomes within the suite's configured test deadline. Capture las
 | TC-D4-04 | Retain old-zone cleanup and reject stranding configuration | IC-1, IC-2, IC-5, IC-6, IC-7 | critical |
 | TC-D4-05 | Recover a missing Service and reject stale feedback | IC-4, IC-5 | critical |
 | TC-D4-06 | Upgrade with existing reservations and drain before rollback | IC-2, IC-3, IC-4, IC-5 | high |
+| TC-D4-07 | Retain a claim when the hub disappears before withdrawal | IC-3, IC-4, IC-5 | critical |
 | TC-D5-01 | Enforce tenant and provider reads and writes | IC-2, IC-3, IC-5, IC-6, IC-7 | critical |
 | TC-D5-02 | Distinguish submission from publisher health and confirmation | IC-3, IC-4, IC-5, IC-6, IC-7 | critical |
 | TC-D5-03 | Preserve foreign ownership and show the submitted request | IC-3, IC-4, IC-5, IC-6, IC-7 | critical |
@@ -350,6 +351,25 @@ For authoritative cleanup, query the A name and the publisher's ownership TXT na
 - The candidate CLI can read existing allocation fields on the baseline server and indicates DNS information is unavailable. The baseline CLI can read those fields on the candidate server. The candidate CLI shows Disabled before enablement and shows both assigned FQDNs after backfill.
 - Premature retirement or downgrade is blocked while the only cleanup path is needed. Authoritative verification and audited acknowledgement permit drainage. After downgrade both reservation IDs, IPv4s and attachment state match the baseline snapshot.
 
+#### TC-D4-07: Retain a claim when the hub disappears before withdrawal
+
+| Interface Change | Priority | Automation |
+|---|---|---|
+| IC-3, IC-4, IC-5 | critical | automated |
+
+**Execution:** Fulfillment DEV extends the unit tests in `internal/controllers/externalip` with their fake hub client and reader. From `fulfillment-service/` run `ginkgo run --timeout 10m internal/controllers/externalip`. Use the DB component integration suite for persisted claims, archives and diagnostics with real PostgreSQL. Supply controlled hub feedback in both suites.
+
+##### Steps
+
+1. Request release for two detached allocations. The first holds a claim and has a recorded publication attempt. The second has never received publication intent. Hold the first allocation's withdrawal acknowledgement.
+2. Exercise deletion with the hub deregistered, with a registered hub missing its ExternalIP object, and with no saved hub ID when canonical hub lookup fails. Reconcile twice. Read the finalizers, live and archived allocations, outstanding withdrawal and claim. In the DB suite, have another allocation request the first FQDN.
+3. In a fresh run, persist the matching withdrawal and let the hub finish normal Fabric release and delete its ExternalIP object. Deregister the hub before Fulfillment's final deletion pass. Run that pass and retry the contender's claim.
+
+##### Expected Results
+
+- With withdrawal outstanding, the first allocation stays live with its finalizer, claim and cleanup history. Diagnostics identify the outstanding withdrawal. The contender cannot acquire the name. The controller issues no hub ExternalIP delete request across retries.
+- The allocation without publication intent follows ordinary deletion and needs no DNS acknowledgement. In the planned sequence, the first allocation archives with its matching acknowledgement and the claim becomes available after normal release.
+
 ### D5 — Role-scoped visibility and publication evidence
 
 #### TC-D5-01: Enforce tenant and provider reads and writes
@@ -521,12 +541,12 @@ All eight proposed interfaces have planned cases. Source selection has local BIN
 
 | Metric | Count |
 |---|---:|
-| Total test cases | 26 |
-| Critical | 16 |
+| Total test cases | 27 |
+| Critical | 17 |
 | High | 10 |
 | Medium | 0 |
 | Low | 0 |
-| Automated | 18 |
+| Automated | 19 |
 | Manual | 8 |
 | Requirements with planned test cases | 6 / 6 |
 | Interface changes with planned test cases | 8 / 8 |
