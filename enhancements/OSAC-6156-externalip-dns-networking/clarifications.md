@@ -2,7 +2,7 @@
 
 ## Status
 
-The November 30, 2026 discussion established six decisions for the 0.6 PRD. On December 2 the Feature owner approved `Publication requested` after submission for 0.6 (D5) and independent DNS evidence for release (D6). Per-allocation results remain the longer-term goal. [PRD task](https://redhat.atlassian.net/browse/OSAC-6158) · [Feature](https://redhat.atlassian.net/browse/OSAC-6156)
+The November 30, 2026 discussion established six decisions for the 0.6 PRD. On December 2 the Feature owner approved `Publication requested` after submission for 0.6 (D5) and independent DNS evidence for release (D6). Per-allocation results remain the longer-term goal. The December 8 revision clarifies how disabling naming releases claims and how re-enablement resolves conflicts (D2 and D4). [PRD task](https://redhat.atlassian.net/browse/OSAC-6158) · [Feature](https://redhat.atlassian.net/browse/OSAC-6156)
 
 ## Round 1 — What receives a DNS name?
 
@@ -38,7 +38,11 @@ For both allocation modes, the same resource name in different tenants or projec
 
 #### Decision (D2)
 
-By default, the part OSAC generates to distinguish tenants and projects does not include their literal names. The chosen resource name and the provider’s DNS suffix remain visible in the zone. The allocation that first claims an FQDN keeps it while its suffix stays the same. At enablement, restore surviving claims first. For an unclaimed name shared by existing eligible allocations, the oldest ExternalIP creation time wins, then the lowest immutable allocation ID for an exact tie. A pending allocation enters contention after it obtains its IPv4. This applies to automatic and separately reserved addresses alike. A deliberate suffix change uses the new domain as described in D4. If two eligible allocations in the same project would use the same FQDN, OSAC reports a publication conflict on the second allocation. It remains usable by IP and shows the proposed FQDN. OSAC publishes for that allocation only when the name becomes available, using the same FQDN. The December 1, 2026 decision supersedes the November 30 decision to give these two allocations distinct FQDNs. [User]
+By default, the part OSAC generates to distinguish tenants and projects does not include their literal names. The chosen resource name and the provider’s DNS suffix remain visible in the zone.
+
+Each time the provider turns naming on, OSAC considers every ExternalIP that already has an allocated IPv4. If two would claim the same name, the one created first wins. The lowest immutable allocation ID breaks an exact timestamp tie. Automatic and separately reserved addresses follow the same rule. While naming stays on, the first allocation to claim an available name keeps it until release. An older allocation that obtains its IPv4 later cannot displace the holder. The contender shows its proposed FQDN and a DNS conflict, remains usable by IP and retries when the name becomes free.
+
+Once disablement completes, the tenant holds no names. Re-enabling starts a fresh selection, so a previous holder has no priority. A suffix change uses the new domain as described in D4. The December 1, 2026 decision supersedes the November 30 decision to give conflicting allocations distinct names. [User]
 
 ---
 
@@ -80,7 +84,7 @@ Release triggers deletion of the allocation’s record. OSAC retains unfinished 
 
 For 0.6, the feature accepts the risk that traffic using the retired name can reach the next holder, including a different tenant, while authoritative DNS cleanup is pending or a resolver still has a cached answer. During a DNS outage, even a fresh query can return the retired address until authoritative cleanup succeeds. After that, resolvers can still serve a cached answer until it expires. Operator guidance will explain both windows and show infrastructure admins where to find pending cleanup. [User]
 
-Disabling naming starts removal of only that tenant’s managed ExternalIP records. Its allocations and attachments survive. Re-enabling under the same suffix restores the original FQDNs for surviving allocations and publishes names for eligible allocations acquired while naming was off. [User]
+Disabling naming withdraws only that tenant’s managed ExternalIP names. Its IP reservations and attachments survive. OSAC releases the name claims once it confirms that the publication sources have been withdrawn. Authoritative DNS cleanup can continue afterward. Re-enabling applies D2 to all eligible allocations, including those acquired while naming was off. Under the same suffix, an uncontested reservation gets the same FQDN. A contested name can go to a different reservation if the eligible allocations changed. [User]
 
 Changing a tenant’s zone or suffix preserves its allocations and attachments, including when both suffixes use the same zone. OSAC publishes names for eligible allocations under the ownership and conflict rules in D2 and removes the obsolete records it owns. Lookups may be interrupted. If DNS access fails, unfinished cleanup remains visible and OSAC retries when access returns. OSAC rejects changes to its DNS settings that would discard its only way to clean up records it still owns. The December 1 scope decision supersedes the November 30 requirement to change domains while naming stays enabled. Design determines the admin workflow and the order of publication and cleanup. A planned move with both zones available is sufficient for 0.6 qualification. [Review discussion](https://github.com/osac-project/enhancement-proposals/pull/572#discussion_r4757048974) · [Earlier cleanup safeguard](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d10) [User]
 
