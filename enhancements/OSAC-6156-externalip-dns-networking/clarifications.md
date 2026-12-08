@@ -100,7 +100,7 @@ The Feature owner confirmed the following reads in all three interfaces, subject
 
 | Persona | Information available in the UI, CLI and API |
 |---|---|
-| Tenant User | On each allocation they can view, whether naming is disabled for their tenant. With naming enabled, they can see the assigned FQDN and its publication status even when the allocation is detached. In the UI, this belongs with External IPs. |
+| Tenant User | On each allocation they can view, whether naming is disabled for their tenant. Once a disable completes withdrawal, the allocation shows `Disabled` and omits its former name. With naming enabled, they can see the assigned FQDN and its publication status even when the allocation is detached. In the UI, this belongs with External IPs. |
 | Tenant Admin | Whether ExternalIP naming is enabled for their tenant and which DNS domain is assigned, even while naming is off or the tenant has no ExternalIPs. The Cloud Provider Admin controls both settings. |
 | Cloud Infrastructure Admin | Failed publications and the tenant, zone, and FQDN of each pending or failed cleanup, including former zones and allocations that have left inventory. |
 
