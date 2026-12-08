@@ -11,52 +11,39 @@
 
 ## Problem Statement
 
-OSAC-7195 covers the NICo-backed host lifecycle with OSAC networking disabled. Tenants still need to prepare a subnet before requesting a host, connect to the host at its assigned address, and reuse that subnet after release. Cloud Infrastructure Admins need to set each tenant’s site and approved IPv4 ranges once for both default and tenant-created networks.
+OSAC-7195 covers provisioning an individual NICo-backed host with OSAC networking disabled. A tenant who requests a GB300 through that workflow cannot choose an OSAC subnet for it. Tenants need the existing OSAC networking experience when their bare-metal capacity comes from a NICo FNN site.
 
 ## In Scope
 
-- Creation, inspection, and deletion of tenant-created IPv4 VirtualNetworks and Subnets on a NICo FNN deployment, with readiness and failure feedback.
-- Attachment of a BareMetalInstance to a tenant-chosen Subnet, visibility of its assigned address, and connectivity from authorized sources.
-- Independent host and network lifecycles. The subnet remains available after host release. Tenants can delete unused subnets and networks they created. Onboarding defaults remain until the tenant itself is deleted.
-- Administrator configuration of the site and approved IPv4 ranges for onboarding and tenant-created networks.
-- Tenants can attach hosts only to their own subnets. Traffic between isolated tenant networks is denied. If a required SecurityGroup cannot be enforced, the attachment is rejected with a reason the tenant can act on.
-- End-to-end validation of connectivity, isolation, recovery from interrupted requests, and cleanup.
+- On connected IPv4 FNN, a tenant can create a VirtualNetwork and Subnet through OSAC, see when the requested subnet is ready, and select it when requesting a BareMetalInstance.
+- Onboarding creates a default VirtualNetwork, IPv4 Subnet, and SecurityGroup. Default networking becomes ready when those resources are ready. Onboarding creates neither a default ExternalIP nor a NATGateway and provides no outbound NAT.
+- If a required SecurityGroup cannot be enforced, OSAC rejects the attachment and explains why.
+- Validate guest reachability at the assigned address, cross-tenant isolation, subnet reuse after host release, recovery from interrupted requests, and cleanup of tenant-created networks on an FNN site.
 
 ## Out of Scope
 
-- Host claim, OS installation, and host release through the BMaaS workflow covered by OSAC-7195.
-- VM and cluster attachments, multi-site networking, IPv6, ExternalIP, ExternalIPAttachment, and NATGateway.
+- VM and cluster attachments.
+- Multi-site networking, IPv6, ExternalIP, ExternalIPAttachment, and NATGateway.
 - Flat mode, Ethernet Virtualizer mode, and DPF.
 
 ## User Stories
 
-### Cloud Infrastructure Admin
-
-- As a Cloud Infrastructure Admin, I want to configure the site and each tenant’s address entitlement once so that default and tenant-created networks use approved ranges.
-- As a Cloud Infrastructure Admin, I want to diagnose and recover an interrupted network request so that the tenant can proceed without duplicate networks or disruption to other tenants.
-
-### Cloud Provider Admin
-
-- As a Cloud Provider Admin, I want cross-tenant network references to be rejected so that tenants can attach hosts only to subnets they are authorized to use.
-
 ### Tenant User
 
-- As a Tenant User, I want to create a VirtualNetwork and Subnet and see when my requested CIDR is ready so that I can prepare the network before requesting a host.
-- As a Tenant User, I want to attach a GB300-class host to my chosen subnet and see its assigned address so that I can connect to it.
-- As a Tenant User, I want to release a host and keep using its subnet so that I can attach a replacement host.
+- As a Tenant User, I want to attach a bare-metal host to my chosen OSAC subnet and see its assigned address so that I can reach it without knowing which provider serves the network.
 
 ## Assumptions
 
-- The site operator has prepared NICo FNN connectivity, eligible bare-metal hosts, and an IPv4 address allocation for the site.
+- The NICo site has FNN connectivity and an IPv4 block allocated in advance for OSAC tenant networks. Default and tenant-requested subnets must fit within their approved address ranges.
 
 ## Dependencies
 
 - The NICo-backed BareMetalInstance workflow defined in OSAC-7195.
-- OSAC’s existing VirtualNetwork, Subnet, SecurityGroup, network attachment, and tenant access controls.
+- OSAC’s existing tenant access controls, [unified networking API](../OSAC-1433-unified-networking/prd.md), and [bare-metal network attachment workflow](../OSAC-1437-bmaas-networking/prd.md).
 
 ---
 
 ## Provenance
 
 Authored: revise @ prd 0.8.0 - 7efcedb, workspace @ d165396
-Phases: draft, revise, revise, revise
+Phases: draft, revise, revise, revise, revise
