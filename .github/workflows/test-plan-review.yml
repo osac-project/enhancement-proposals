@@ -111,7 +111,6 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           repository: osac-project/osac-ai-skills
-          token: ${{ secrets.OSAC_AI_SKILLS_READ_TOKEN }}
           path: osac-ai-skills
           persist-credentials: false
 
