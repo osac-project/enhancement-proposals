@@ -132,13 +132,13 @@ These identifiers are local to the handoff. H-01 through H-04 correspond to the 
 
 ### H-02 · Read settings before the first allocation
 
-**Given** a tenant has zero allocations, an assigned suffix and disabled naming, **when** the Tenant Admin opens settings, **then** the actual assigned suffix and Disabled are visible in the DNS group. Login domains are separately labeled. The view is read-only.
+**Given** a tenant has zero allocations, an assigned suffix and disabled naming, **when** the Tenant Admin opens settings, **then** the actual assigned suffix and Disabled are visible in the DNS group. Login domains are separately labeled. Beside the suffix, explain that the provider determines which networks can resolve these names and that application access also requires connectivity. The view is read-only.
 
 **Trace** · Journey 2, D1/D4, IC-2
 
 ### H-03 · Review a domain move
 
-**Given** a provider can edit tenant settings, **when** the provider chooses a different registered domain, **then** both suffixes and the possible interruption are visible before Save. Cancel restores the persisted state. A successful Save shows the new assignment.
+**Given** a provider can edit tenant settings, **when** the provider chooses a different registered domain, **then** both suffixes and the possible interruption are visible before Save. Cancel restores the persisted state. While the hub withdraws the tenant’s old sources, show “Waiting for hub withdrawal”. Once locally withdrawn, show “Old DNS cleanup awaiting verification” while evidence is outstanding. Saving a disjoint destination can succeed at this point. If the chosen destination requires another writer to retire, keep the saved assignment, direct the editor to the infrastructure admin and omit writer details. A successful Save shows the new assignment.
 
 **Trace** · Journey 3, D4, IC-1/2, EVL-3
 
@@ -192,9 +192,9 @@ These identifiers are local to the handoff. H-01 through H-04 correspond to the 
 
 ### H-12 · Suspend and resume naming
 
-**Given** a provider controls the selected tenant, **when** the provider enables, disables or re-enables naming, **then** save requires a valid change and a domain for enablement. Disable preserves suffix and attachments and withdraws owned names. Re-enabling under the same suffix restores names for surviving allocations.
+**Given** a provider controls the selected tenant, **when** the provider enables, disables or re-enables naming, **then** save requires a valid change and a domain for enablement. Disable preserves suffix and attachments and withdraws owned names. Re-enabling under the same suffix considers all currently eligible allocations again. A surviving reservation regains its former FQDN if it wins the claim. An eligible reservation that loses shows the proposed FQDN and `NameConflict`, keeps its IPv4 and can use it.
 
-**Trace** · D1/D4, IC-2/4
+**Trace** · D1/D2/D4, IC-2/3/4
 
 ### H-13 · Interpret withdrawal evidence
 
@@ -271,7 +271,9 @@ These results came from local fixtures. The four repairs correspond to EVL-1, EV
 
 ## Provenance
 
-Authored: revise @ ux-design 0.5.0 - 760cf64, workspace main @ 26d4c2b9c
-Phases: handoff, revise
+Authored: handoff @ ux-design 0.5.0 - 760cf64, workspace main @ 26d4c2b9c
+Final: revise @ ux-design 0.5.0 - 49da173, workspace main @ a0d2ed385
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"760cf64","source_repo":"26d4c2b9c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":280,"main_ref":"main","phases":["handoff","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+> Context changed between handoff and revise.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"49da173","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
