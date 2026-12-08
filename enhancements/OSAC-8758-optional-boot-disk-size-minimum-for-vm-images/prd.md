@@ -41,8 +41,6 @@ A `ComputeInstanceCatalogItem` is one way an undersized configuration can reach 
 
 **FR-2 — Keep existing images usable without changes.** As an admin responsible for published images, I can upgrade without updating or backfilling images that have no minimum. Those images continue to be usable under the same rules as newly published images with no minimum.
 
-### Cloud Infrastructure Admin
-
 **FR-3 — Reject undersized VMs at creation when a minimum is set.** As a Cloud Infrastructure Admin, I want OSAC to reject a VM request on the server before creating the VM instance record or starting provisioning if its effective boot volume is below the selected image’s declared minimum. A request at or above the minimum passes this check. If no minimum is set, OSAC skips this check; all other creation requirements still apply.
 
 ### Tenant Admin
