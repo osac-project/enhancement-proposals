@@ -36,6 +36,7 @@ The screenshots and walkthrough results record the evaluated prototype. For impl
 | Awaiting submission | **Pending** and the assigned FQDN if returned | The name is awaiting submission. The address and attachment remain independently visible. |
 | Source submitted | **Publication requested** | OSAC submitted the source. Check resolution from the intended network. This label can persist through a provider-only failure or a successful external lookup. |
 | OSAC detected a claim conflict | **Failed**, the proposed FQDN, the reason and **Copy IP address** | The current holder keeps the name. At first enablement the oldest eligible allocation wins an unclaimed name, with immutable allocation ID breaking a tie. Use the IPv4. A later retry uses the same proposed name. |
+| Naming enabled and `DNS_REQUESTED=False/InvalidDNSLabel` | **Failed**. “This reservation’s stored name can’t be used for DNS. Use its IP address.” | Show the IPv4 and **Copy IP address**. Omit the DNS name and its copy action. The allocation and attachment remain visible. |
 | OSAC failed to submit | **Failed**, the observed submission reason and the assigned name when present | Use the IPv4 while OSAC retries or support investigates. Preserve the available name-copy action. |
 | Optional DNS data missing or unrecognized | An unavailable value for the missing evidence | Keep the address and known values visible. Draw no conclusion about enablement, submission or resolution. |
 
@@ -128,17 +129,19 @@ These identifiers are local to the handoff. H-01 through H-04 correspond to the 
 
 **Given** a tenant has a detached reservation with an assigned name, **when** the user finds it in table or card view and opens it, **then** the full FQDN, DNS publication, IPv4, allocation state and detached attachment can be distinguished and the details heading receives focus.
 
+**Given** naming is enabled and the allocation reports `InvalidDNSLabel`, **when** a tenant opens the allocation, **then** show the stored-name explanation, the IPv4 with a copy action, and the current attachment state. The DNS name and its copy action are absent.
+
 **Trace** · Journey 1, D1–D3, IC-3/7
 
 ### H-02 · Read settings before the first allocation
 
-**Given** a tenant has zero allocations, an assigned suffix and disabled naming, **when** the Tenant Admin opens settings, **then** the actual assigned suffix and Disabled are visible in the DNS group. Login domains are separately labeled. Beside the suffix, explain that the provider determines which networks can resolve these names and that application access also requires connectivity. The view is read-only.
+**Given** a tenant has zero allocations, an assigned suffix and disabled naming, **when** the Tenant Admin opens settings, **then** the actual assigned suffix and Disabled are visible in the DNS group. Login domains are separately labeled. Beside the suffix, explain that the provider determines which networks can resolve these names and that application access also requires connectivity. Direct the reader to the provider’s tenant onboarding instructions for resolver or VPN requirements. Where the site already provides a tenant-visible documentation link, show it beside the suffix. The view is read-only.
 
 **Trace** · Journey 2, D1/D4, IC-2
 
 ### H-03 · Review a domain move
 
-**Given** a provider can edit tenant settings, **when** the provider chooses a different registered domain, **then** both suffixes and the possible interruption are visible before Save. Cancel restores the persisted state. While the hub withdraws the tenant’s old sources, show “Waiting for hub withdrawal”. Once locally withdrawn, show “Old DNS cleanup awaiting verification” while evidence is outstanding. Saving a disjoint destination can succeed at this point. If the chosen destination requires another writer to retire, keep the saved assignment, direct the editor to the infrastructure admin and omit writer details. A successful Save shows the new assignment.
+**Given** a provider can edit tenant settings, **when** the provider chooses a different registered domain, **then** both suffixes and the possible interruption are visible before Save. Cancel restores the persisted state. While the hub withdraws the tenant’s old sources, show “Waiting for hub withdrawal”. Once locally withdrawn, show “Old DNS cleanup awaiting verification” while evidence is outstanding. Saving a disjoint destination can succeed at this point. The tenant’s cleanup summary can still show “awaiting verification” after the move succeeds and the old DNS records disappear. Show “No outstanding cleanup” once the old registration is closed and drained, its current retirement evidence is accepted, and this tenant has no other outstanding work. The update can appear before the registration is deleted. If the chosen destination requires another writer to retire, keep the saved assignment, direct the editor to the infrastructure admin and omit writer details. A successful Save shows the new assignment.
 
 **Trace** · Journey 3, D4, IC-1/2, EVL-3
 
@@ -276,4 +279,4 @@ Final: revise @ ux-design 0.5.0 - 49da173, workspace main @ a0d2ed385
 
 > Context changed between handoff and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"49da173","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"49da173","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
