@@ -26,7 +26,7 @@ The PRD has no FR/NFR identifiers. `IS-1` through `IS-9` below are testplan-only
 | ID | Scenario | IC | Priority |
 |---|---|---|---|
 | TC-IS1-01 | Installer and NetworkClass preserve the immutable K8S-only port list | IC-1, IC-2, IC-3 | high |
-| TC-IS1-02 | Enclave renders profile/port settings and rejects BMaaS/CaaS | IC-1, IC-2 | medium |
+| TC-IS1-02 | Enclave renders the manager pair/port settings and rejects BMaaS/CaaS | IC-1, IC-2 | medium |
 | TC-IS2-01 | BMaaS and CaaS are rejected with the Kubernetes-only profile (parameterized) | IC-1 | high |
 | TC-IS2-02 | Provider networking cannot be disabled for this profile | IC-1 | high |
 | TC-IS3-01 | Provider L2 ingress and EgressIP address path meet installation prerequisites | IC-4, IC-5, IC-6 | high |
@@ -52,11 +52,11 @@ Each row describes a required boundary. Commands are existing commands when the 
 
 | Cases | Owner / tier | Harness and execution path | Boundary and prerequisites |
 |---|---|---|---|
-| TC-IS1-01, TC-IS2-01, TC-IS2-02, TC-IS7-04 | [DEV] osac-installer — Component integration (Helm contract) | From `osac-installer/`: `make helm-networking-test` | Real Helm render/schema validation; no cluster, Fulfillment API, or AAP. Uses `global.networking.profile`, `global.networking.externalIPProtocolPorts`, `global.networking.provisioningEnabled`, and `global.services.{bmaas,caas}.enabled`; asserts failures identify the incompatible profile/value. |
+| TC-IS1-01, TC-IS2-01, TC-IS2-02, TC-IS7-04 | [DEV] osac-installer — Component integration (Helm contract) | From `osac-installer/`: `make helm-networking-test` | Real Helm render/schema validation; no cluster, Fulfillment API, or AAP. Uses the Kubernetes-only manager pair (`global.networking.fabricManager=""` with `global.networking.k8sManager=k8s_only`), `global.networking.externalIPProtocolPorts`, `global.networking.provisioningEnabled`, and `global.services.{bmaas,caas}.enabled`; asserts failures identify the incompatible value or manager. |
 | TC-IS1-01 | [DEV] osac-installer — Unit | From `osac-installer/`: `make network-class-step-test` | Fake Fulfillment API. Verifies the install step creates and compares the empty-Fabric/K8S-only NetworkClass input and rejects a changed immutable port list before updating the stored class. |
 | TC-IS1-01, TC-IS2-01, TC-IS2-02 | [DEV] fulfillment-service — Unit | From `fulfillment-service/`: `ginkgo run --timeout 10m internal/servers` | Validates private NetworkClass combinations and immutability of the private NetworkClass spec; existing tenant-facing APIs are exercised without hub controllers or provider network. |
 | TC-IS1-01 | [DEV] osac-operator — Envtest | From `osac-operator/`: `make test` | Real local API server/etcd and NetworkClass CRD; manager registration ConfigMaps are test fixtures and AAP is a recording fake. Verifies standalone K8S resolution, `NetworkManagers.fabric` absence, omitted serialized `networkType`, and derived `egressGuardRequired`. |
-| TC-IS1-02 | [DEV] Enclave — Contract | Enclave plugin/Wizard schema-consumption suite; command and repository are outside this checkout and are not defined here. | Must verify profile selection, the protocol/port pair editor, conditional BMaaS/CaaS rejection, and schema uptake. **Execution gap:** the local workspace has no Enclave test harness for this field shape. |
+| TC-IS1-02 | [DEV] Enclave — Contract | Enclave plugin/Wizard schema-consumption suite; command and repository are outside this checkout and are not defined here. | Must verify the manager-pair selection, the protocol/port pair editor, conditional BMaaS/CaaS rejection, and schema uptake. **Execution gap:** the local workspace has no Enclave test harness for this field shape. |
 | TC-IS3-01 | [QE] Cloud infrastructure qualification — E2E (manual) | Proposed no-Fabric installation preflight; no test-infra profile or command is defined. | Requires the management hub registered and prepared as the profile's VM-hosting cluster, actual provider L2 reachability for a MetalLB VIP, an eligible EgressIP node/address, provider return routing, and a reachable external probe. **Execution gap:** owner is identified, but no runnable harness or follow-up ticket exists yet. |
 | TC-IS4-01, TC-IS4-02, TC-IS5-01, TC-IS5-02, TC-IS6-01, TC-IS6-02, TC-IS7-01, TC-IS7-02, TC-IS7-03, TC-IS8-01, TC-IS8-02, TC-IS8-03, TC-IS8-04 | [QE] VMaaS networking — E2E | Proposed `uv run pytest -n 0 -x tests/e2e/networking/vmaas/test_vmaas_k8s_only_networking.py`; the file and test-infra profile do not exist yet. Use the current ordered-module pattern in `test_vmaas_networking.py`, including `stack.create_network`, `stack.create_vm`, resource wait helpers, and guest probes, with a no-Fabric external-path fixture. | New profile must run deployed Fulfillment, operator, AAP, OVN-Kubernetes, MetalLB, KubeVirt, a routed ExternalIP pool, egress-assignable nodes, guest listeners, and an external traffic probe. No Netris/Fabric Manager should run. Once that controlled underlay fixture exists, this can run as a normal CI job: it needs Layer 2 address reachability and external probes, but no provider Fabric Manager or fabric backend. **Execution gap:** the proposed pytest command cannot run until QE/test-infra adds the no-Fabric profile and test module. |
 | TC-IS4-03, TC-IS6-01, TC-IS6-02, TC-IS8-04 | [DEV] Fulfillment/operator — Unit and Envtest/API integration | Fulfillment: `ginkgo run --timeout 10m internal/servers`; operator: `make test` from `osac-operator/` | Fulfillment validation and real operator API/etcd behavior are covered at separate boundaries. TC-IS6-01 holds a Ready NetworkAttachment with no valid tenant IPv4 in VMI status, then supplies an in-Subnet address to control the address-discovery window. TC-IS8-04 verifies the locked Fulfillment consumer check rejects a competing create before a network task runs. AAP manager results are test doubles. These do not prove deployed guest traffic. |
@@ -74,17 +74,17 @@ Each row describes a required boundary. Commands are existing commands when the 
 |---|---|---|---|
 | IC-1, IC-2, IC-3 | high | automated | [DEV] osac-installer — component integration |
 
-**Steps:** 1. Render and run the NetworkClass install step with `global.networking.profile=kubernetesOnly`, `global.networking.fabricManager=""`, `global.networking.provisioningEnabled=true`, `global.services.vmaas.enabled=true`, and `global.services.bmaas.enabled=global.services.caas.enabled=false` → 2. Exercise two fresh installations: omit `global.networking.externalIPProtocolPorts` in one and set TCP/22 plus UDP/53 in the other → 3. Resolve the standalone NetworkClass against registrations with `fabric_manager_required=false` and no `network_type`, covering `egress_guard_required=true`, `false`, and omitted → 4. Attempt an empty list and then a port-list change on the explicit-list installation.
+**Steps:** 1. Render and run the NetworkClass install step with the Kubernetes-only manager pair (`global.networking.fabricManager=""`, `global.networking.k8sManager=k8s_only`), `global.networking.provisioningEnabled=true`, `global.services.vmaas.enabled=true`, and `global.services.bmaas.enabled=global.services.caas.enabled=false` → 2. Exercise two fresh installations: omit `global.networking.externalIPProtocolPorts` in one and set TCP/22 plus UDP/53 in the other → 3. Resolve the standalone NetworkClass against registrations with `fabric_manager_required=false` and no `network_type`, covering `egress_guard_required=true`, `false`, and omitted → 4. Attempt an empty list and then a port-list change on the explicit-list installation.
 **Expected:** Helm accepts the default and non-empty list and rejects `global.networking.externalIPProtocolPorts: []` with an actionable minimum-one-pair error. Each valid hub NetworkClass has `spec.fabricManager=""`, `spec.k8sManager="k8s_only"`, and the corresponding non-empty `spec.externalIPProtocolPorts`; `.status.conditions[type=Ready].status=True`, `status.networkManagers.kubernetes` is populated, `status.networkManagers.fabric` is absent, serialized `status.networkType` is omitted (the typed value is empty), and `.status.egressGuardRequired` matches the registration (`false` when the property is absent). The guard controller creates no policy when the derived value is `false`. The attempted port-list change fails the installer step with an error naming the immutable setting; the stored list is unchanged.
 
-#### TC-IS1-02: Enclave renders profile/port settings and rejects BMaaS/CaaS
+#### TC-IS1-02: Enclave renders the manager pair/port settings and rejects BMaaS/CaaS
 
 | Interface Change | Priority | Automation | Owner / tier |
 |---|---|---|---|
 | IC-1, IC-2 | medium | manual | [DEV] Enclave — contract |
 
-**Steps:** 1. Select the Kubernetes-only option in Enclave and save the default TCP/22 pair → 2. Change the list to TCP/22 and UDP/53 and save → 3. Try to save an empty list → 4. Enable BMaaS while keeping the Kubernetes-only profile and try to continue → 5. Repeat with CaaS enabled instead of BMaaS.
-**Expected:** Valid selections generate `global.networking.profile=kubernetesOnly` and preserve the default and custom non-empty `global.networking.externalIPProtocolPorts` values. Enclave rejects the empty list and blocks each incompatible service selection before producing installer values, with actionable messages naming the missing pair or unsupported service. This manual contract test is planned; the Enclave harness is not available in this checkout.
+**Steps:** 1. Select the Kubernetes-only manager pair in Enclave and save the default TCP/22 pair → 2. Change the list to TCP/22 and UDP/53 and save → 3. Try to save an empty list → 4. Enable BMaaS while keeping the Kubernetes-only profile and try to continue → 5. Repeat with CaaS enabled instead of BMaaS.
+**Expected:** Valid selections generate `global.networking.fabricManager=""` with `global.networking.k8sManager=k8s_only` and preserve the default and custom non-empty `global.networking.externalIPProtocolPorts` values. A selection that keeps a Fabric Manager with `k8s_only`, or leaves the pair in any other combination the chart rejects, is blocked rather than rendered. Enclave rejects the empty list and blocks each incompatible service selection before producing installer values, with actionable messages naming the missing pair or unsupported service. This manual contract test is planned; the Enclave harness is not available in this checkout.
 
 ### IS-2: Reject incompatible service combinations
 
@@ -96,15 +96,15 @@ Each row describes a required boundary. Commands are existing commands when the 
 
 ##### Steps
 
-1. Render the chart with `global.networking.profile=kubernetesOnly`, `global.networking.fabricManager=""`, `global.networking.provisioningEnabled=true`, and `global.services.vmaas.enabled=true`.
+1. Render the chart with the Kubernetes-only manager pair (`global.networking.fabricManager=""`, `global.networking.k8sManager=k8s_only`), `global.networking.provisioningEnabled=true`, and `global.services.vmaas.enabled=true`.
 2. Parameterize the service flags so exactly one of `global.services.bmaas.enabled` or `global.services.caas.enabled` is `true`; keep the other `false`.
 
 ##### Expected Results
 
 | Enabled service | Expected result |
 |---|---|
-| BMaaS | Helm rendering fails; the message identifies `kubernetesOnly` and BMaaS as an unsupported combination. |
-| CaaS | Helm rendering fails; the message identifies `kubernetesOnly` and CaaS as an unsupported combination. |
+| BMaaS | Helm rendering fails; the message identifies BMaaS and the missing Fabric Manager as an unsupported combination. |
+| CaaS | Helm rendering fails; the message identifies CaaS and the missing Fabric Manager as an unsupported combination. |
 
 #### TC-IS2-02: Provider networking cannot be disabled for this profile
 
@@ -112,8 +112,8 @@ Each row describes a required boundary. Commands are existing commands when the 
 |---|---|---|---|
 | IC-1 | high | automated | [DEV] osac-installer — component integration |
 
-**Steps:** 1. Render the chart with `global.networking.profile=kubernetesOnly`, `global.networking.provisioningEnabled=false`, and both `global.services.bmaas.enabled` and `global.services.caas.enabled` set to `false`.
-**Expected:** Helm rendering fails; the message identifies `kubernetesOnly` and `global.networking.provisioningEnabled` and explains provider networking is required for ExternalIP and NATGateway provisioning.
+**Steps:** 1. Render the chart with the Kubernetes-only manager pair (`global.networking.fabricManager=""`, `global.networking.k8sManager=k8s_only`), `global.networking.provisioningEnabled=false`, and both `global.services.bmaas.enabled` and `global.services.caas.enabled` set to `false`.
+**Expected:** Helm rendering fails; the message identifies `global.networking.provisioningEnabled` and the missing Fabric Manager, and explains provider networking is required for ExternalIP and NATGateway provisioning.
 
 ### IS-3: Use a connected, preconfigured provider underlay
 
