@@ -50,7 +50,7 @@ class SkillSourceTraceabilityTests(unittest.TestCase):
                     verify_step,
                 )
 
-    def test_private_skills_checkout_uses_scoped_token_without_persisting_it(self):
+    def test_public_skills_checkout_uses_no_secret_and_persists_nothing(self):
         for workflow_name, (workflow_path, checkout_sha) in WORKFLOWS.items():
             with self.subTest(workflow=workflow_name):
                 content = (REPO_ROOT / workflow_path).read_text()
@@ -58,7 +58,9 @@ class SkillSourceTraceabilityTests(unittest.TestCase):
 
                 self.assertIn(f"uses: actions/checkout@{checkout_sha}", checkout_step)
                 self.assertIn(f"repository: {SKILLS_REPOSITORY}", checkout_step)
-                self.assertIn("token: ${{ secrets.OSAC_AI_SKILLS_READ_TOKEN }}", checkout_step)
+                # The skills repository is public: the job token is enough.
+                self.assertNotIn("token:", checkout_step)
+                self.assertNotIn("secrets.", checkout_step)
                 self.assertIn("path: osac-ai-skills", checkout_step)
                 self.assertIn("persist-credentials: false", checkout_step)
                 self.assertNotIn("git clone", checkout_step)
