@@ -2,7 +2,7 @@
 
 ## Status
 
-The November 30, 2026 discussion established six decisions for the 0.6 PRD. On December 2 the Feature owner approved `Publication requested` after submission for 0.6 (D5) and independent DNS evidence for release (D6). Per-allocation results remain the longer-term goal. The December 8 revision clarifies how disabling naming releases claims and how re-enablement resolves conflicts (D2 and D4). [PRD task](https://redhat.atlassian.net/browse/OSAC-6158) · [Feature](https://redhat.atlassian.net/browse/OSAC-6156)
+The November 30, 2026 discussion established six decisions for the 0.6 PRD. On December 2 the Feature owner approved `Publication requested` after submission for 0.6 (D5) and independent DNS evidence for release (D6). Per-allocation results remain the longer-term goal. The December 8 revision clarifies how disabling naming releases claims and how re-enablement resolves conflicts (D2 and D4). D2 also records the five prefixes reserved for ExternalIP DNS labels in 0.6. [PRD task](https://redhat.atlassian.net/browse/OSAC-6158) · [Feature](https://redhat.atlassian.net/browse/OSAC-6156)
 
 ## Round 1 — What receives a DNS name?
 
@@ -34,13 +34,15 @@ The requester chooses the OSAC name of the VM or standalone bare-metal instance 
 
 #### Impact
 
-For both allocation modes, the same resource name in different tenants or projects produces distinct FQDNs, including in nested projects such as `engineering/dev` and `finance/dev`. The provider may serve these names from a shared zone or use separate zones. Design determines the name format and documents how OSAC shortens a valid instance or reservation name that exceeds the integration’s label limit. The resource keeps its original name. Choosing a separate DNS label would be a different feature. [User]
+For both allocation modes, the same eligible resource name in different tenants or projects produces distinct FQDNs, including in nested projects such as `engineering/dev` and `finance/dev`. The provider may serve these names from a shared zone or use separate zones. Design determines the name format and documents how OSAC shortens a valid instance or reservation name that exceeds the integration’s label limit. The resource keeps its original name. Choosing a separate DNS label would be a different feature. [User]
 
 #### Decision (D2)
 
 By default, the part OSAC generates to distinguish tenants and projects does not include their literal names. The chosen resource name and the provider’s DNS suffix remain visible in the zone.
 
-Each time the provider turns naming on, OSAC considers ExternalIPs with an assigned IPv4 in creation order, oldest first. The lowest immutable allocation ID breaks an exact timestamp tie. An allocation gets its proposed FQDN only if it can claim the A name and every required ownership TXT name together. If another allocation already holds a TXT name both contenders need, both show a conflict and keep their IPs. Automatic and separately reserved addresses follow the same rule. While naming stays on, the first allocation to claim the available records keeps them until release. An older allocation that obtains its IPv4 later cannot displace the holder. Each contender shows its proposed FQDN and retries when its required names become free.
+In 0.6, OSAC reserves `a-`, `aaaa-`, `cname-`, `ns-` and `external-dns-` at the start of the generated readable label. The first four avoid ambiguous ownership metadata in the evaluated publisher. The fifth keeps addresses out of its ownership TXT namespace. This applies equally to existing and new independent reservations and automatic VM and standalone bare-metal allocations. With naming enabled, a matching allocation has no FQDN or publication request. Its DNS status identifies the reserved prefix. Its resource name, IPv4 and attachment lifecycle remain available. This replaces arbitration over shared ownership TXT names between differently named allocations. [Design and registry evidence](design.md#implementation-detailsnotesconstraints)
+
+Each time the provider turns naming on, OSAC considers eligible ExternalIPs with an assigned IPv4 in creation order, oldest first. The lowest immutable allocation ID breaks an exact timestamp tie. The first eligible allocation can claim the free FQDN. While naming stays on, an older allocation that obtains its IPv4 later cannot displace a holder. A competing allocation shows the proposed FQDN, keeps its IPv4 and retries when the FQDN becomes free.
 
 Once disablement completes, the tenant holds no names. Re-enabling starts a fresh selection, so a previous holder has no priority. A suffix change uses the new domain as described in D4. The December 1, 2026 decision supersedes the November 30 decision to give conflicting allocations distinct names. [User]
 
