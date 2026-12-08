@@ -391,6 +391,10 @@ For authoritative cleanup, query the saved A name and each saved ownership TXT n
 
 ### D4 — Allocation lifetime, cleanup and recovery
 
+#### Two-writer retirement fixture
+
+TC-D4-04 and TC-D4-08 require two available OSAC publishers in one authority/view, with separate credentials, distinct TXT owner IDs and disjoint Service selectors. Verify the runner can query the intended authority while each writer’s provider access is controlled independently. The cases specify which writer owns the unrelated control and which request to interrupt.
+
 #### TC-D4-01: Keep a reservation's DNS across detachment and moves
 
 | Interface Change | Priority | Automation |
@@ -457,7 +461,7 @@ For authoritative cleanup, query the saved A name and each saved ownership TXT n
 |---|---|---|
 | IC-1, IC-2, IC-5, IC-6, IC-7 | critical | manual |
 
-**Execution:** DB, API, VM, BROWSER, DNS. **Preconditions:** Publish two allocations in the former zone, one to retain and one to release. Save their allocation IDs, IPv4s, FQDNs, publisher and Service identities and domain ID. Derive each destination name from its existing readable and scope labels and the destination suffix. In the same zone and view, keep a second publisher active with a distinct TXT owner ID and a disjoint Service selector. Save the A and TXT for an unrelated name it owns. Block only the original publisher’s access to the former authority. Keep the destination reachable and allow the authorized DNS test client to query the former authority.
+**Execution:** DB, API, VM, BROWSER, DNS. **Preconditions:** Publish two allocations in the former zone, one to retain and one to release. Save their allocation IDs, IPv4s, FQDNs, publisher and Service identities and domain ID. Derive each destination name from its existing readable and scope labels and the destination suffix. Use the [two-writer retirement fixture](#two-writer-retirement-fixture). Keep the second publisher active and save the A and TXT for an unrelated name it owns. Block only the original publisher’s access to the former authority. Keep the destination reachable and allow the authorized DNS test client to query the former authority.
 
 ##### Steps
 
@@ -543,7 +547,7 @@ For authoritative cleanup, query the saved A name and each saved ownership TXT n
 |---|---|---|
 | IC-1, IC-2, IC-3, IC-4, IC-5 | critical | manual |
 
-**Execution:** DB, API, VM, DNS. **Preconditions:** Configure two available OSAC backends with distinct owner IDs, credentials and Service selectors. Give each an open test registration for the same suffix in one authority/view. Use the evaluated two-TXT configuration. Verify each authoritative query reaches the intended view. Use the FORMAT lab control to delay the first real provider update for a third reservation in tenant A, `late`. Capture its old writer, source UID and provider request. The control must hold that write after the publisher reads the Service and before it changes DNS. Tenants A and B share the former registration. Publish A’s `build-07` and B’s `web` and save each allocation, address, all record names and source identity. Save the authoritative A/TXT of an unrelated name on a separate registration using the old backend as a control.
+**Execution:** DB, API, VM, DNS. **Preconditions:** Use the [two-writer retirement fixture](#two-writer-retirement-fixture) with an open test registration on each backend for the same suffix. Use the evaluated two-TXT configuration. Use the FORMAT lab control to delay the first real provider update for a third reservation in tenant A, `late`. Capture its old writer, source UID and provider request. The control must hold that write after the publisher reads the Service and before it changes DNS. Tenants A and B share the former registration. Publish A’s `build-07` and B’s `web` and save each allocation, address, all record names and source identity. Save the authoritative A/TXT of an unrelated name on a separate registration using the old backend as a control.
 
 ##### Steps
 
