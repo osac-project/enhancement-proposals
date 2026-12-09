@@ -44,11 +44,11 @@ components that are not installed in a particular deployment?
 
 #### Answer
 
-The initial inventory is the set of runtime components and service-tier entries
-listed in the Component and service-tier inventory below. Shared APIs and
-packaging are not separate inventory rows. The list defines what may be
-represented; deployed workloads, enabled tiers, and available version values
-determine what appears in a particular deployment.
+The initial inventory is the set of runtime component entries listed in the
+Component and service-tier inventory below. Shared APIs, packaging, and
+service tiers are not separate inventory entries. The list defines what may be
+represented; deployed workloads and available version values determine what
+appears in a particular deployment.
 
 #### Impact
 
@@ -57,9 +57,10 @@ optional components.
 
 #### Decision (D1)
 
-The feature covers the initial component and service-tier inventory listed
-below. Runtime inclusion is determined separately by deployment state, enabled
-tiers, and available version values.
+The feature covers the initial runtime component inventory listed below.
+Runtime inclusion is determined by deployment state and available version
+values. Service-tier settings can affect which workloads are deployed, but a
+service tier is never a version entry.
 
 ---
 
@@ -233,11 +234,9 @@ using the CLI instead of the UI. Client-local rows follow D6.
 #### Decision (D3)
 
 The CLI shows exactly the provider inventory the logged-in user is authorized
-to see. A deployed provider component in that inventory, including UI when
-represented as a provider component, appears as `unavailable` when its version
-is missing. The client-local UI row is governed by D6 and is omitted when its
-version is unavailable. Supported public API versions are available separately
-for client compatibility.
+to see, except that it omits the deployed `osac-ui` entry. The client-local UI
+version is governed by D6 and is omitted when unavailable. Supported public API
+versions are available separately for client compatibility.
 
 ---
 
@@ -305,23 +304,29 @@ tiers. This distinction should be preserved in the PRD:
 | Item | Classification | Inventory treatment |
 |---|---|---|
 | fulfillment-service | Required base component | Always expected; show `unavailable` if its required version cannot be obtained |
-| osac-ui | Deployable platform component | Include when the UI is deployed; show `unavailable` if no version is available |
+| osac-ui | Deployed UI workload and client-local UI | Include the deployed entry in every authorized `Version.List` response when the UI is deployed; show `unavailable` when its version is missing; the CLI may omit it from presentation; the separate local UI version follows its client-local rule |
 | osac-operator | Deployable platform component | Include when the operator is deployed; show `unavailable` if no version is available; individual controllers follow enabled tiers |
 | osac-aap | Deployable provisioning component | Include when deployed; show `unavailable` if no version is available; AAP capabilities may vary by configured instance groups |
 | osac-metering | Platform component | The umbrella chart documents metering as always deployed; include when the workload is present and show `unavailable` if no version is available |
 | bare-metal-fulfillment-operator | Optional dependent component | Include when BMaaS is enabled and the operator is deployed; show `unavailable` if no version is available |
-| osac-csi-driver / tenant-cluster CSI integration | Optional integration component | Include when that integration is deployed; show `unavailable` if no version is available |
-| CaaS | Optional service tier | Include its service/version information when enabled and deployed; show `unavailable` if no version is available; it requires VMaaS or BMaaS |
-| VMaaS | Optional service tier | Include when enabled and deployed; show `unavailable` if no version is available |
-| BMaaS | Optional service tier | Include when enabled and deployed; show `unavailable` if no version is available; it controls the bare-metal operator dependency |
-| MaaS | Optional service-tier signal | Include when a MaaS component is deployed; show `unavailable` if no version is available; the current repository has no MaaS gRPC services or operator controller |
+| osac-csi-driver / tenant-cluster CSI integration | Separately deployed integration | Exclude from this inventory; it has its own chart, release, namespace, and tenant-cluster lifecycle |
+| CaaS | Optional service tier | Do not create a version entry; its setting may affect which workloads are deployed |
+| VMaaS | Optional service tier | Do not create a version entry; its setting may affect which workloads are deployed |
+| BMaaS | Optional service tier | Do not create a version entry; its setting may affect whether the bare-metal operator is deployed |
+| MaaS | Optional service-tier signal | Do not create a version entry; its setting may affect which workloads are deployed |
 | Shared fulfillment APIs (tenants, projects, users, roles, secrets, networking, storage, events, capabilities) | Always-on functionality within fulfillment-service | Do not create separate component rows unless separately deployed/versioned |
 | CRD packages and chart packaging | Deployment artifacts, not runtime components | Do not show as separate user-facing component versions unless a later requirement explicitly asks for package/chart versions |
 
+The stable display identifier for the metering workload is `osac-metering`.
+Its installer `workload_ref` is the rendered
+`<namespace>/Deployment/<helm-release>-osac-metering`; the installer resolves
+that reference and uses the same identifier for UI and CLI output.
+
 The current deployment defaults enable all four service tiers, but valid
 installations may disable tiers. The component list above defines the initial
-inventory; the runtime result is still determined by the deployed workloads,
-enabled tiers, and available version values.
+inventory; the runtime result is determined by the deployed workloads and
+available version values. Service-tier settings are used only to explain
+deployment selection and do not produce version entries.
 
 ## Round 3 — Public surface inventory and permission granularity
 
@@ -329,23 +334,25 @@ enabled tiers, and available version values.
 
 The public subset needs to account for the fact that the UI and CLI are
 different clients. The UI should not present the CLI binary as a deployed
-component, while the CLI may report the UI only when the UI is deployed.
+component. The deployed `osac-ui` entry is returned with the authorized
+provider inventory; the CLI may omit it from presentation.
 
 #### Answer
 
 The public support surface covers the fulfillment-service public API/platform
 version. The UI and CLI may also show their own client-local versions on their
-respective surfaces. The UI must not show the CLI. The CLI must not show the UI
-when the UI is not deployed or has no version; when the UI is deployed and
-versioned, its version may be included in the CLI inventory.
+respective surfaces. The UI must not show the CLI. Authenticated UI users may
+also see the deployed `osac-ui` entry, including `unavailable` when its version
+is missing. Every authorized `Version.List` response includes that entry; the
+CLI may omit it from presentation because it shows its local UI version.
 
 #### Impact
 
 The requirements need a surface-specific inventory rather than one identical
 list:
 
-- UI: public API/platform version and its own UI version only when the UI is
-  deployed and versioned; no CLI row.
+- UI: public API/platform version, its own UI version, and the authorized
+  deployed `osac-ui` entry when the UI is deployed; no CLI row.
 - CLI: supported public API versions and its local CLI version; authorized
   provider inventory rows may be added according to D3.
 - Client-local UI versions remain surface-specific, and additional deployed
