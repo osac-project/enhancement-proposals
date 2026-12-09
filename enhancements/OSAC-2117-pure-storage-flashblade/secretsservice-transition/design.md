@@ -103,7 +103,9 @@ Use the common bundle fields from the [VAST preparation workflow](https://github
 | `credentials.token` | Nonempty opaque realm-scoped token. Maps to the provider's `api_token`. Preserve the value byte-for-byte and keep parser errors free of payload fragments. |
 | `endpoints.data` | FlashBlade NFS address as a hostname or IP without a URL scheme. Maps to the provider's `nfs_endpoint`. |
 
-Use the selected `StorageBackend.endpoint` for the management address, as in the HLD. Validate it as an HTTPS origin and normalize it to the format the Pure runtime consumes as `mgmt_endpoint`. Keep credentials, URL paths, queries, and fragments out of the endpoint. The initial Pure bundle has no `options` field. The provider needs NFS server and policy names at runtime. For realms prepared with the existing naming convention, derive the qualified names in the provider role. See OQ-2 for custom preparation.
+Use the selected `StorageBackend.endpoint` for the management address. Validate it as an HTTPS origin and normalize it to the format the Pure runtime consumes as `mgmt_endpoint`. Keep credentials, URL paths, queries, and fragments out of the endpoint.
+
+Onboarding derives the NFS server and export-policy names by qualifying the configured names with `storage_tenant`, using the same convention as the [realm preparation role](https://github.com/osac-project/osac/blob/2b855ff1ed74564e4e016058288466fa9796064e/osac-aap/collections/ansible_collections/osac/service/roles/pure_realm/tasks/main.yaml#L731-L739). The defaults produce `<realm>::nfs-server` and `<realm>::nfs-export`. The initial Pure bundle omits `options`. AAP puts the derived names in the runtime record. [Provider confirmation](https://github.com/osac-project/enhancement-proposals/pull/595#issuecomment-7560686262)
 
 ```yaml
 schema_version: 1
@@ -129,7 +131,9 @@ Red Hat documents encryption and API protection for password survey fields. The 
 
 #### Pure runtime outputs and CSI
 
-Preserve the mounted `pure.json` contract for the per-tenant Portworx controller. Its `FlashBlades` entry uses the existing `MgmtEndPoint`, `NFSEndPoint`, `APIToken`, and `Realm` fields. Keep tokens in platform-controlled runtime Secrets. The [VMaaS StorageClass in #1531](https://github.com/osac-project/osac/blob/7e86e8ef0d0c58075c663ef654b748d6c1ab1918/osac-aap/collections/ansible_collections/osac/templates/roles/pure_storage/tasks/ensure_storage_class.yaml#L190-L201) references a backend-scoped CSI Secret. Preserve that consumer and verify that the current Secret placement restricts access to the platform. If tenant identities can read the Secret, use a protected namespace and update the existing StorageClass references. The [CLaaS StorageClass in #2957](https://github.com/osac-project/osac/blob/2b855ff1ed74564e4e016058288466fa9796064e/osac-aap/collections/ansible_collections/osac/templates/roles/pure_storage/tasks/ensure_storage_class.yaml#L194-L206) leaves those references empty. Its volume provisioner calls the Portworx controller that reads the mounted Secret. Omit the additional CLaaS copy unless a separate consumer is identified.
+Preserve the mounted `pure.json` contract for the per-tenant Portworx controller. Its `FlashBlades` entry uses the existing `MgmtEndPoint`, `NFSEndPoint`, `APIToken`, and `Realm` fields. Keep tokens in platform-controlled runtime Secrets. The [VMaaS StorageClass in #1531](https://github.com/osac-project/osac/blob/7e86e8ef0d0c58075c663ef654b748d6c1ab1918/osac-aap/collections/ansible_collections/osac/templates/roles/pure_storage/tasks/ensure_storage_class.yaml#L190-L201) references a backend-scoped CSI Secret. Preserve that consumer and verify that the current Secret placement restricts access to the platform. If tenant identities can read the Secret, use a protected namespace and update the existing StorageClass references.
+
+The [CLaaS StorageClass in #2957](https://github.com/osac-project/osac/blob/2b855ff1ed74564e4e016058288466fa9796064e/osac-aap/collections/ansible_collections/osac/templates/roles/pure_storage/tasks/ensure_storage_class.yaml#L194-L206) leaves its CSI Secret references empty. Portworx uses the `px-pure-secret-<hash>` Secret that AAP creates in `osac-csi-backends`. The CLaaS follow-up removes creation of the unused tenant-namespace `pure-csi-secret-<backend>` and removes its teardown, test, and documentation references. [Provider confirmation](https://github.com/osac-project/enhancement-proposals/pull/595#issuecomment-7560686262)
 
 Preserve the hub runtime record identity and labels expected by tenant storage reconciliation and `PureVendorProvisioner`. It supplies `realm_name`, `nfs_server`, `nfs_policy`, `csi_controller_endpoint`, and `tenant_uid_hash`. The provisioner continues to send the existing CSI NFS parameters and vendor volume ID to the intended controller, with empty CSI Secrets maps. Keep credential material in the protected startup and service-specific runtime Secrets. The hub routing record can omit credential fields once the StorageClass action and other consumers have been moved to the validated assignment input. The provider role does not need a checkout record, shared realm pool, or claim Lease in the SecretsService flow.
 
@@ -170,7 +174,7 @@ Use existing storage readiness conditions, AAP job tracking, and events. Expose 
 ### Risks and Mitigations
 
 - A token supplied at launch requires protected treatment by the deployed AAP template. Verify the complete real-controller launch surface before enabling that path.
-- Prepared realms may use NFS names that differ from the provider defaults. Use the preparation convention for derivation and settle how to handle custom names in OQ-2.
+- Onboarding and realm preparation must use the same provider naming configuration so the derived names resolve to the prepared resources.
 
 ### Drawbacks
 
@@ -191,13 +195,6 @@ The admin prepares an explicit record before onboarding can succeed. The protect
 **Impact:** Determines launch serialization and template configuration.
 
 Confirm whether to pass a protected token at launch or use a scoped SecretsService lookup in the job. For a launch-time token, verify that the Password survey field works for both storage jobs and every enabled trigger that invokes the Pure role. Limit token-bearing launches to trusted operator identities. Verify who can execute or retrieve those jobs. Require relaunch to use the current authorized assignment or fail before provider access, including after a change of tenant, backend, endpoint, or credential. Check the maximum answer size and identify a template-to-playbook compatibility signal that the operator can verify before sending a token. A failed protection check requires choosing and validating another protected mechanism before implementation is accepted.
-
-### OQ-2 — NFS resource naming
-
-**Owner:** Storage team and Pure provider maintainers.
-**Impact:** Determines whether Pure needs any provider-specific options for non-default realm preparation.
-
-The [realm preparation role](https://github.com/osac-project/osac/blob/2b855ff1ed74564e4e016058288466fa9796064e/osac-aap/collections/ansible_collections/osac/service/roles/pure_realm/tasks/main.yaml#L731-L739) qualifies the configured server and policy names with the realm name. Its [defaults](https://github.com/osac-project/osac/blob/2b855ff1ed74564e4e016058288466fa9796064e/osac-aap/collections/ansible_collections/osac/service/roles/pure_realm/defaults/main.yaml#L23-L29) produce `<realm>::nfs-server` and `<realm>::nfs-export`. The design assumes onboarding derives the same names using the existing preparation workflow. Confirm with the Pure provider maintainer that this is sufficient to keep both names out of the Secret.
 
 ## Test Plan
 
@@ -245,8 +242,8 @@ Deploy the operator and AAP job templates with a compatible playbook revision be
 ## Provenance
 
 Authored: draft @ design 0.17.0 - 49da173, workspace main @ 789b85485
-Final: revise @ design 0.17.0 - 49da173, workspace main @ 789b85485 (1 behind origin/main)
+Final: revise @ design 0.17.0 - 49da173, workspace main @ 789b85485 (7 behind origin/main)
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"49da173","source_repo":"789b85485","source_repo_branch":"main","commits_behind_main":1,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"49da173","source_repo":"789b85485","source_repo_branch":"main","commits_behind_main":7,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
