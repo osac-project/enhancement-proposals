@@ -52,7 +52,7 @@
 
 ##### Expected Results
 
-- The winning request has one ID across replay and at most one ComputeInstance for that UID after handoff. The other returns `ADOPTION_UNAVAILABLE` or `ALREADY_EXISTS` as visibility permits; it cannot advance another operation. Altered replay returns `INVALID_ARGUMENT`.
+- The winning request keeps the same ID on replay. After handoff, the authorized caller sees exactly one `ComputeInstance` for that VM. The other returns `ADOPTION_UNAVAILABLE` or `ALREADY_EXISTS` as visibility permits; it cannot advance another operation. Altered replay returns `INVALID_ARGUMENT`.
 
 #### TC-REF-02: Already-managed disclosure follows CI visibility
 
@@ -287,7 +287,7 @@
 ##### Steps
 
 1. Attempt direct authorized Volume Delete while its source VM references the disk, with both running and halted guest; inspect the Volume and backend.
-2. Perform the same authorized CI deletion on both VMs. Verify the normal operator and AAP delete flow runs even though the adopted VM has no OSAC provisioning job history. Observe PVC/PV/backend per recorded native policy. If that policy retains an independently provisioned Volume, delete the now-eligible Volume through the normal API and confirm the provider removes it. Compare unrelated fixtures before and after.
+2. Perform the same authorized CI deletion on both VMs. Verify the normal operator and AAP delete flow runs even though the adopted VM has no OSAC provisioning job history. Observe PVC/PV/backend per recorded native policy. If native VM deletion leaves a Volume that can be deleted through OSAC, delete the Volume for both VMs. Verify that the backing disks are kept or removed in the same way. Compare unrelated fixtures before and after.
 
 ##### Expected Results
 

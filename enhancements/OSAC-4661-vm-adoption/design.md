@@ -56,7 +56,7 @@ The Cloud Provider Admin creates a `ComputeInstanceAdoption` and checks its prog
 1. Adoption preserves the VM's identity and location, and keeps the original boot disk and guest data.
 2. Fulfillment prevents duplicate adoption of the same VM or disk, even across tenants.
 3. One OSAC `NetworkAttachment` replaces the source interfaces, regardless of their number.
-4. Tenant traffic follows the selected policies during setup and on first start.
+4. Traffic on the selected OSAC network follows the selected `SecurityGroup`s during setup and on first start.
 5. Fulfillment links the boot `Volume` before making the `ComputeInstance` visible.
 6. Normal management and billing start after handoff.
 7. Retries reuse the same `ComputeInstance`, `Volume`, and `NetworkAttachment`.
@@ -133,7 +133,7 @@ The provider enables existing [quota enforcement](https://github.com/osac-projec
 
 - Use [normal VMaaS networking](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1435-vmaas-networking/design.md#create) for the selected `Subnet` and `SecurityGroup`s. Check that the manager returns the VM's current namespace. Save the original network settings for recovery.
 - If the network settings need to change, stop the VM gracefully if it is running. Apply the new settings and restart it only after network policy is in place. For a running VM, finish normal network setup before handoff. A VM that was already stopped stays stopped with `NetworkReady=False` and finishes setup on its first normal start.
-- A matching `StorageClass` or inventory entry does not qualify a disk. Check its binding and backend identity. Verify its capacity, access mode, and topology, then confirm its reclaim policy. Reject shared disks and disks that OSAC already records. Reject disks being deleted or migrated.
+- A matching `StorageClass` or inventory entry does not qualify a disk. Check its binding and backend identity. Verify its capacity, access mode, and topology. Require the original boot disk to follow the same lifecycle and reclaim policy as an OSAC-created boot disk for the selected `StorageTier`. Reject shared disks and disks that OSAC already records. Reject disks being deleted or migrated.
 - A missing VM or provisioning job record does not trigger provisioning. Adoption does not select or apply a `DiskImage`.
 - Do not allow normal operations to reclaim the boot disk before handoff. The Volume controller must not run a second backend delete afterward.
 
@@ -163,8 +163,8 @@ None.
 ## Provenance
 
 Authored: draft @ design 0.16.0 - 5e62d34, workspace slintes/OSAC-4661 @ 6d1dae702 (405 behind origin/main)
-Final: revise @ design 0.17.0 - 49da173, workspace slintes/OSAC-4661 @ 641925b97
+Final: respond @ design 0.17.0 - 49da173, workspace slintes/OSAC-4661 @ 641925b97
 
-> Context changed between draft and revise.
+> Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"49da173","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"49da173","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
