@@ -24,7 +24,7 @@ Ten cases cover the four requirements and three interfaces. The cases are planne
 | TC-R2-02 | AAP rejects malformed or mismatched input before provider calls | IC-2, IC-3 | Component integration, AAP DEV |
 | TC-R3-01 | Protected input reaches AAP without readback or output exposure | IC-2 | Contract, operator and AAP DEV |
 | TC-R3-02 | Repeated AAP actions materialize stable runtime outputs without the pool | IC-3 | Component integration, AAP DEV |
-| TC-R4-01 | The provisioner uses the expected controller and CSI request shape | IC-3 | Envtest and recording CSI endpoint, operator DEV |
+| TC-R4-01 | The provisioner uses the expected controller and CSI request shape | IC-3 | Envtest, operator DEV |
 | TC-R4-02 | CLaaS tenant can create and mount a PVC | IC-3 | E2E, QE |
 | TC-R4-03 | VMaaS tenant can boot and use an additional disk on Pure | IC-3 | E2E, QE |
 
@@ -70,9 +70,9 @@ Ten cases cover the four requirements and three interfaces. The cases are planne
 | --- | --- | --- |
 | IC-1, IC-2 | critical | automated |
 
-**Steps.** Reconcile with a missing record and repeat with duplicate, wrong-address, wrong-provider, or incomplete records. Correct the record and drive the next reconciliation.
+**Steps.** Reconcile with a missing record and repeat with duplicate, wrong-address, wrong-provider, or incomplete records. Include a record that specifies a different realm from the existing runtime record. Correct only the SecretsService response and let the controller's status-poll requeue fire, with the catalog and Kubernetes inputs held unchanged.
 
-**Expected.** While the record is invalid, tenant readiness reports a safe preparation error and the recording AAP client sees zero launches for the affected dispatch. After correction, the next eligible reconciliation launches with the selected tenant/backend and a safe payload. The status and error output omit the test token.
+**Expected.** While the record is invalid, tenant readiness reports a safe preparation error, the affected dispatch has zero AAP launches, and the reconcile result schedules the configured status-poll retry. An existing runtime record keeps its original realm. After correction, the retry launches with the selected tenant/backend and a safe payload. The status and error output omit the test token.
 
 #### TC-R2-02 — AAP rejects malformed or mismatched input before provider calls
 
@@ -92,9 +92,9 @@ Ten cases cover the four requirements and three interfaces. The cases are planne
 | --- | --- | --- |
 | IC-2 | critical | manual |
 
-**Steps.** Run both actual storage job templates with a synthetic sentinel token through each enabled launch path. Exercise a successful launch, a rejected launch, and permitted relaunch behavior. Retrieve job details, events, output, and artifacts as principals that can inspect those resources. Record AAP release, template revision, and caller role. Use a protected test task that confirms the token reaches the authorized action without printing it.
+**Steps.** Run both actual storage job templates with a synthetic sentinel token through each enabled launch path. Exercise successful and rejected launches and try to execute or relaunch with different tenant, backend, or endpoint inputs as an ordinary caller. Test a template with a valid password survey paired with an older incompatible playbook. Inspect job details, events, output, and artifacts as principals that can read those resources. Record the AAP release, template and playbook revisions, and caller roles. Use a protected test task that confirms the token reaches the authorized action without printing it.
 
-**Expected.** The job consumes the protected token. The exact sentinel is absent from job and relaunch responses, output, events, artifacts, and operator errors or status. A missing or incompatible protected field blocks execution before provider access. Cover the supported maximum launch size and confirm the serialized token object stays protected.
+**Expected.** An authorized job consumes the protected token. The exact sentinel is absent from job and relaunch responses, output, events, artifacts, and operator errors or status. Unauthorized launches and reassignment attempts produce no provider calls. A missing protected field or an incompatible playbook blocks launch before the token is sent. Test the supported maximum launch size and confirm the serialized token object stays protected.
 
 #### TC-R3-02 — Repeated AAP actions materialize stable runtime outputs without the pool
 
@@ -104,7 +104,7 @@ Ten cases cover the four requirements and three interfaces. The cases are planne
 
 **Steps.** Run setup and class creation for two tenants with different assignments and two tiers sharing one backend. Set the management address on the backend and supply `storage_tenant`, `credentials.token`, and `endpoints.data` in the preparation record. Use the default realm naming convention and omit `options`, realm pool and claim Leases. Repeat the actions.
 
-**Expected.** Each tenant has only its own runtime controller configuration and named StorageClasses. A protected assertion confirms that the mounted token, realm, catalog management address, and NFS endpoint match the inputs. The routing output contains the controller endpoint and the realm-qualified `nfs-server` and `nfs-export` names. Replay creates no duplicate resources. Output and status omit credential values.
+**Expected.** Each tenant has only its own runtime controller configuration and named StorageClasses. A protected assertion confirms that the mounted token, realm, catalog management address, and NFS endpoint match the inputs. The routing output contains the controller endpoint and the realm-qualified `nfs-server` and `nfs-export` names. Replay creates no duplicate resources. CLaaS creates no copy of the realm token in a tenant namespace. Output and status omit credential values.
 
 ### R4 — Existing service and CSI behavior
 
@@ -126,7 +126,7 @@ Ten cases cover the four requirements and three interfaces. The cases are planne
 
 **Steps.** Prepare a tenant/backend assignment and onboard a Pure NFS cluster tier. Create and mount a PVC, write and read a test file, then delete the PVC.
 
-**Expected.** The assigned StorageClass appears, the PVC binds, the read returns the written bytes, and cleanup runs against that tenant's realm. A second tenant cannot consume the first tenant's controller credential or NFS allocation.
+**Expected.** The assigned StorageClass appears, the PVC binds, the read returns the written bytes, and cleanup runs against that tenant's realm. Tenant admins and workload identities cannot read the platform controller credential, including for their own tenant. A second tenant cannot consume the first tenant's NFS allocation.
 
 #### TC-R4-03 — VMaaS tenant can boot and use an additional disk on Pure
 
@@ -146,6 +146,6 @@ Ten cases cover the four requirements and three interfaces. The cases are planne
 | TC-R1-02, TC-R2-01, TC-R4-01 | From `osac-operator/`, use `make test`. Extend the resolver/controller suite and the Pure vendor provisioner tests from #2957. | Controlled SecretsService and AAP for unit/Envtest cases, real Envtest API and etcd where applicable, recording CSI endpoint for request shape. No deployed AAP or Portworx. |
 | TC-R2-02, TC-R3-02 | From `osac-aap/`, use `STORAGE_TESTS_ENABLED=true make test` after the provider PRs land. Extend `pure_storage_setup`, `pure_storage_ensure_sc`, and `pure_storage_multi_tenant`. | Real Ansible and Kind Kubernetes APIs, mock FlashBlade. Any substitute controller does not establish Portworx readiness or deployed job input protection. |
 | TC-R3-01 | Deployed AAP contract run is required. No qualifying automated runner is identified. Confirm the AAP environment and launch paths under design OQ-1. | Real AAP and execution environment, synthetic token, controlled provider behavior. |
-| TC-R4-02, TC-R4-03 | Follow the deployed `tests/e2e/storage` harness. Select an environment with Pure FlashBlade, deployed AAP, and service infrastructure for both flows. The case selection and runner command remain open. | Real FlashBlade and vendor CSI, deployed OSAC stack, cluster or VM workload I/O. |
+| TC-R4-02, TC-R4-03 | Proposed QE cases. For cluster storage use `tests/e2e/storage/test_caas_cluster_storage.py` as the setup and cleanup reference. For VM disks use the deployed `tests/e2e/vmaas/` suite and its guest fixtures. Run the selected cases from the monorepo root after providing a Pure-backed environment with the matching templates, tier, and guest access. The final test selection and environment owner are open. | Real FlashBlade and vendor CSI, deployed OSAC stack, cluster or VM workload I/O. Existing storage setup cases do not establish mount or guest I/O coverage. |
 
 The Pure component suites depend on the provider PRs. The team must also decide whether existing pool-backed tenants need a cutover test under OQ-3. If so, prove a tenant's already provisioned volume still routes to its original controller using the matching administrator-supplied assignment. Review the admin documentation with the proposal.

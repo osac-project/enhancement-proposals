@@ -127,7 +127,7 @@ Red Hat documents encryption and API protection for password survey fields. The 
 
 #### Pure runtime outputs and CSI
 
-Preserve the mounted `pure.json` contract for the per-tenant Portworx controller. Its `FlashBlades` entry uses the existing `MgmtEndPoint`, `NFSEndPoint`, `APIToken`, and `Realm` fields. The StorageClass path retains runtime credential outputs required by its target and obtains the credential from the protected job input. Keep class parameters and service-specific routing from [PR #1531](https://github.com/osac-project/osac/pull/1531) and [PR #2957](https://github.com/osac-project/osac/pull/2957).
+Preserve the mounted `pure.json` contract for the per-tenant Portworx controller. Its `FlashBlades` entry uses the existing `MgmtEndPoint`, `NFSEndPoint`, `APIToken`, and `Realm` fields. Keep tokens in platform-controlled runtime Secrets. The CLaaS StorageClass path has empty CSI Secret references and does not need a copy of the token in a tenant namespace. Confirm any additional service-specific credential consumer uses platform-controlled storage before retaining its runtime Secret. Keep class parameters and service-specific routing from [PR #1531](https://github.com/osac-project/osac/pull/1531) and [PR #2957](https://github.com/osac-project/osac/pull/2957).
 
 Preserve the hub runtime record identity and labels expected by tenant storage reconciliation and `PureVendorProvisioner`. It supplies `realm_name`, `nfs_server`, `nfs_policy`, `csi_controller_endpoint`, and `tenant_uid_hash`. The provisioner continues to send the existing CSI NFS parameters and vendor volume ID to the intended controller, with empty CSI Secrets maps. Keep credential material in the protected startup and service-specific runtime Secrets. The hub routing record can omit credential fields once the StorageClass action and other consumers have been moved to the validated assignment input. The provider role does not need a checkout record, shared realm pool, or claim Lease in the SecretsService flow.
 
@@ -151,14 +151,15 @@ Authorize assignment creation and correction through the existing protected syst
 
 | Failure | Behavior |
 | --- | --- |
-| Missing, ambiguous, malformed or mismatched record | Report preparation unavailable before launch. Retry from the selected catalog backend on reconciliation after the admin corrects the record. |
+| Missing, ambiguous, malformed or mismatched record | Report preparation unavailable before launch and requeue at the existing `StorageReconciler.StatusPollInterval`. Re-read the record on retry so a correction in SecretsService alone resumes provisioning. |
 | AAP input missing or inconsistent | Stop the affected Pure action before FlashBlade requests. Report the failed validation without values. |
+| Assignment specifies a different realm than the existing backend runtime record | Preserve the runtime resources and block the affected operation. Report the mismatch so the admin can restore the original assignment. |
 | Controller setup, class writes, or FlashBlade operation fails | Use the provider's existing retry and ownership checks. The next run reconciles the same assignment and owned resources. Preserve working resources belonging to another tenant. |
 | Runtime record missing or invalid | The provisioner surfaces the routing failure before dialing the vendor controller. |
 
 ### RBAC / Tenancy
 
-The existing Cloud Provider Admin can manage authorized preparation records. The operator's existing SecretsService identity resolves the selected assignment. Tenant identities cannot retrieve system preparation records or the mounted controller credential. Keep existing tenant/backend attribution on runtime records and StorageClasses. AAP may write runtime resources in the same targets as the provider baseline.
+The existing Cloud Provider Admin can manage authorized preparation records. The operator's existing SecretsService identity resolves the selected assignment. Tenant users, tenant admins, and workload identities cannot retrieve system preparation records or platform runtime credentials. Keep existing tenant/backend attribution on runtime records and StorageClasses. The admin assigns each FlashBlade realm to one consuming OSAC tenant. See OQ-3 for how this is verified at cutover.
 
 ### Observability and Monitoring
 
@@ -188,7 +189,7 @@ The admin prepares an explicit record before onboarding can succeed. The protect
 **Owner:** Operator and AAP maintainers.
 **Impact:** Determines launch serialization and template configuration.
 
-Verify that a top-level password survey input works for both storage jobs and every enabled trigger that invokes the Pure role. Verify which callers can retrieve or relaunch the job and the maximum answer size. A failed protection check requires choosing and validating another protected mechanism before implementation is accepted.
+Verify that a top-level password survey input works for both storage jobs and every enabled trigger that invokes the Pure role. Limit token-bearing launches to trusted operator identities. Verify who can execute or retrieve those jobs. Require relaunch to use the current authorized assignment or fail before provider access, including after a change of tenant, backend, endpoint, or credential. Check the maximum answer size and identify a template-to-playbook compatibility signal that the operator can verify before sending a token. A failed protection check requires choosing and validating another protected mechanism before implementation is accepted.
 
 ### OQ-2 — NFS resource naming
 
@@ -202,7 +203,7 @@ The [realm preparation role](https://github.com/osac-project/osac/blob/2b855ff1e
 **Owner:** Storage team and Pure provider maintainers.
 **Impact:** Determines migration and coordinated rollout steps.
 
-Identify any environments with existing pool-backed tenants. Agree how admins prepare the matching tenant/backend records and validate the correspondence before the new onboarding flow is enabled. Preserve the existing tenant's realm and controller identity through the transition.
+Identify any environments with existing pool-backed tenants. Agree how admins prepare matching tenant/backend records and validate that each realm belongs to one tenant before enabling the new flow. Confirm whether the existing provider controls enforce this exclusivity after cutover or what additional validation is needed. Preserve the existing tenant's realm and controller identity through the transition.
 
 ## Test Plan
 
@@ -258,4 +259,4 @@ Final: revise @ design 0.17.0 - 49da173, workspace main @ 789b85485 (1 behind or
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"49da173","source_repo":"789b85485","source_repo_branch":"main","commits_behind_main":1,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"49da173","source_repo":"789b85485","source_repo_branch":"main","commits_behind_main":1,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
