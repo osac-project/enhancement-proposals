@@ -203,7 +203,7 @@ The [realm preparation role](https://github.com/osac-project/osac/blob/2b855ff1e
 **Owner:** Storage team and Pure provider maintainers.
 **Impact:** Determines migration and coordinated rollout steps.
 
-Identify any environments with existing pool-backed tenants. Agree how admins prepare matching tenant/backend records and validate that each realm belongs to one tenant before enabling the new flow. Confirm whether the existing provider controls enforce this exclusivity after cutover or what additional validation is needed. Preserve the existing tenant's realm and controller identity through the transition.
+Identify any environments with existing pool-backed tenants. Agree how admins prepare matching tenant/backend records and validate that each realm belongs to one tenant before enabling the new flow. Confirm whether the existing provider controls enforce this exclusivity after cutover or what additional validation is needed. Inventory any tenant-namespace token copies and verify their consumers before removing unused copies. Preserve the existing tenant's realm and controller identity through the transition.
 
 ## Test Plan
 
