@@ -13,7 +13,7 @@ see-also:
 
 # Adopt an existing OpenShift Virtualization VM
 
-OSAC 0.6 adds `ComputeInstanceAdoption` to Virtual Machines as a Service (VMaaS). It tracks adoption of one OpenShift Virtualization virtual machine (VM) with a single persistent boot disk. The operator reuses normal VM networking and skips initial provisioning. Fulfillment registers the existing boot disk as a `Volume` and hands the VM off to normal management.
+OSAC 0.6 adds `ComputeInstanceAdoption` to Virtual Machines as a Service (VMaaS). It tracks adoption of one OpenShift Virtualization virtual machine (VM) whose only persistent disk is its boot disk. The operator reuses normal VM networking and skips initial provisioning. Fulfillment registers the existing boot disk as a `Volume` and hands the VM off to normal management.
 
 ## High-Level Design
 
@@ -167,4 +167,4 @@ Final: respond @ design 0.17.0 - 49da173, workspace slintes/OSAC-4661 @ 641925b9
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"49da173","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"49da173","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

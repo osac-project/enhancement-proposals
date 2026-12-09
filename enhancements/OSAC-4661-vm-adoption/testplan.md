@@ -4,7 +4,7 @@
 
 - **Feature:** OSAC-4661 — Adopt an existing OpenShift Virtualization VM in place.
 - **Baseline:** This plan tests the adoption behavior described in the [design](design.md) and [PRD](prd.md). The test headings group unnumbered PRD clauses.
-- **Total test cases:** 49 scenarios (18 TC IDs; parameter rows count individually).
+- **Total test cases:** 50 scenarios (18 TC IDs; parameter rows count individually).
 - **Requirements with planned cases:** 7 of 8. DOC is documentation-only.
 - **Interface changes with planned cases:** 4 of 4. Planned coverage is not executed evidence. No adoption suite or qualifying deployment has been demonstrated.
 
@@ -220,6 +220,7 @@
 | One invalid fact | Expected result |
 |---|---|
 | VM UID at the supplied name differs from requester UID | `SOURCE_IDENTITY_CHANGED`; never prepares or writes to the replacement. |
+| The VM has a second persistent disk | `FAILED_PRECONDITION`. No changes to the VM or its disks. |
 | Boot mapping ends at an inventory-only Volume record | `FAILED_PRECONDITION` for unsupported storage; do not take over a disk already recorded by OSAC. |
 | Request omits `StorageTier` | `INVALID_ARGUMENT`; no claim or source mutation. |
 | Selected tier resolves to no `StorageClass` on the target | `FAILED_PRECONDITION`; report the missing mapping without selecting a default. |
@@ -409,12 +410,12 @@ All paths and commands below are from the repository root unless the row says ot
 
 | Metric | Count |
 |---|---|
-| Total test cases | 49 |
-| Critical | 44 |
+| Total test cases | 50 |
+| Critical | 45 |
 | High | 5 |
 | Medium | 0 |
 | Low | 0 |
-| Automated | 48 |
+| Automated | 49 |
 | Manual | 1 |
 | Requirements with test cases | 7 / 8 |
 | Interface changes with test cases | 4 / 4 |
