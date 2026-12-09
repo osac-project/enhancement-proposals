@@ -771,11 +771,11 @@ Only authorized Cloud Provider Admins may request VM adoption. Authorized Tenant
 - Required tenant and VM identity remain mandatory. Mention identity options, but leave the identification mechanism to design.
 - Full existing-Volume support is a pilot eligibility prerequisite only when already provided by existing OSAC storage capabilities; changing storage features to provide it is outside this MVP.
 
-## Proposed follow-up to PRD #506
+## Updates to the PRD from #506
 
-The [merged PRD](https://github.com/osac-project/enhancement-proposals/pull/506) and the decisions above remain unchanged until the follow-up is approved.
+This table compares requirements from [PR #506](https://github.com/osac-project/enhancement-proposals/pull/506) with the accompanying PRD. Earlier decisions remain above for reference.
 
-| Merged requirement | Proposed update |
+| Requirement from #506 | Updated requirement |
 |---|---|
 | R13.Q1: The requester needs OpenShift read access. | Keep adoption limited to authorized Cloud Provider Admins. Use OSAC's installed OpenShift access instead of the requester's. |
 | D16: The existing owner remains responsible until adoption succeeds and ownership is explicitly handed over. | Submission by the authorized Cloud Provider Admin authorizes OSAC to take over on success. No separate agreement from the existing owner is required. The existing owner remains responsible until adoption succeeds. |
