@@ -12,7 +12,7 @@ Should the provider configure automatic VM ExternalIPs and separately reserved E
 
 #### Answer
 
-The Feature owner chose one ExternalIP DNS setting per tenant. The Cloud Provider Admin enables naming and selects the publication zone. OSAC manages the records. Tenant Users can choose a reservation’s resource name and read its assigned DNS name.
+The Feature owner chose one ExternalIP DNS setting per tenant. Multiple tenants can select the same registered domain. The Cloud Provider Admin enables naming and selects the publication zone. OSAC manages the records. Tenant Users can choose a reservation’s resource name and read its assigned DNS name.
 
 #### Impact
 
@@ -30,11 +30,11 @@ What can a tenant rely on when creating a VM named `build-07` with automatic ext
 
 #### Answer
 
-The requester chooses the OSAC name of the VM or standalone bare-metal instance at creation. For automatic external access, OSAC uses that name as the default first label of the allocation’s DNS name. For a reservation named `payments`, the readable part of the allocation’s DNS name comes from `payments`. In both cases OSAC derives a fully qualified domain name (FQDN) under the provider’s chosen suffix. Users and automation can read that name and its publication status. [OSAC resource naming decision](https://github.com/osac-project/enhancement-proposals/blob/070381694e7f83ac2deeb95ac06884783277ae9f/enhancements/OSAC-1061-resource-names/design.md#proposal)
+For all three paths, the first label is the exact resource name of the ExternalIP. A reservation named `payments` uses `payments`. A VM or standalone bare-metal instance with automatic access uses its system-created `auto-eip-<full-workload-uuid>` ExternalIP name. Users can read the complete FQDN and copy it from the allocation or attached workload.
 
 #### Impact
 
-For both allocation modes, the same eligible resource name in different tenants or projects produces distinct FQDNs, including in nested projects such as `engineering/dev` and `finance/dev`. The provider may serve these names from a shared zone or use separate zones. Design determines the name format and documents how OSAC shortens a valid instance or reservation name that exceeds the integration’s label limit. The resource keeps its original name. Choosing a separate DNS label would be a different feature. [User]
+Independent reservations can reuse a name across tenants or full project paths. Their stable project tokens distinguish them even when the tenants select the same registered domain. A tenant can use its reservation before attachment and keep it across consumer changes, including a supported NAT gateway. A valid name over 48 characters keeps its resource identity and IPv4 and reports `DNSLabelTooLong` without an FQDN.
 
 #### Decision (D2)
 
@@ -42,9 +42,9 @@ By default, the part OSAC generates to distinguish tenants and projects does not
 
 In 0.6, OSAC reserves `a-`, `aaaa-`, `cname-`, `ns-` and `external-dns-` at the start of the generated readable label. The first four avoid ambiguous ownership metadata in the evaluated publisher. The fifth keeps addresses out of its ownership TXT namespace. This applies equally to existing and new independent reservations and automatic VM and standalone bare-metal allocations. With naming enabled, a matching allocation has no FQDN or publication request. Its DNS status identifies the reserved prefix. Its resource name, IPv4 and attachment lifecycle remain available. This replaces arbitration over shared ownership TXT names between differently named allocations. [Design and registry evidence](design.md#implementation-detailsnotesconstraints)
 
-Each time the provider turns naming on, OSAC considers eligible ExternalIPs with an assigned IPv4 in creation order, oldest first. The lowest immutable allocation ID breaks an exact timestamp tie. The first eligible allocation can claim the free FQDN. While naming stays on, an older allocation that obtains its IPv4 later cannot displace a holder. A competing allocation shows the proposed FQDN, keeps its IPv4 and retries when the FQDN becomes free.
+When naming is enabled, consider all eligible allocations with an assigned IPv4. A same-named VM and independent reservation can each publish because they have distinct ExternalIP names. If OSAC detects actual overlap with an existing claim, endpoint grant or a former writer, the reservation shows its proposed FQDN and `NameConflict`, retains its IPv4 and retries when the name becomes available.
 
-Once disablement completes, the tenant holds no names. Re-enabling starts a fresh selection, so a previous holder has no priority. A suffix change uses the new domain as described in D4. The December 1, 2026 decision supersedes the November 30 decision to give conflicting allocations distinct names. [User]
+Completed disablement releases the claims. Re-enable evaluates the currently eligible allocations under the selected suffix. The December 9 decision supersedes the former workload-name derivation, automatic shortening and age-based selection between a workload and a same-named reservation. A suffix change follows D4. [User]
 
 ---
 
@@ -58,7 +58,7 @@ Both names must coexist. The ExternalIP name resolves to the allocation’s IPv4
 
 #### Impact
 
-For example, `build-07.r7q.access.corp.example` and `build-07.r7q.vm.corp.example` share the corporate suffix `corp.example` and identify different addresses. The illustrative `r7q` does not disclose a tenant or project name. The provider may also use separate zones. The internal VM naming feature owns the internal name format, its relationship to the guest hostname, publication, and guest resolver settings. [Internal VM naming Feature](https://redhat.atlassian.net/browse/OSAC-8255)
+For example, a reservation’s `build-07.k4m7s.access.corp.example` and an illustrative internal name `build-07.vm.corp.example` share the corporate suffix `corp.example` and identify different addresses. The ExternalIP project token `k4m7s` hides the tenant and project names. The provider may also use separate zones. The internal VM naming feature owns the internal name format, its relationship to the guest hostname, publication, and guest resolver settings. [Internal VM naming Feature](https://redhat.atlassian.net/browse/OSAC-8255)
 
 #### Decision (D3)
 
@@ -86,7 +86,7 @@ Release triggers deletion of the allocation’s record. OSAC retains unfinished 
 
 For 0.6, the feature accepts the risk that traffic using the retired name can reach the next holder, including a different tenant, while authoritative DNS cleanup is pending or a resolver still has a cached answer. During a DNS outage, even a fresh query can return the retired address until authoritative cleanup succeeds. After that, resolvers can still serve a cached answer until it expires. Operator guidance will explain both windows and show infrastructure admins where to find pending cleanup. [User]
 
-Disabling naming withdraws only that tenant’s managed ExternalIP names. Its IP reservations and attachments survive. OSAC releases the name claims once it confirms that the publication sources have been withdrawn. Authoritative DNS cleanup can continue afterward. Re-enabling applies D2 to all eligible allocations, including those acquired while naming was off. Under the same suffix, an uncontested reservation gets the same FQDN. A contested name can go to a different reservation if the eligible allocations changed. [User]
+Disabling naming withdraws only that tenant’s managed ExternalIP names. Its IP reservations and attachments survive. OSAC releases the name claims once it confirms that the publication sources have been withdrawn. Authoritative DNS cleanup can continue afterward. Re-enabling applies D2 to all eligible allocations, including those acquired while naming was off. Under the same suffix, an uncontested reservation gets the same FQDN. A protected name continues to report a conflict until its blocker clears. [User]
 
 Changing a tenant’s zone or suffix preserves its allocations and attachments, including when both suffixes use the same zone. OSAC publishes names for eligible allocations under the ownership and conflict rules in D2 and removes the obsolete records it owns. Lookups may be interrupted. If DNS access fails, unfinished cleanup remains visible and OSAC retries when access returns. OSAC rejects changes to its DNS settings that would discard its only way to clean up records it still owns. The December 1 scope decision supersedes the November 30 requirement to change domains while naming stays enabled. Design determines the admin workflow and the order of publication and cleanup. A planned move with both zones available is sufficient for 0.6 qualification. [Review discussion](https://github.com/osac-project/enhancement-proposals/pull/572#discussion_r4757048974) · [Earlier cleanup safeguard](https://github.com/osac-project/enhancement-proposals/blob/6dd6656a44fd49bc5e9d778435cccb3ebe7216f4/enhancements/OSAC-6156-common-dns/clarifications.md#decision-d10) [User]
 
