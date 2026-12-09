@@ -2,7 +2,7 @@
 
 ## Overview
 
-This plan covers [OSAC-8683](https://redhat.atlassian.net/browse/OSAC-8683) and the interface changes in [the design](design.md). The PRD uses unnumbered requirements. The IDs below identify the four requirements changed by this revision.
+This plan covers [OSAC-8683](https://redhat.atlassian.net/browse/OSAC-8683) and the interface changes in the [transition design](secretsservice-transition/design.md). The PRD uses unnumbered requirements. The IDs below identify the four requirements changed by this revision.
 
 | Requirement | Observable behavior |
 | --- | --- |
@@ -148,4 +148,4 @@ Ten cases cover the four requirements and three interfaces. The cases are planne
 | TC-R3-01 | Deployed AAP contract run is required. No qualifying automated runner is identified. Confirm the AAP environment and launch paths under design OQ-1. | Real AAP and execution environment, synthetic token, controlled provider behavior. |
 | TC-R4-02, TC-R4-03 | Proposed QE cases. For cluster storage use `tests/e2e/storage/test_caas_cluster_storage.py` as the setup and cleanup reference. For VM disks use the deployed `tests/e2e/vmaas/` suite and its guest fixtures. Run the selected cases from the monorepo root after providing a Pure-backed environment with the matching templates, tier, and guest access. The final test selection and environment owner are open. | Real FlashBlade and vendor CSI, deployed OSAC stack, cluster or VM workload I/O. Existing storage setup cases do not establish mount or guest I/O coverage. |
 
-The Pure component suites depend on the provider PRs. The team must also decide whether existing pool-backed tenants need a cutover test under OQ-3. If so, prove a tenant's already provisioned volume still routes to its original controller using the matching administrator-supplied assignment. Review the admin documentation with the proposal.
+The Pure component suites depend on the provider PRs. Use fresh tenant onboarding fixtures for the transition. Review the admin documentation with the proposal.
