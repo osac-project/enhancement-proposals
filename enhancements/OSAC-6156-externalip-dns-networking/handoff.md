@@ -129,7 +129,7 @@ These identifiers are local to the handoff. H-01 through H-04 correspond to the 
 
 ### H-01 · Inspect a detached reservation
 
-On the reservation form, put “For managed DNS, choose a name of 48 characters or fewer” beside the name field before submission. Keep it visible with tenant naming on or off. A valid longer resource name still permits **Create**.
+Beside the reservation name, show “For managed DNS, use up to 48 characters. Avoid names starting with `a-`, `aaaa-`, `cname-`, `ns-` or `external-dns-`.” Show this guidance with naming on or off. A valid resource name still permits **Create**. If it does not qualify for DNS, its IPv4 remains usable.
 
 **Given** a tenant has a detached reservation with an assigned name, **when** the user finds it in table or card view and opens it, **then** the full FQDN, DNS publication, IPv4, allocation state and detached attachment can be distinguished and the details heading receives focus.
 
@@ -157,7 +157,7 @@ On the reservation form, put “For managed DNS, choose a name of 48 characters 
 
 ### H-05 · Follow the allocation’s name
 
-**Given** a tenant reserves `payments` and creates a VM or standalone bare-metal instance named `payments` with automatic access in the same project, **when** the tenant inspects either allocation or its attached workload, **then** the complete FQDN returned by the API is selectable and copyable. The manual label is `payments` and the automatic label is its exact 45-character ExternalIP name. Detaching or reattaching the manual reservation preserves its name.
+**Given** a tenant reserves `payments` and creates a VM or standalone bare-metal instance named `payments` with automatic access in the same project, **when** the tenant inspects either allocation or its attached workload, **then** the complete FQDN returned by the API is selectable and copyable. The manual label is `payments` and the automatic label is its exact 45-character ExternalIP name. Detaching or reattaching the manual reservation preserves its name. On automatic external access, explain that recreating the instance gives it a new ExternalIP DNS name. Use an independent reservation to keep the same name across workload replacements.
 
 **Trace** · D1–D3, IC-3
 
@@ -282,4 +282,4 @@ Final: revise @ ux-design 0.5.0 - 88d2544, workspace main @ a0d2ed385
 
 > Context changed between handoff and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
