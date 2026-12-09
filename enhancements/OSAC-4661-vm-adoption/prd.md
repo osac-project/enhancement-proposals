@@ -14,7 +14,7 @@ OSAC VMaaS lets tenants provision and manage new VMs, but does not provide a sup
 
 ## In Scope
 
-- VMaaS in OSAC 0.6: adopt one existing OpenShift Virtualization VM with one persistent boot disk. The VM must already be in the selected Subnet's namespace, regardless of how it was created. [Clarify: R8.Q1] [Clarify: R10.Q1] [User]
+- VMaaS in OSAC 0.6: adopt one existing OpenShift Virtualization VM whose only persistent disk is its boot disk. The VM must already be in the selected Subnet's namespace, regardless of how it was created. [Clarify: R8.Q1] [Clarify: R10.Q1] [User]
 - Only Cloud Provider Admins authorized for the target tenant and project may request adoption. OSAC uses its installed OpenShift access. The requester supplies no OpenShift credentials and needs no personal OpenShift permissions. [Clarify: R13.Q1] [User]
 - One OSAC network attachment replaces the source settings in place. The number of source interfaces does not limit eligibility. Storage changes are limited to managing the original boot disk as a full OSAC Volume in the supported configuration. [User]
 - Use existing quota and accounting rules. Document adoption eligibility, the CLI/API workflow, and recovery. [Clarify: R2.Q4] [Clarify: R3.Q1]
@@ -50,7 +50,7 @@ Bringing existing clusters under OSAC management and automatic source-label mapp
 ## Assumptions
 
 - Cloud Provider Admins authorized for the target tenant and project are trusted to authorize adoption, including later management and deletion under normal tenant permissions. [Clarify: R13.Q1] [User]
-- The existing owner is responsible until adoption succeeds and OSAC takes over. If adoption fails, OSAC must not delete the original VM or disk. Both remain with that owner. [Clarify: R5.Q1] [Clarify: R5.Q4]
+- The authorized Cloud Provider Admin's submission authorizes OSAC to take over the VM and its data when adoption succeeds. No separate agreement from the existing owner is required. The existing owner remains responsible until adoption succeeds. If adoption fails, OSAC must not delete the original VM or disk. Both remain with that owner. [Clarify: R5.Q1] [Clarify: R5.Q4] [User]
 - After adoption succeeds, the VM is managed only through OSAC. Users and other management tools must not change it outside OSAC; OSAC cannot prevent such changes. [Clarify: R7.Q4] [Clarify: R12.Q1]
 - The tenant is not deleted during the MVP. This assumption does not waive tenant isolation or existing data-safety protections. [Clarify: R9.Q4]
 
@@ -64,8 +64,8 @@ Bringing existing clusters under OSAC management and automatic source-label mapp
 ## Provenance
 
 Authored: draft @ prd 0.11.5 - cd88680, workspace slintes/OSAC-4661 @ 6d1dae702 (86 behind origin/main)
-Final: revise @ prd 0.13.0 - 49da173, workspace slintes/OSAC-4661 @ 641925b97
+Final: respond @ prd 0.13.0 - 49da173, workspace slintes/OSAC-4661 @ 641925b97
 
-> Context changed between draft and revise.
+> Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"49da173","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","revise","manual-edit","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"49da173","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","revise","manual-edit","revise","revise","revise","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->

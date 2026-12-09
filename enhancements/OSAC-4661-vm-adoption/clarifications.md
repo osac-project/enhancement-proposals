@@ -778,6 +778,7 @@ The [merged PRD](https://github.com/osac-project/enhancement-proposals/pull/506)
 | Merged requirement | Proposed update |
 |---|---|
 | R13.Q1: The requester needs OpenShift read access. | Keep adoption limited to authorized Cloud Provider Admins. Use OSAC's installed OpenShift access instead of the requester's. |
+| D16: The existing owner remains responsible until adoption succeeds and ownership is explicitly handed over. | Submission by the authorized Cloud Provider Admin authorizes OSAC to take over on success. No separate agreement from the existing owner is required. The existing owner remains responsible until adoption succeeds. |
 | D28: Obtain approval before a required stop. | Adoption starts on submission, with no separate notice or approval. Any required stop is graceful. A stopped VM stays stopped. |
 | Preserve the source network attachment and require one source interface. | Replace the source settings with one OSAC network attachment. The number of source interfaces does not affect eligibility. Use normal first-start setup for a stopped VM. |
 | D34/D35: Do not change storage features. | Allow only the changes needed to manage the original boot disk as a full OSAC Volume. No copy, replacement, or general disk import. |
