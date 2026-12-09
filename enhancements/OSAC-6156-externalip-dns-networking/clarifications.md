@@ -34,7 +34,7 @@ For all three paths, the first label is the exact resource name of the ExternalI
 
 #### Impact
 
-Independent reservations can reuse a name across tenants or full project paths. Their stable project tokens distinguish them even when the tenants select the same registered domain. A tenant can use its reservation before attachment and keep it across consumer changes, including a supported NAT gateway. A valid name over 48 characters keeps its resource identity and IPv4 and reports `DNSLabelTooLong` without an FQDN.
+Independent reservations can reuse a name across tenants or full project paths. Their stable project tokens distinguish them even when the tenants select the same registered domain. A tenant can use its reservation before attachment and keep it across consumer changes, including a supported NAT gateway. A valid name over 48 characters keeps its resource identity and IPv4 and reports `DNSLabelTooLong` without an FQDN. A deleted Project’s token stays retired for the life of the deployment.
 
 #### Decision (D2)
 
@@ -42,7 +42,7 @@ By default, the part OSAC generates to distinguish tenants and projects does not
 
 In 0.6, OSAC reserves `a-`, `aaaa-`, `cname-`, `ns-` and `external-dns-` at the start of the generated readable label. The first four avoid ambiguous ownership metadata in the evaluated publisher. The fifth keeps addresses out of its ownership TXT namespace. This applies equally to existing and new independent reservations and automatic VM and standalone bare-metal allocations. With naming enabled, a matching allocation has no FQDN or publication request. Its DNS status identifies the reserved prefix. Its resource name, IPv4 and attachment lifecycle remain available. This replaces arbitration over shared ownership TXT names between differently named allocations. [Design and registry evidence](design.md#implementation-detailsnotesconstraints)
 
-When naming is enabled, consider all eligible allocations with an assigned IPv4. A same-named VM and independent reservation can each publish because they have distinct ExternalIP names. If OSAC detects actual overlap with an existing claim, endpoint grant or a former writer, the reservation shows its proposed FQDN and `NameConflict`, retains its IPv4 and retries when the name becomes available.
+When naming is enabled, consider all eligible allocations with an assigned IPv4. A same-named VM and independent reservation can each publish because they have distinct ExternalIP names. If OSAC detects actual overlap with an existing allocation claim or a former ExternalIP writer, the reservation shows its proposed FQDN and `NameConflict`, retains its IPv4 and retries when the name becomes available.
 
 Completed disablement releases the claims. Re-enable evaluates the currently eligible allocations under the selected suffix. The December 9 decision supersedes the former workload-name derivation, automatic shortening and age-based selection between a workload and a same-named reservation. A suffix change follows D4. [User]
 
@@ -63,6 +63,8 @@ For example, a reservation’s `build-07.k4m7s.access.corp.example` and an illus
 #### Decision (D3)
 
 The 0.6 ExternalIP naming design leaves room for a distinct internal VM name under the same suffix. ExternalIP publication and cleanup preserve records owned by others. The internal VM naming Feature owns the reciprocal acceptance check. With the external allocation and its DNS configuration unchanged, enabling, disabling, or cleaning up internal VM DNS preserves the published ExternalIP FQDN, its IPv4 answer, and the networks from which it can be resolved. [OSAC-8255](https://redhat.atlassian.net/browse/OSAC-8255)
+
+For 0.6, independent CaaS and ExternalIP writers may share the authoritative zone and view only with verified, provider-enforced disjoint write subtrees. OSAC rejects overlapping managed configuration. Existing CaaS publication and confirmed endpoint cleanup continue independently. An ExternalIP-only site needs no CaaS DNS driver. [December 9 scope decision](design.md#coexistence-with-caas)
 
 ## Round 2 — What must users and administrators be able to observe?
 
