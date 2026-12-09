@@ -134,9 +134,9 @@ Ten cases cover the four requirements and three interfaces. The cases are planne
 | --- | --- | --- |
 | IC-3 | critical | manual |
 
-**Steps.** Prepare a tenant/backend assignment and select Pure NFS tiers for a VM's boot and additional disks. Start the VM and write and read a test file on the additional disk.
+**Steps.** Prepare a tenant/backend assignment and select Pure NFS tiers for a VM's boot and additional disks. Start the VM and write and read a test file on the additional disk. Attempt to read the referenced CSI Secret using the tenant admin and workload identities.
 
-**Expected.** The VM boots, each disk uses its tenant-resolved Pure StorageClass, and the read returns the written bytes from the additional disk.
+**Expected.** The VM boots, each disk uses its tenant-resolved Pure StorageClass, and the read returns the written bytes from the additional disk. The CSI Secret is available to the authorized runtime and access is denied for both tenant identities.
 
 ## Execution and gaps
 
