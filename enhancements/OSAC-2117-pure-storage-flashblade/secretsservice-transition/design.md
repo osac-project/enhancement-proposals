@@ -225,7 +225,7 @@ Deliver the transition after [PR #1531](https://github.com/osac-project/osac/pul
 
 ## Version Skew Strategy
 
-Deploy the operator and AAP job templates with a compatible playbook revision before enabling the transition. Before sending a token, the operator verifies the template declares the expected password survey field and fails the affected launch safely if the field is missing or incompatible. Include mixed-version coverage for a survey and playbook from different revisions in OQ-1. Preserve the existing provisioner-to-CSI wire contract and deployed CSI version requirements.
+Deploy the operator and AAP job templates with a compatible playbook revision before enabling the transition. For the launch-time token candidate, the operator verifies that the template declares the expected Password survey field before supplying the token. An incompatible template or playbook blocks launch. Include mixed-version coverage for this candidate in OQ-1. Preserve the existing provisioner-to-CSI wire contract and deployed CSI version requirements.
 
 ## Support Procedures
 
