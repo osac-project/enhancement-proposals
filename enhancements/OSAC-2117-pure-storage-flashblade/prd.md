@@ -3,7 +3,7 @@
 | Field       | Value   |
 |-------------|---------|
 | Author(s)   | Danni Shi |
-| Jira        | https://redhat.atlassian.net/browse/OSAC-2117 |
+| Jira        | [OSAC-2117](https://redhat.atlassian.net/browse/OSAC-2117), [OSAC-8683](https://redhat.atlassian.net/browse/OSAC-8683) |
 | Date        | 2026-07-21 |
 
 ## Problem Statement
@@ -14,15 +14,15 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 
 - Pure FlashBlade as a file storage (NFS) provider for CaaS and VMaaS services
 - Automated tenant onboarding: per-tenant isolated NFS storage provisioned automatically during tenant creation, including storage tier selection and tenant-isolated access controls
-- Automated tenant offboarding: cleanup of all tenant storage resources and Realm release back to the available pool only after tenant state is fully removed or invalidated
-- Realm pool management: Cloud Infrastructure Admins register and deregister pre-created FlashBlade Realms for use during tenant onboarding and offboarding — OSAC does not have array-admin privileges on FlashBlade and cannot create or modify Realms directly
-- Realm exhaustion handling: clear error and blocked status when no Realms are available during tenant onboarding, with no partial tenant or Realm state left behind
+- Automated tenant offboarding cleans up tenant storage resources.
+- Before storage onboarding, an authorized Cloud Provider Admin records the pre-assigned FlashBlade realm, its realm-scoped token, and the required endpoint configuration for a tenant and backend. The admin uses the shared SecretsService workflow. Tiers on that backend share the assignment.
+- If the assignment is missing, incomplete, or mismatched, OSAC blocks Pure storage provisioning before contacting FlashBlade and reports an actionable error. Provisioning responses, status, and logs omit credentials. Authorized SecretsService access follows the shared policy.
 - Persistent storage delivered through osac-csi-driver — the vendor CSI controller runs on the hub cluster and only the vendor node plugin runs on the tenant cluster
 - Tenant-facing UI: Pure-backed StorageClasses visible to tenants in the console on their provisioned clusters
 - Pure-backed StorageClasses provisioned as OSAC StorageClasses with the tier pointing at Pure, discoverable through the same channels as existing storage providers
 - ComputeInstance (VMaaS) workloads can consume Pure-backed storage for boot and additional disks using tenant-resolved StorageClasses
 - E2E test for tenant onboarding with a Pure file storage tier
-- Administrator documentation (Realm registration guide, network prerequisites) and user documentation (consuming Pure-backed storage)
+- Administrator documentation covers realm assignment and network prerequisites. User documentation covers consuming Pure-backed storage.
 
 ## Out of Scope
 
@@ -32,13 +32,14 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 - Keycloak-to-Pure RBAC mapping — separate effort
 - SafeMode snapshots and immutable storage — separate effort
 - BMaaS and MaaS services
-- Admin-facing UI for Realm pool management or storage backend registration — each storage backend requires provider-specific configuration (e.g., Realm pools, VIP pools), making a unified cross-provider admin UI impractical; if admin UI is needed, it would be provider-specific and a separate feature
+- Dedicated admin UI for realm assignment or storage backend registration.
+- Shared realm pool management and creation or deletion of FlashBlade realms through the onboarding workflow.
 
 ## User Stories
 
 ### Cloud Infrastructure Admin
 
-- As a Cloud Infrastructure Admin, I want to register and deregister pre-created FlashBlade Realms with OSAC, so that tenants can be assigned Realms during the onboarding process without requiring array-admin privileges at runtime.
+- As a Cloud Infrastructure Admin, I want to prepare FlashBlade realms and issue realm-scoped credentials, so that tenant storage can be provisioned with access limited to the assigned realm.
 
 ### Cloud Provider Admin
 
@@ -46,11 +47,11 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 
 - As a Cloud Provider Admin, I want tenant onboarding to automatically provision isolated NFS storage on Pure FlashBlade, so that tenants receive file storage without manual configuration.
 
-- As a Cloud Provider Admin, I want tenant offboarding to clean up all tenant storage resources and release the FlashBlade Realm back to the available pool only after tenant state is fully removed or invalidated, so that no tenant data or access state leaks across Realm assignments.
+- As a Cloud Provider Admin, I want tenant offboarding to clean up tenant storage resources, so that tenant data or access state is cleared before any realm reuse.
 
-- As a Cloud Provider Admin, I want to see a clear error and a blocked status when tenant onboarding cannot proceed because all FlashBlade Realms in the pool are checked out, so that I can take action — register more Realms or prioritize tenant teardowns.
+- As a Cloud Provider Admin, I want to record an assigned realm and its scoped configuration before onboarding, so that all Pure NFS tiers on that backend provision within the tenant’s assigned realm.
 
-- As a Cloud Provider Admin, I want tenant onboarding that fails due to Realm exhaustion to leave no partial allocation, so that retrying onboarding after capacity is added is deterministic and duplicate-free.
+- As a Cloud Provider Admin, I want to see why Pure storage onboarding is blocked and correct the assignment, so that I can retry without exposing credentials or leaving partial FlashBlade resources.
 
 ### Tenant Admin / Tenant User
 
@@ -60,11 +61,11 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 
 ## Assumptions
 
-- Datacenter administrators pre-create FlashBlade Realms with capacity and network constraints before registering them with OSAC. OSAC does not create or modify Realms on FlashBlade.
+- Datacenter administrators pre-create FlashBlade realms with capacity and network constraints before assigning them to tenants.
 - Workload clusters that consume Pure storage have network connectivity to both the FlashBlade management API and the NFS data network. This connectivity is established outside OSAC by datacenter and Pure administrators.
 - Coordination between OSAC administrators and Pure Storage administrators is required for initial setup — Realm creation, network configuration, and credential provisioning happen outside OSAC.
-- Physical Realm destruction is an external-only operation handled by Pure Storage administrators outside OSAC. OSAC can only release Realms back to the available pool; it cannot delete or destroy them.
-- The existing storage provisioning model in OSAC works without changes for a new storage provider.
+- The realm lifecycle after tenant offboarding is tracked separately in [OSAC-8560](https://redhat.atlassian.net/browse/OSAC-8560).
+- VM and cluster workloads use their existing storage provisioning paths.
 
 ## Dependencies
 
@@ -72,20 +73,12 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 - **osac-csi-driver:** Pure storage integration must go through osac-csi-driver, which deploys the vendor CSI controller on the hub cluster and the vendor node plugin on the tenant cluster.
 - **Compatible Pure FlashBlade AAP collection version:** Required for NFS storage automation during tenant onboarding.
 
-## Open Questions
-
-### OQ-1: Realm Reuse Model
-
-**Owner:** Storage team / Pure Storage SME
-**Impact:** Affects the teardown workflow, Realm pool sizing guidance for Cloud Provider Admins, and whether Realm registration is a one-time or ongoing task.
-
-Can FlashBlade Realms be reused after tenant teardown — returned to the available pool for reassignment — or are Realms single-use, requiring the Cloud Infrastructure Admin to register replacements? If Realms are single-use, admins must coordinate with Pure Storage administrators to provision and register new Realms as the pool is exhausted.
-
 ---
 
 ## Provenance
 
-Authored: revise @ prd 0.5.0 - 92734a2, workspace OSAC-2117 @ 1baec0f
-Phases: draft, revise, revise, revise, revise, revise, revise
+Authored: revise @ prd 0.13.0 - 49da173, workspace main @ 789b85485
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.5.0","ai_workflows":"92734a2","source_repo":"1baec0f","source_repo_branch":"OSAC-2117","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false} -->
+> This document's phase history does not include an initial /draft — structure was not verified against the template from origin.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"49da173","source_repo":"789b85485","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":true} -->
