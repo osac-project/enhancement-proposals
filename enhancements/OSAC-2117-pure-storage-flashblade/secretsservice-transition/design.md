@@ -119,9 +119,11 @@ Select the record only for an OSAC-managed Pure NFS tier with an eligible regist
 
 #### Operator-to-AAP job parameters
 
+VAST NFS and Pure share the SecretsService preparation workflow. In the [VAST NFS wiring](https://github.com/osac-project/osac/pull/2683), the operator supplies delegated credentials on CSI volume requests, outside the AAP job. The [Pure provisioner](https://github.com/osac-project/osac/blob/2b855ff1ed74564e4e016058288466fa9796064e/osac-operator/internal/controller/pure_vendor_provisioner.go#L123-L145) sends empty CSI Secrets maps. Its Portworx controller reads the realm token from a mounted startup Secret that AAP writes during onboarding. That write is why Pure needs a protected way for the job to obtain the token.
+
 Reuse `osac_job_vars.resource` and `osac_job_vars.storage_tier_definitions`. The draft adds `osac_job_vars.storage_backend_assignments`, keyed by the same opaque `backend_id` as the tier entries. This map carries the noncredential fields for the selected Pure backends. Dispatch selects only the entry for its verified backend and checks that the assignment belongs to the selected provider. Reuse the backend eligibility constraints shipped by the provider PRs.
 
-The preferred launch mechanism for review is one top-level AAP job-template input declared as a Password survey field, `osac_storage_assignment_tokens`. The operator supplies the answer programmatically as a JSON-encoded string representing a map keyed by backend ID. AAP parses it under `no_log`, validates the expected keys and assignment before invoking the Pure role, and omits the token from ordinary variables, task results, and artifacts. The operator marks secret-bearing launches sensitive for safe error handling. Use the protected input for setup and for StorageClass creation when a runtime Secret needs the credential.
+If the operator supplies the token at launch, the proposed mechanism is one top-level AAP job-template input declared as a Password survey field, `osac_storage_assignment_tokens`. The operator supplies the answer programmatically as a JSON-encoded string representing a map keyed by backend ID. AAP parses it under `no_log`, validates the expected keys and assignment before invoking the Pure role, and omits the token from ordinary variables, task results, and artifacts. The operator marks secret-bearing launches sensitive for safe error handling. Use the protected input for setup and for StorageClass creation when a runtime Secret needs the credential. A job that can retrieve the exact assignment through a suitably scoped SecretsService identity could instead receive a reference.
 
 Red Hat documents encryption and API protection for password survey fields. The selected OSAC launch and execution paths still need a deployed check, including job detail retrieval, relaunch, events and stdout. See [AAP secret handling](https://docs.redhat.com/en/documentation/red_hat_ansible_automation_platform/2.6/secure-con_controller_secret_handling) and OQ-1.
 
@@ -167,7 +169,7 @@ Use existing storage readiness conditions, AAP job tracking, and events. Expose 
 
 ### Risks and Mitigations
 
-- The deployed AAP template must enforce password survey treatment for the secret input. Verify the complete real-controller launch surface before enabling the path.
+- A token supplied at launch requires protected treatment by the deployed AAP template. Verify the complete real-controller launch surface before enabling that path.
 - Prepared realms may use NFS names that differ from the provider defaults. Use the preparation convention for derivation and settle how to handle custom names in OQ-2.
 
 ### Drawbacks
@@ -188,7 +190,7 @@ The admin prepares an explicit record before onboarding can succeed. The protect
 **Owner:** Operator and AAP maintainers.
 **Impact:** Determines launch serialization and template configuration.
 
-Verify that a top-level password survey input works for both storage jobs and every enabled trigger that invokes the Pure role. Limit token-bearing launches to trusted operator identities. Verify who can execute or retrieve those jobs. Require relaunch to use the current authorized assignment or fail before provider access, including after a change of tenant, backend, endpoint, or credential. Check the maximum answer size and identify a template-to-playbook compatibility signal that the operator can verify before sending a token. A failed protection check requires choosing and validating another protected mechanism before implementation is accepted.
+Confirm whether to pass a protected token at launch or use a scoped SecretsService lookup in the job. For a launch-time token, verify that the Password survey field works for both storage jobs and every enabled trigger that invokes the Pure role. Limit token-bearing launches to trusted operator identities. Verify who can execute or retrieve those jobs. Require relaunch to use the current authorized assignment or fail before provider access, including after a change of tenant, backend, endpoint, or credential. Check the maximum answer size and identify a template-to-playbook compatibility signal that the operator can verify before sending a token. A failed protection check requires choosing and validating another protected mechanism before implementation is accepted.
 
 ### OQ-2 — NFS resource naming
 
@@ -247,4 +249,4 @@ Final: revise @ design 0.17.0 - 49da173, workspace main @ 789b85485 (1 behind or
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"49da173","source_repo":"789b85485","source_repo_branch":"main","commits_behind_main":1,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"49da173","source_repo":"789b85485","source_repo_branch":"main","commits_behind_main":1,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
