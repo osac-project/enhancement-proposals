@@ -21,27 +21,27 @@ has taken effect.
 
 ## In Scope
 
-- A deployment-derived inventory that includes fulfillment-service and any
-  other enabled, deployed OSAC components. Absent or disabled optional
-  components are omitted; a deployed component whose version is unavailable is
-  shown as `unavailable`. The complete initial inventory and inclusion rules
+- A deployment-derived provider inventory for fulfillment-service and other
+  deployed OSAC workloads selected by the CaaS, VMaaS, BMaaS, and MaaS tier
+  settings. Absent or disabled optional components are omitted; a deployed
+  component whose version is unavailable is shown as `unavailable`. The
+  separately deployed `osac-csi-driver` is excluded because it has its own
+  chart, release, namespace, and tenant-cluster lifecycle. Inclusion details
   are defined in the [Component and service-tier inventory](clarifications.md#component-and-service-tier-inventory).
   [Clarify: R2.Q1, R2.Q5]
-- UI and CLI clients expose supported public API versions as a separate
-  compatibility surface. The UI may display its own client version only when
-  the UI is deployed and versioned; the CLI always displays its embedded local
-  version. Deployed component versions, including fulfillment-service, are
-  available only to authenticated and authorized provider clients. The UI does
-  not display the CLI version. [User, Clarify: R3.Q1, R2.Q5]
-- Unauthenticated callers and tenant users may access supported public API
-  versions for client compatibility, but do not receive the deployed provider
-  component inventory. Versions of deployed provider components require
-  explicit authorization, and unauthorized callers must not receive protected
-  rows. Role grants follow OSAC-3058. [User, Clarify: R2.Q4, R3.Q1, R3.Q2, D7]
-- Version values update automatically when new component versions are deployed,
-  without manual user configuration, and users see each component's released
-  version without needing to interpret or transform the value.
-  [Jira: OSAC-4730, Clarify: R1.Q5]
+- The `Version.Get` public compatibility endpoint is included so tenant users
+  and unauthenticated callers can obtain the supported API version without
+  access to the protected provider inventory. UI and CLI presentation,
+  authorization, and automatic updates are the client-visible surfaces of this
+  inventory and endpoint, as described in the user stories. [User, Clarify:
+  R2.Q4, R3.Q1, R3.Q2, D7, R1.Q5]
+
+The first end-to-end increment is the authorized provider inventory through
+`Version.List` and its UI/CLI presentations. The public `Version.Get`
+compatibility surface ships in the same increment because tenant users and
+unauthenticated callers need the supported API contract version without access
+to the provider inventory; it is a separate response surface with a separate
+visibility rule, not another provider inventory entry.
 
 ## Out of Scope
 
@@ -49,9 +49,10 @@ has taken effect.
   [Clarify: R2.Q5]
 - Version compatibility validation, version history or changelog display, and
   version-based feature gating. [Jira: OSAC-4730, reviewed PR 249]
-- Automated deployment/version history and retroactive inventory reconstruction;
-  provider support uses incident identifiers, deployment records, and logs to
-  determine what was running at the time of an incident. [User]
+- Historical version correlation and retroactive inventory reconstruction are
+  out of scope for this feature. A follow-up may combine incident identifiers,
+  deployment records, and logs to determine what was running at an earlier
+  time. [User]
 - Separate user-facing version rows for shared fulfillment APIs, CRD packages,
   or Helm packaging when they are not independently deployed and versioned
   runtime components. Supported public API versions are a separate client
@@ -63,32 +64,28 @@ has taken effect.
 
 - As a Cloud Provider Admin or Cloud Infrastructure Admin, I want to view the
   deployed component versions that I am authorized to see so that I can verify
-  the platform release state and investigate deployment or upgrade issues.
+  the platform release state, investigate deployment or upgrade issues, and
+  record the versions relevant to an incident. This inventory is available
+  only to authenticated provider clients with the required permission.
 
 - As a Cloud Provider Admin or Cloud Infrastructure Admin, I want the version
-  inventory to reflect enabled and deployed service tiers so that absent
-  services are not presented as if they were part of the deployment.
+  inventory to reflect the component workloads selected and deployed by the
+  enabled service tiers so that absent services are not presented as if they
+  were part of the deployment. Service tiers are not version entries.
 
 - As a Cloud Provider Admin or Cloud Infrastructure Admin, I want to retrieve
   the same authorized version inventory through the CLI by providing the
-  fulfillment-service server URL so that I can use it in operational checks
-  and support workflows.
-
-- As a Cloud Provider Admin or Cloud Infrastructure Admin, I want detailed
-  component versions restricted to authenticated and authorized provider
-  clients so that I can investigate incidents while making it harder for
-  unauthorized parties to determine which software versions are running.
-
-- As a Cloud Provider Admin or Cloud Infrastructure Admin, I want to correlate
-  request IDs, affected resources, incident times, deployment records, and logs
-  so that I can identify the component versions running during an incident and
-  provide relevant details when escalating to Red Hat.
+  fulfillment-service server URL, while still seeing the CLI's local version
+  when no server is configured or the server is unreachable, so that I can use
+  it in operational checks and support workflows.
 
 ### Tenant Admin / Tenant User
 
 - As a Tenant Admin or Tenant User, I want to identify the supported public API
   versions so that I can use a compatible client contract without needing
-  access to the provider's deployed component inventory.
+  access to the provider's deployed component inventory. The UI also keeps its
+  local UI version when its build metadata is available and omits that local
+  value when it is unavailable.
 
 ## Assumptions
 
@@ -113,9 +110,10 @@ has taken effect.
   fulfillment-service backend allow an authorized provider client to retrieve
   the deployed service version. Supported public API versions remain available
   as the separate compatibility surface.
-- **Provider support operations:** Incident request IDs, affected resources,
-  incident times, deployment records, and logs must be available to provider
-  administrators for correlating an incident with deployed versions.
+- **Provider support operations:** Provider administrators may record the
+  current inventory with incident request IDs and affected resources. Historical
+  correlation using incident times, deployment records, and logs is a follow-up
+  capability, not part of this feature.
 - **Authorization:** Protected component versions are visible only to users
   with the appropriate permission. Unauthorized users must not see them
   through the UI, CLI, or another client, and role grants follow OSAC-3058.
