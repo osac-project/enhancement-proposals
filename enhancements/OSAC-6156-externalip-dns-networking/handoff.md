@@ -13,7 +13,7 @@
 
 A tenant can find an External IP's DNS name from the reservation, even before attaching it to a workload. The display shows where the IPv4 is attached and what OSAC has observed about publishing its name. Tenant Admins read the assigned suffix, Cloud Provider Admins can assign the same registered domain to multiple tenants, and Cloud Infrastructure Admins can trace a former name after the allocation leaves inventory. Follow the detached `payments` reservation through the [role walkthroughs](#interaction-specs).
 
-The walkthrough results record the evaluated prototype. The naming examples in the three refreshed figures reflect the later design decision. For implementation, the revised design uses the reservation ID and its saved DNS history, including after release. The prototype’s “work ID” referred to a separate operation. During a domain move, the provider disables naming, waits for OSAC to remove the old Services, changes the domain and enables naming again. [Technical design review](https://github.com/osac-project/enhancement-proposals/pull/578)
+The December 2 walkthroughs record the original evaluated prototype. That prototype used a separate withdrawal work ID. The current design stores each publication attempt on its reservation and retains that history after release. Figures 3–5 and the December 10 walkthrough below reflect the staged domain move and reservation-history interaction. [Technical design used for this revision](https://github.com/osac-project/enhancement-proposals/blob/99894148cefa13c1b78f3a0b4e109aabf9990407/enhancements/OSAC-6156-externalip-dns-networking/design.md#api-extensions)
 
 ## Component Mapping
 
@@ -32,14 +32,14 @@ The walkthrough results record the evaluated prototype. The naming examples in t
 
 | DNS evidence | Tenant sees | What the user can conclude or do |
 | --- | --- | --- |
-| Naming disabled | **Disabled** | Use the IPv4. An assigned suffix can still appear in tenant settings. |
+| Local withdrawal completed and the allocation reports Disabled | **Disabled**, with no allocation FQDN or name-copy action | Use the IPv4. The tenant’s assigned suffix remains readable in settings. Saving disablement can precede the hub acknowledgement. |
 | Awaiting submission | **Pending** and the assigned FQDN if returned | The name is awaiting submission. The address and attachment remain independently visible. |
 | Source submitted | **Publication requested** | OSAC submitted the source. Check resolution from the intended network. This label can persist through a provider-only failure or a successful external lookup. |
 | OSAC reports `NameConflict` | **DNS name conflict**, the proposed FQDN and **Copy IP address** | A known owner or a retiring writer protects this DNS name. The allocation keeps its IPv4 while OSAC retries. |
 | Naming enabled and `DNS_REQUESTED=False/InvalidDNSLabel` | **Failed**. “This reservation’s stored name can’t be used for DNS. Use its IP address.” | Show the IPv4 and **Copy IP address**. Omit the FQDN and name-copy action. |
 | `DNSLabelTooLong` | **DNS name too long**. “Managed DNS supports ExternalIP names up to 48 characters. You can still use this IPv4 address.” | Show the original reservation name and **Copy IP address**. Omit the FQDN and name-copy action. |
 | `ReservedDNSPrefix` | **Reserved DNS prefix**. Identify the prefix returned for the ExternalIP name. | Keep the allocation, attachment and IPv4 visible. Offer **Copy IP address** and omit the FQDN. |
-| OSAC failed to submit | **Failed**, the observed submission reason and the assigned name when present | Use the IPv4 while OSAC retries or support investigates. Preserve the available name-copy action. |
+| OSAC reports a submission failure | **Failed**, the tenant-safe reason and the assigned name when present | Distinguish a local write failure (`ServiceError`) from a backend preventing submission (`BackendUnavailable`). Use the IPv4 while service recovers. |
 | Optional DNS data missing or unrecognized | An unavailable value for the missing evidence | Keep the address and known values visible. Draw no conclusion about enablement, submission or resolution. |
 
 | Surface | Empty or partial | Loading or failure | Populated and responsive |
@@ -53,13 +53,13 @@ The walkthrough results record the evaluated prototype. The naming examples in t
 1. **Find a name.** Open Networking → External IPs. Search for the reservation, read the FQDN beside its DNS status, then open details for the reason or copy action. The independent reservation `payments` keeps its name when detached or attached to VM `build-07`. Automatic VM and standalone bare-metal allocations use their exact ExternalIP resource name, including the full workload UUID. Display the name fulfillment returns for all three paths.
 2. **Release a reservation.** For an eligible, detached independent reservation, open Release and read the inline warning. Cancel keeps it selected. Confirm acts on that allocation. Filtering it out clears selection and closes the confirmation. Restoring the row requires a fresh selection. Owned DNS withdrawal may continue after release or IP reuse. A never-published contested name creates no withdrawal.
 3. **Read or change the suffix.** The Tenant Admin can read the settings before any allocation exists. The Cloud Provider Admin edits the selected tenant, chooses a registered domain, and reviews the effects. Enabling requires a domain. Disable naming before changing the domain. If OSAC is still withdrawing old Services, show why the change is waiting and keep the saved assignment visible. Once the change succeeds the provider can re-enable naming. Old-zone DNS cleanup can continue. Disabling preserves the assignment, addresses and attachments and triggers withdrawal of owned records. Cancel discards the draft. Save sends changed writable settings, then shows the persisted result.
-4. **Trace a withdrawal.** The Cloud Infrastructure Admin opens DNS operations, locates the tenant, zone and FQDN in outstanding work and opens the matching live or archived reservation by ID. Follow the saved former name and original publication identity across release, IP reuse and a domain move. **Awaiting confirmation** means authoritative removal is outstanding. **Withdrawal failed** shows the available reason. Show **Cleanup confirmed** only on authoritative evidence for that owned record. Cached answers may persist after authoritative removal.
+4. **Trace a withdrawal.** Locate an outstanding attempt by tenant, zone and former FQDN, open its live or archived reservation by ID, then select the destination and publication revision. Inspect the saved source, outcome, last observation and reason. Distinguish failed local deletion, local removal awaiting authoritative verification, verified removal and verified handoff to a legitimate successor. Cached answers may persist after removal.
 
 **Keyboard and focus.** Use named, native button and link behaviors. Tab reaches filters, reservation names, copy actions and confirmation controls. Enter activates a link, Enter or Space activates a button, and the domain select uses its standard arrow-key behavior. Opening allocation details moves focus to the heading. Closing details returns focus to the triggering allocation while present. Visible focus and a readable outcome must survive loading, validation and clipboard errors. Verify post-release keyboard continuation in the integrated console as an open evaluation item.
 
 ## Prototype screenshots
 
-The figures use mock data. The allocation, conflict and cleanup figures illustrate the revised contract after the December 2 evaluation. The console displays the full FQDN returned by Fulfillment. [Technical design PR](https://github.com/osac-project/enhancement-proposals/pull/578)
+The figures use mock data. Figures 1 and 2 show allocation and conflict details. Figures 3–5 show the revised tenant guidance, a blocked provider move and an archived reservation. The console displays the full FQDN returned by Fulfillment.
 
 ### Tenant User · Find a detached reservation
 
@@ -75,21 +75,21 @@ The former publisher still protects the proposed DNS name for this replacement r
 
 ### Tenant Admin · Read the assigned suffix
 
-Northstar’s assigned suffix `access.example.net` remains visible while naming is disabled. Its login domain sits in a separate card.
+Northstar’s assigned suffix remains visible while naming is disabled. The tenant can distinguish the login domain from the DNS suffix and find guidance about resolver, VPN and connectivity requirements.
 
-![Read-only tenant settings show Disabled and the assigned External IP DNS suffix. The Identity domains card shows the login domain northstar.example.com.](assets/03-tenant-dns-suffix.png)
+![Tenant settings show Disabled, access.example.net and provider onboarding guidance beside a separate login domain.](assets/03-tenant-dns-suffix.png)
 
 ### Cloud Provider Admin · Review a domain move
 
-Before saving, the provider can compare the current and proposed suffixes and see that lookups may be interrupted while cleanup continues in the former domain.
+The provider has saved disablement and requested a move to `services.example.org`. The old assignment stays visible while local withdrawal is outstanding. The warning explains when to retry. The picker also explains what a public zone can disclose.
 
-![Provider settings show a domain-change warning comparing access.example.net with services.example.org above Save changes.](assets/04-domain-change.png)
+![Northstar has naming disabled and access.example.net saved. The proposed services.example.org move is waiting for the hub to withdraw the previous source.](assets/04-domain-change.png)
 
 ### Cloud Infrastructure Admin · Trace cleanup after release
 
-After the domain move and release, the admin searches for the former FQDN. The work still identifies allocation `eip-031`. **Awaiting confirmation** means OSAC submitted the withdrawal and has yet to confirm authoritative removal.
+After release the infrastructure admin searches for the former FQDN, opens archived reservation `eip-031`, then selects revision 7 in `access.example.net`. The hub has confirmed local removal. DNS verification is still outstanding.
 
-![DNS cleanup filtered to the former payments name in access.example.net. The selected work shows former allocation eip-031, desired state Absent and outcome Awaiting confirmation.](assets/05-former-zone-withdrawal.png)
+![DNS cleanup lists archived reservation eip-031 for the former payments name. Its selected destination and revision show the saved Service, outcome, last observation and evidence.](assets/05-former-zone-withdrawal.png)
 
 ## Data Annotations
 
@@ -145,13 +145,13 @@ Beside the reservation name, show “For managed DNS, use up to 48 characters. A
 
 ### H-03 · Review a domain move
 
-**Given** a provider can edit tenant settings, **when** the provider chooses a different registered domain, **then** both suffixes and the possible interruption are visible before Save. Cancel restores the persisted state. When an update is blocked by a local withdrawal, keep the saved assignment and explain that the provider can retry after the hub removes the old source. After local withdrawal, a disjoint move can succeed. Show the new assignment. The success message may explain that DNS cleanup can continue. Show retry or escalation only for an actual block. Infrastructure staff can inspect unfinished work after the move. A public domain can disclose privately routed IPv4 addresses even when applications are unreachable. Explain this beside the domain picker before Save. If the chosen destination requires another writer to retire, keep the saved assignment, direct the editor to the infrastructure admin and omit writer details. A successful Save shows the new assignment.
+**Given** naming is enabled, **when** the Cloud Provider Admin moves the tenant, **then** first save disablement with the H-12 interruption warning. After matching hub withdrawal and claim release, save the new assignment and then re-enable naming. Show the saved and proposed suffixes during the move. Cancel discards the draft. A local-withdrawal block retains the saved suffix and tells the provider when to retry. A former-writer block (`InfrastructureActionRequired`) directs the provider to infrastructure staff and omits writer details. After a successful disjoint move, show the saved assignment without an ongoing action warning, even while former-zone DNS verification continues. Before Save, explain that a public zone can disclose privately routed IPv4s. Distinguish duplicate suffix choices by registration ID and identify the infrastructure contact when no domain is assignable.
 
 **Trace** · Journey 3, D4, IC-1/2, EVL-3
 
 ### H-04 · Find the original withdrawal
 
-**Given** a submitted owned publication is withdrawn and the IP is released or reused, **when** the infrastructure admin looks up the operation, **then** the original reservation ID, former destination, outcome and last observation remain identifiable independently of current inventory.
+**Given** an owned publication was withdrawn and the IP was released or reused, **when** an infrastructure admin finds its tenant, former zone and FQDN in paginated outstanding attempts, **then** opening the reservation ID and selecting that destination and publication revision shows its saved source, outcome and last observation. Exact-ID lookup also retrieves the archived reservation and its recorded history after the attempt leaves the outstanding list.
 
 **Trace** · Journey 4, D4, IC-4/5, EVL-10
 
@@ -187,7 +187,7 @@ Beside the reservation name, show “For managed DNS, use up to 48 characters. A
 
 ### H-10 · Release a name the allocation never owned
 
-**Given** an allocation never owned a publication for its pending, disabled, failed or contested name, **when** the reservation is released, **then** release creates no withdrawal for that name. In a conflict the other owner's claim survives.
+**Given** an allocation never committed a claim and publication attempt for a name, **when** it is released, **then** it creates no withdrawal for that name and any other owner keeps its claim. A committed attempt can require cleanup even before the first hub observation. Determine ownership from saved intent and history, independently of a pending or failed status.
 
 **Trace** · D2/D4, IC-4, EVL-10
 
@@ -205,7 +205,7 @@ Beside the reservation name, show “For managed DNS, use up to 48 characters. A
 
 ### H-13 · Interpret withdrawal evidence
 
-**Given** a withdrawal is submitted, fails, or is authoritatively confirmed, **when** the admin inspects its outcome, **then** the UI distinguishes all three outcomes based on evidence for that specific owned name and zone. Shared publisher health cannot establish removal.
+**Given** an infrastructure admin selects a historical publication attempt, **when** inspecting its outcome, **then** distinguish a failed local deletion, confirmed local removal awaiting DNS verification, and an authoritative check recorded for that attempt. For a verified check, identify whether the former records were removed or the legitimate successor’s address and ownership were verified. Shared publisher health cannot establish either outcome.
 
 **Trace** · D4/D6, IC-5
 
@@ -228,7 +228,7 @@ The reviewed frontend has the allocation list, card, IP status and attached-VM s
 | G5 · Operations and evidence | Uses infrastructure-authorized ExternalIPs List/Get with allocation history and archive access (IC-5). Confirmation depends on evidence for the specific name. | Use reservation-ID lookup, authorized history, last observed reason and time. Retain unverified history for infrastructure staff. A completed domain move shows the saved assignment to the provider admin. Map investigation of failed submissions alongside withdrawals. |
 | G6 · Former allocation ID lookup | Privileged ExternalIPs/Get supports an archived allocation by ID. Its authorized, paginated listing identifies tenant, zone and FQDN for outstanding live and archived attempts. | Use Get for an exact reservation ID. Use the paginated outstanding work to locate a former destination. |
 
-The scope-change and outage wording in this handoff is an implementation acceptance criterion. The earlier prototype walkthrough did not exercise these conditions.
+The December 10 mock exercises the provider and infrastructure outcomes described below. Live authorization, hub acknowledgements and authoritative DNS verification require integration and qualification evidence.
 
 **0.6 scope.** Carry all four journeys into UI design. Runtime publication evidence ends at source submission. Domain registration and failed-submission investigation remain in the feature scope, with detailed screen mapping due in OSAC-8573. Discoverability improvements deferred in evaluation remain follow-ups. These dependencies establish no additional release phase.
 
@@ -275,13 +275,24 @@ The researcher confirmed all eleven Minor ratings and deferred these refinements
 
 These results came from local fixtures. The four repairs correspond to EVL-1, EVL-2, EVL-3 and EVL-10. [Release qualification](#feasibility-and-phasing) describes the separate checks against the DNS authority and a client resolver.
 
+### December 10 focused walkthrough
+
+Chromium exercised the two revised tasks with controlled fixture responses at 1120 px and 390 px. These checks cover the interactions and visible results. The December 2 heuristic review and its eleven deferred findings retain their original scope.
+
+| Task | Observed result |
+| --- | --- |
+| Provider changes the tenant domain | Cancel preserved enabled naming. Disable saved during simulated domain unavailability. While local withdrawal was outstanding, changing the assignment or re-enabling showed a retry reason. The saved suffix remained visible. Once the hub acknowledgement was simulated, a disjoint move succeeded and naming could be enabled again. Selecting the overlapping registration showed an infrastructure contact without writer details. |
+| Infrastructure admin investigates a former name | Searching the former FQDN returned the archived reservation. Keyboard activation opened its history. Selecting the destination and revision distinguished failed local deletion, pending DNS verification, verified removal and verified successor ownership. The fixture contained no attempt for the contested new name. Exact-ID lookup retained the verified entry after it left the outstanding list. |
+
+The tenant read view also showed the assigned suffix, login domain and resolver guidance while naming was disabled. These were mock browser checks without participant sessions, live access-control tests or DNS observations.
+
 ---
 
 ## Provenance
 
 Authored: handoff @ ux-design 0.5.0 - 760cf64, workspace main @ 26d4c2b9c
-Final: revise @ ux-design 0.5.0 - 88d2544, workspace main @ a0d2ed385
+Final: revise [manual] @ ux-design 0.5.0 - 88d2544, workspace main @ a0d2ed385
 
 > Context changed between handoff and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
