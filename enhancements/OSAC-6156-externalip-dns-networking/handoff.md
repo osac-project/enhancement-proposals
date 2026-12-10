@@ -199,7 +199,7 @@ Beside the reservation name, show “For managed DNS, use up to 48 characters. A
 
 ### H-12 · Suspend and resume naming
 
-**Given** a provider controls the selected tenant, **when** the provider enables, disables or re-enables naming, **then** save requires a valid change and a domain for enablement. Allow disable during a publisher outage or when the registration has closed or lost qualification. Show the saved disabled setting while withdrawal waits for the hub. Disable preserves the suffix, addresses and attachments. Re-enabling under the same suffix considers all currently eligible allocations again. An eligible surviving reservation regains its former FQDN when available. An allocation blocked by a protected name shows the proposed FQDN and `NameConflict`, keeps its IPv4 and can use it.
+**Given** a provider controls the selected tenant, **when** the provider enables, disables or re-enables naming, **then** save requires a valid change and a domain for enablement. When turning naming off, show the consequences beside the setting before Save. “Turning off ExternalIP DNS withdraws this tenant’s managed names. Clients that use those names may lose access as DNS records are removed and cached answers expire. IP addresses and attachments stay in place.” Cancel leaves the saved setting and publication in place. Allow disable during a publisher outage or when the registration has closed or lost qualification. Show the saved disabled setting while withdrawal waits for the hub. Disable preserves the suffix, addresses and attachments. Re-enabling under the same suffix considers all currently eligible allocations again. An eligible surviving reservation regains its former FQDN when available. An allocation blocked by a protected name shows the proposed FQDN and `NameConflict`, keeps its IPv4 and can use it.
 
 **Trace** · D1/D2/D4, IC-2/3/4
 
@@ -284,4 +284,4 @@ Final: revise @ ux-design 0.5.0 - 88d2544, workspace main @ a0d2ed385
 
 > Context changed between handoff and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
