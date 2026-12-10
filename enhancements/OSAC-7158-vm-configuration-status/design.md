@@ -238,12 +238,12 @@ Send the observation through the owning resource's existing private feedback upd
 
 ### Implementation Details/Notes/Constraints
 
-#### Request identity and concurrent writes
+#### How Fulfillment saves updates to the right operation
 
-1. **Accept.** Allocate an opaque operation ID in the transaction that accepts the VM Create, resize, or manual External IP change. Reuse resize validation's comparison of resolved InstanceType IDs and the existing networking acceptance checks. Save `WAITING / RequestAccepted`, `requested_at`, and the initial `state_transition_time` with the request. Remove a finished entry of the same kind in that transaction. Failed validation, quota refusal, or rollback leaves the list unchanged. [Codebase: `fulfillment-service/internal/servers/private_compute_instances_server.go:310–338,490–551`]
-2. **Bind.** At the existing launch checkpoint, save the accepted operation ID and requested target with the attempt. A later resize replaces only the previous request for that task. An older attempt can finish, but cannot set the newer operation's result or clear another current entry. Show the newer request as `WAITING / PreviousAttemptRunning` when the earlier attempt is a known blocker. If a distinct InstanceType has equal resolved resources, evidence that the target is already satisfied may complete the new ID without adding a job. Date that completion from the new confirmation, not an old job.
-3. **Observe.** Reuse the existing AAP poll in `networktask` for provision, allocation, attach, and detach. Save the confirmed queued or running phase, any valid start and finish times, and the first controller observation of a transition. The current job record's `Running` also covers reservation and queue time; `PENDING` and `DELETING` are resource states, not attempt phases. Use the typed engine outcome for retry and final failure. Reuse the OSAC-6008 failure checkpoint for provision only. Do not add polls or change job inputs, launch rules, retries, cancellation, or playbooks. [Codebase: `osac-operator/pkg/aap/client.go:112–123`, `osac-operator/internal/networktask/engine.go:403–427,495–577,708–730`]
-4. **Merge.** Use a fresh private read and `metadata.version` when writing feedback with optimistic locking. Propagate `Aborted` and re-read. Under the VM row lock, check the accepted operation ID, target, source identity, and observation sequence before updating its entry. Reject stale versions, ignore duplicate or superseded observations, and never revive a retired ID. This path does not add a cross-resource lookup to public List/Get. [Codebase: `fulfillment-service/internal/servers/generic_server.go:873–954`]
+1. **Accept.** Assign a new operation ID in the transaction that accepts the VM Create, resize, or manual External IP change. Reuse resize validation's comparison of resolved InstanceType IDs and the existing networking acceptance checks. Save `WAITING / RequestAccepted`, `requested_at`, and the initial `state_transition_time` with the request. Remove a finished entry of the same kind in that transaction. Failed validation, quota refusal, or rollback leaves the list unchanged. [Codebase: `fulfillment-service/internal/servers/private_compute_instances_server.go:310–338,490–551`]
+2. **Bind.** At the existing launch checkpoint, save the accepted operation ID and requested target with the attempt. When a new configuration request takes the place of an earlier request, remove only the earlier request’s operation from the list. Keep independent operations. An older attempt can finish, but cannot set the newer operation's result or clear another current entry. Show the newer request as `WAITING / PreviousAttemptRunning` when the earlier attempt is a known blocker. If a distinct InstanceType has equal resolved resources, evidence that the target is already satisfied may complete the new ID without adding a job. Date that completion from the new confirmation, not an old job.
+3. **Observe.** Record whether the matching job attempt is queued, running, or finished. Record whether the job engine schedules another attempt or stops after a failure. Use the existing AAP poll for both compute and External IP jobs. Save valid start and finish times and when the controller first observes each transition. The saved job state `Running` can also cover a reserved launch or a queued job; it is not proof of execution. Do not add polls or change job inputs, launch rules, retries, cancellation, or playbooks. [Codebase: `osac-operator/pkg/aap/client.go:112–123`, `osac-operator/internal/networktask/engine.go:403–427,495–577,708–730`]
+4. **Merge.** Read the object through the private API before sending feedback. Send the update with `lock=true` and the `metadata.version` from that read. If the stored version differs, Fulfillment returns `Aborted` without saving the update. The feedback controller reads the object again before retrying. Under the VM row lock, check the accepted operation ID, target, source identity, and observation sequence before updating its entry. Reject stale versions, ignore duplicate or superseded observations, and never revive a retired ID. This path does not add a cross-resource lookup to public List/Get. [Codebase: `fulfillment-service/internal/servers/generic_server.go:873–954`]
 5. **Finish.** Write `COMPLETED` or `FAILED`, the safe explanation, and the source `state_transition_time` into the matching record. Clear its applying start time and active retry marker in the same VM write. If the provider supplies no usable end time, the controller saves the time it first observes the outcome. Reports for a superseded request cannot update the list. Unrelated entries and fields such as volumes, interfaces, and lifecycle or running-type timestamps remain unchanged.
 
 A power-only request creates no configuration entry and leaves a completed result unchanged. If a new provision attempt can apply the same unapplied target of a retained `FAILED` entry, bind that attempt to the existing operation ID. Resume from the new attempt's evidence, keep `requested_at`, and discard the old applying and retry association. A power field change or spec hash change alone is not proof of a new applying attempt. Do not revive a superseded ID. [User; Codebase: `osac-operator/internal/controller/computeinstance_controller.go:807–875`]
@@ -252,26 +252,41 @@ When the existing provision feedback changes an active retry and its correspondi
 
 #### State and explanation mapping
 
+**Shared states.** Both compute and External IP operations use these states. The task-specific rules below supply reasons and messages when more detail is known.
+
 | Evidence for this operation | State / reason | Safe message |
 |---|---|---|
 | Accepted request, not yet reconciled | `WAITING / RequestAccepted` | Configuration change is waiting to start. |
-| Known compute storage gate | `WAITING / StorageNotReady` | Waiting for tenant storage to be ready. |
-| Known compute network gate prevents launch | `WAITING / NetworkNotReady` | Waiting for the VM network to be ready. |
-| External IP is allocated, but the VM endpoint is not ready for attachment | `WAITING / EndpointNotReady` | Waiting for the VM network to be ready for external access. |
-| New compute request held behind a previous attempt | `WAITING / PreviousAttemptRunning` | Waiting for an earlier configuration attempt to finish. |
 | Matching provider job is new, pending, or waiting | `WAITING / ProviderQueued` | Waiting for the configuration job to start. |
 | Provider confirms matching execution | `IN_PROGRESS / Applying` | Applying the requested configuration. |
 | Existing engine schedules another attempt after a failure | `RETRYING / RetryScheduled` | The configuration attempt did not finish. The system will retry. |
 | Existing engine reports a final failure | `FAILED / ApplyFailed` | The configuration could not be applied. Contact your administrator. |
+| The owning controller confirms that the requested work is complete | `COMPLETED` | Use the task-specific completion message below. |
+| No reliable current execution evidence | `UNSPECIFIED / StatusUnavailable` | Configuration status is temporarily unavailable. |
+
+The API returns the operation kind and state separately. A queued retry can include a safe explanation that it is waiting to start without implying active execution. Compute readiness, normal STOPPED state, a reservation without a confirmed launch, and the existence of a failure object cannot establish an operation state. Saving the confirmed phase and times is new work. [Locked: D2, D8, D10]
+
+**Compute (`provision`).** Initial compute configuration and resize use the `provision` task. Only a retry of this task can match the retry reported by `Provisioned`.
+
+| Evidence for this operation | State / reason | Safe message |
+|---|---|---|
+| Known compute storage gate | `WAITING / StorageNotReady` | Waiting for tenant storage to be ready. |
+| Known compute network gate prevents launch | `WAITING / NetworkNotReady` | Waiting for the VM network to be ready. |
+| New compute request held behind a previous attempt | `WAITING / PreviousAttemptRunning` | Waiting for an earlier configuration attempt to finish. |
 | Matching compute target is applied | `COMPLETED / Applied` | The requested configuration is applied. |
+
+**External IP.** For automatic setup, allocation success moves the same operation on to attachment. It does not complete it. `PENDING` and `DELETING` describe the networking resource, not whether a job attempt is running. A failed detach attempt keeps retrying under the existing cleanup rules.
+
+| Evidence for this operation | State / reason | Safe message |
+|---|---|---|
+| External IP is allocated, but the VM endpoint is not ready for attachment | `WAITING / EndpointNotReady` | Waiting for the VM network to be ready for external access. |
 | Automatic address allocation fails for good | `FAILED / ExternalIPAllocationFailed` | The External IP address could not be allocated. |
 | Matching attachment becomes ready | `COMPLETED / ExternalIPAttached` | The External IP is attached. |
 | Detach cleanup finishes or the controller confirms none is needed | `COMPLETED / ExternalIPDetached` | The External IP is detached. |
-| No reliable current execution evidence | `UNSPECIFIED / StatusUnavailable` | Configuration status is temporarily unavailable. |
-
-The API returns the operation kind and state separately. A queued retry can include a safe explanation that it is waiting to start without implying active execution. Compute readiness, normal STOPPED state, a reservation without a confirmed launch, and the existence of a failure object cannot establish an operation state. Current persisted data does not support every required distinction. The typed evidence additions above are delivery work, not existing coverage. [Locked: D2, D8, D10]
 
 #### Time, retention, and read cost
+
+The List/Get response carries more data, but it doesn’t need more lookups.
 
 | Event | Timestamp source |
 |---|---|
@@ -281,9 +296,13 @@ The API returns the operation kind and state separately. A queued retry can incl
 | Retry scheduled | The first durable retry decision for the failed attempt. Reuse the original OSAC-6008 failure observation time on `provision` when present. |
 | Completed or final failure | Use verified AAP `Finished` only when the matching outcome directly establishes the terminal state. Otherwise use the first saved controller confirmation, such as attachment readiness, cleanup completion, rejection of a provider result, or application without a job. Do not use feedback receipt, a delete request time, or a browser time. |
 
-Reject invalid source times or values before the accepted request. Preserve timestamps across unchanged reconciles and delayed feedback. Clear `in_progress_since` outside actual running and when an attempt or External IP stage changes, even if a client missed the previous transition. A fresh List/Get after reconnect returns the saved start time for the same applying attempt. The UI design owns the refresh schedule and how to present elapsed time. A failed read does not establish new status.
+**Timestamps.** Do not use invalid times or times earlier than `requested_at`. Save when the change happened, not when feedback arrived. Keep the saved time when the report hasn’t changed. Use `in_progress_since` only for the current running attempt. Clear the old start when execution stops or the attempt or External IP stage changes. After reconnect, List/Get returns the saved start if the same attempt is still running. A failed read tells clients nothing new. The UI design decides when to refresh and how to show elapsed time.
 
-Persist the operation list in the existing VM JSON payload. Keep current work and the finished result of each kind until a new request of that kind replaces it. Initial configuration and resize share one current entry for the existing provision task. A tenant may miss a result if a new request of the same kind replaces it before the tenant reads the list. No new history table, index, periodic cleanup, read-time join, or per-row API call. Only accepted requests, meaningful observations, and terminal results add writes. Update the ComputeInstance API and resize guides for the new fields, applying versus restart-required behavior, and CLI usage. Use the existing proto and CRD generators and the separately authorized UI API baseline process. No new Helm values, provider registrations, credentials, or Enclave Wizard controls are needed.
+**Stored results.** Fulfillment saves the list in the VM’s existing JSON record. It keeps current operations and up to one finished result per kind. Accepting a new request replaces that kind’s finished result. A reader can miss a result if it is replaced before the next read. Initial configuration and resize share the `provision` task, so only one of them can be current for that task.
+
+**Database work.** List/Get returns the stored list with the VM. No extra lookup or separate Get per VM is needed. Fulfillment writes only when it accepts a request or the status changes. There is no new table, index, or periodic cleanup.
+
+**Docs and generated types.** Update the ComputeInstance API and resize guides for the new fields, CLI usage, and when a resize takes effect. Use the existing API and CRD generators and the approved UI API update process. No changes to Helm values, provider registrations, credentials, or Enclave Wizard controls are needed.
 
 ### Security Considerations
 
@@ -321,7 +340,9 @@ No new metrics, alerts, or Kubernetes events. Existing logs and diagnostics appl
 
 ### Drawbacks
 
-An additive API view and per-operation feedback require more persistence, validation, and client generation than a condition-only display. A terminal result intentionally does not keep older failures as history. Durable operation identity is needed to distinguish independent work and keep stale feedback from becoming a current result.
+Compared with a single VM condition, this design stores more data. The operator sends the operation ID with each job report, and Fulfillment checks that it matches the right request before saving the update. That prevents an old report from changing the wrong operation. Clients need updated API types to read the new fields.
+
+The VM record keeps current operations and up to one finished result per kind, not a full history. A tenant may miss a result if a new request of the same kind replaces it before the next read. No separate history component is needed.
 
 ## Alternatives (Not Implemented)
 
@@ -384,8 +405,8 @@ No new production service is needed. Reuse the existing Envtest, PostgreSQL, Kin
 ## Provenance
 
 Authored: draft @ design 0.15.0 - 87d14ea, workspace main @ f34109e7b
-Final: revise @ design 0.15.0 - 7653641, workspace main @ bee6d9812
+Final: revise @ design 0.15.0 - 7653641, workspace main @ 72c05da22
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"7653641","source_repo":"bee6d9812","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"7653641","source_repo":"72c05da22","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
