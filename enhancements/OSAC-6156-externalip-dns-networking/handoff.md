@@ -3,17 +3,17 @@
 **Feature** [OSAC-6156](https://redhat.atlassian.net/browse/OSAC-6156) · **UX task** [OSAC-8572](https://redhat.atlassian.net/browse/OSAC-8572) · **UI design task** [OSAC-8573](https://redhat.atlassian.net/browse/OSAC-8573)
 
 - **Status:** Approved by the researcher for OSAC-8573 on 2026-12-02
-- **Date:** 2026-12-02
+- **Last revised:** 2026-12-10
 - **Context and discovery revisions:** 1, enriched and approved
 - **Prototype iteration:** 3
-- **Evaluation cycles:** 3, revision 3 confirmed
+- **Evaluation:** Three December 2 cycles and a December 10 focused Standard review of the revised interactions. The researcher confirmed the findings. Both approved provider fixes passed a targeted Chromium recheck.
 - **Design system:** PatternFly 6 in the OSAC console
 
 ## Summary
 
 A tenant can find an External IP's DNS name from the reservation, even before attaching it to a workload. The display shows where the IPv4 is attached and what OSAC has observed about publishing its name. Tenant Admins read the assigned suffix, Cloud Provider Admins can assign the same registered domain to multiple tenants, and Cloud Infrastructure Admins can trace a former name after the allocation leaves inventory. Follow the detached `payments` reservation through the [role walkthroughs](#interaction-specs).
 
-The December 2 walkthroughs record the original evaluated prototype. That prototype used a separate withdrawal work ID. The current design stores each publication attempt on its reservation and retains that history after release. Figures 3–5 and the December 10 walkthrough below reflect the staged domain move and reservation-history interaction. [Technical design used for this revision](https://github.com/osac-project/enhancement-proposals/blob/99894148cefa13c1b78f3a0b4e109aabf9990407/enhancements/OSAC-6156-externalip-dns-networking/design.md#api-extensions)
+The December 2 walkthroughs record the original evaluated prototype. That prototype used a separate withdrawal work ID. The current design stores each publication attempt on its reservation and retains that history after release. Figures 3–5 and the December 10 walkthrough below reflect the staged domain move and reservation-history interaction. [Merged technical design](https://github.com/osac-project/enhancement-proposals/blob/994039f20724ad7f39aae42c4be2b84cd6150088/enhancements/OSAC-6156-externalip-dns-networking/design.md#api-extensions)
 
 ## Component Mapping
 
@@ -24,7 +24,7 @@ The December 2 walkthroughs record the original evaluated prototype. That protot
 | 3 | Publication evidence and copy | Text status, inline Alert, Button, live status message | Show the observed reason and applicable recovery action. Copy the name when usable as a name to check. On a claim conflict, label the candidate **Proposed DNS name** and make **Copy IP address** primary. |
 | 4 | Release | Existing eligibility gate, inline warning Alert, Cancel and explicit **Confirm release** buttons | Identify the selected reservation and explain what happens to its IP and owned DNS publication. Report release only when the operation succeeds. |
 | 5 | Tenant DNS settings | Card and DescriptionList | Show **External IP DNS naming** and **External IP DNS suffix** together. Keep **Identity domains / Login domain** in its own group. |
-| 6 | Provider settings editor | Form, Switch, Select, helper text, warning Alert, Save and Cancel | Choose a registered domain and set enablement. Explain that the chosen domain publishes all eligible names and IPv4s, including privately routed addresses. A change of suffix names both the current and proposed suffixes before Save. |
+| 6 | Provider settings editor | Form, Switch, Select, helper text, warning Alert, Save and Cancel | Choose a registered domain and set enablement. Explain that the chosen domain publishes all eligible names and IPv4s, including privately routed addresses. Show the saved and proposed suffixes before Save. If two registrations share a suffix, identify each by its provider-visible registration ID. |
 | 7 | Infrastructure DNS operations | Toolbar, Table, responsive rows, selectable reservation ID | Search or filter scoped, persisted work after release. Show former FQDN, zone, allocation identity and outcome. Open the reservation and select the matching destination in its history. |
 | 8 | Operation details | Heading and DescriptionList, text status and observed reason | Show tenant, original allocation ID, former FQDN and zone, desired state, outcome, observation time, safe reason and revision when supplied. |
 
@@ -52,7 +52,7 @@ The December 2 walkthroughs record the original evaluated prototype. That protot
 
 1. **Find a name.** Open Networking → External IPs. Search for the reservation, read the FQDN beside its DNS status, then open details for the reason or copy action. The independent reservation `payments` keeps its name when detached or attached to VM `build-07`. Automatic VM and standalone bare-metal allocations use their exact ExternalIP resource name, including the full workload UUID. Display the name fulfillment returns for all three paths.
 2. **Release a reservation.** For an eligible, detached independent reservation, open Release and read the inline warning. Cancel keeps it selected. Confirm acts on that allocation. Filtering it out clears selection and closes the confirmation. Restoring the row requires a fresh selection. Owned DNS withdrawal may continue after release or IP reuse. A never-published contested name creates no withdrawal.
-3. **Read or change the suffix.** The Tenant Admin can read the settings before any allocation exists. The Cloud Provider Admin edits the selected tenant, chooses a registered domain, and reviews the effects. Enabling requires a domain. Disable naming before changing the domain. If OSAC is still withdrawing old Services, show why the change is waiting and keep the saved assignment visible. Once the change succeeds the provider can re-enable naming. Old-zone DNS cleanup can continue. Disabling preserves the assignment, addresses and attachments and triggers withdrawal of owned records. Cancel discards the draft. Save sends changed writable settings, then shows the persisted result.
+3. **Read or change the suffix.** The Tenant Admin can read the settings before any allocation exists. The Cloud Provider Admin edits the selected tenant, chooses a registered domain, and reviews the effects. Enabling requires a domain. Disable naming before changing the domain. If local withdrawal blocks a save, keep the saved assignment and the draft visible. Explain why the last save failed and offer **Retry save** with the same draft. Once the change succeeds the provider can re-enable naming. Old-zone DNS cleanup can continue. Disabling preserves the assignment, addresses and attachments and triggers withdrawal of owned records. Cancel discards the draft. Save sends changed writable settings, then shows the persisted result.
 4. **Trace a withdrawal.** Locate an outstanding attempt by tenant, zone and former FQDN, open its live or archived reservation by ID, then select the destination and publication revision. Inspect the saved source, outcome, last observation and reason. Distinguish failed local deletion, local removal awaiting authoritative verification, verified removal and verified handoff to a legitimate successor. Cached answers may persist after removal.
 
 **Keyboard and focus.** Use named, native button and link behaviors. Tab reaches filters, reservation names, copy actions and confirmation controls. Enter activates a link, Enter or Space activates a button, and the domain select uses its standard arrow-key behavior. Opening allocation details moves focus to the heading. Closing details returns focus to the triggering allocation while present. Visible focus and a readable outcome must survive loading, validation and clipboard errors. Verify post-release keyboard continuation in the integrated console as an open evaluation item.
@@ -81,9 +81,9 @@ Northstar’s assigned suffix remains visible while naming is disabled. The tena
 
 ### Cloud Provider Admin · Review a domain move
 
-The provider has saved disablement and requested a move to `services.example.org`. The old assignment stays visible while local withdrawal is outstanding. The warning explains when to retry. The picker also explains what a public zone can disclose.
+The provider has saved disablement and requested a move to `services.example.org`. The last save was blocked by pending local withdrawal. The saved assignment and proposed suffix are both visible. **Retry save** resubmits the draft. The picker also explains what a public zone can disclose.
 
-![Northstar has naming disabled and access.example.net saved. The proposed services.example.org move is waiting for the hub to withdraw the previous source.](assets/04-domain-change.png)
+![Northstar has naming disabled and access.example.net saved. The last save for services.example.org was blocked by local withdrawal. Retry save and Cancel are available.](assets/04-domain-change.png)
 
 ### Cloud Infrastructure Admin · Trace cleanup after release
 
@@ -145,9 +145,9 @@ Beside the reservation name, show “For managed DNS, use up to 48 characters. A
 
 ### H-03 · Review a domain move
 
-**Given** naming is enabled, **when** the Cloud Provider Admin moves the tenant, **then** first save disablement with the H-12 interruption warning. After matching hub withdrawal and claim release, save the new assignment and then re-enable naming. Show the saved and proposed suffixes during the move. Cancel discards the draft. A local-withdrawal block retains the saved suffix and tells the provider when to retry. A former-writer block (`InfrastructureActionRequired`) directs the provider to infrastructure staff and omits writer details. After a successful disjoint move, show the saved assignment without an ongoing action warning, even while former-zone DNS verification continues. Before Save, explain that a public zone can disclose privately routed IPv4s. Distinguish duplicate suffix choices by registration ID and identify the infrastructure contact when no domain is assignable.
+**Given** naming is enabled, **when** the Cloud Provider Admin moves the tenant, **then** first save disablement with the H-12 interruption warning. After matching hub withdrawal and claim release, save the new assignment and then re-enable naming. Show the saved and proposed suffixes during the move. Cancel discards the draft. If local withdrawal blocks a save, describe that result as the last save attempt, retain the saved assignment and draft, and offer **Retry save**. Retry resubmits the same draft and displays the latest result. Only an authorized, current observation can support a live readiness indicator. A former-writer block (`InfrastructureActionRequired`) directs the provider to infrastructure staff and omits writer details. After a successful disjoint move, show the saved assignment without an ongoing action warning, even while former-zone DNS verification continues. Before Save, explain that a public zone can disclose privately routed IPv4s. When the saved and proposed registrations have the same suffix, display both provider-visible registration IDs before Save and after a rejection and identify the infrastructure contact when no domain is assignable.
 
-**Trace** · Journey 3, D4, IC-1/2, EVL-3
+**Trace** · Journey 3, D4, IC-1/2, EVL-3, EVL-16, EVL-17
 
 ### H-04 · Find the original withdrawal
 
@@ -241,7 +241,7 @@ The December 10 mock exercises the provider and infrastructure outcomes describe
 
 ## Deferred Findings
 
-The researcher confirmed all eleven Minor ratings and deferred these refinements on 2026-12-02. The four earlier repairs, EVL-1, EVL-2, EVL-3 and EVL-10, are reflected in the acceptance criteria. [Walkthrough results](#walkthrough-results)
+The researcher confirmed all eleven Minor ratings and deferred these refinements on 2026-12-02. The December 10 review carried EVL-9 forward and added EVL-18 for OSAC-8573 to make the former DNS name and outcome visible in narrow cleanup results. The four earlier repairs, EVL-1, EVL-2, EVL-3 and EVL-10, are reflected in the acceptance criteria. [Walkthrough results](#walkthrough-results)
 
 | Finding | Deferred refinement |
 | --- | --- |
@@ -260,7 +260,7 @@ The researcher confirmed all eleven Minor ratings and deferred these refinements
 ## Research Context
 
 - Discovery revision 1 used the UX task, feature decisions and reviewed console source. No participant research was available. The discovery brief supplies the user needs and the evidence for the role and data mapping. [UX task](https://redhat.atlassian.net/browse/OSAC-8572)
-- The starting PRD merged in #572. The amended requirements, decisions D1–D6 and implementation contracts IC-1 through IC-7 are pinned to the revision used in discovery. Design PR #578 was open at ingest. Reconcile any subsequent contract changes during UI design. [Starting PRD](https://github.com/osac-project/enhancement-proposals/pull/572) · [Amended PRD](https://github.com/osac-project/enhancement-proposals/blob/4a1540ad6a9e3f0e4e67e27a080c34a6e9d20559/enhancements/OSAC-6156-externalip-dns/prd.md) · [Clarifications](https://github.com/osac-project/enhancement-proposals/blob/4a1540ad6a9e3f0e4e67e27a080c34a6e9d20559/enhancements/OSAC-6156-externalip-dns/clarifications.md) · [Design](https://github.com/osac-project/enhancement-proposals/blob/4a1540ad6a9e3f0e4e67e27a080c34a6e9d20559/enhancements/OSAC-6156-externalip-dns/design.md)
+- The starting PRD merged in #572. The amended requirements, decisions D1–D6 and implementation contracts IC-1 through IC-7 are pinned to the revision used in discovery. Design PR #578 was open at ingest and has since merged. The December 10 review used the merged domain-move and reservation-history contracts. [Starting PRD](https://github.com/osac-project/enhancement-proposals/pull/572) · [Amended PRD](https://github.com/osac-project/enhancement-proposals/blob/4a1540ad6a9e3f0e4e67e27a080c34a6e9d20559/enhancements/OSAC-6156-externalip-dns/prd.md) · [Clarifications](https://github.com/osac-project/enhancement-proposals/blob/4a1540ad6a9e3f0e4e67e27a080c34a6e9d20559/enhancements/OSAC-6156-externalip-dns/clarifications.md) · [Design](https://github.com/osac-project/enhancement-proposals/blob/4a1540ad6a9e3f0e4e67e27a080c34a6e9d20559/enhancements/OSAC-6156-externalip-dns/design.md)
 - Prototype iteration 3 and evaluation revision 3 used fixtures in the existing console. Three independent heuristic inspections and 47 fresh Chromium captures covered 1440 × 900 and 390 × 844. All four authorized repairs held. The evaluation found eleven Minor issues and zero Major or Critical issues. Live authorization, real DNS and assistive-technology conformance remain implementation and qualification work. [Deferred findings](#deferred-findings)
 
 ### Walkthrough results
@@ -284,6 +284,10 @@ Chromium exercised the two revised tasks with controlled fixture responses at 11
 | Provider changes the tenant domain | Cancel preserved enabled naming. Disable saved during simulated domain unavailability. While local withdrawal was outstanding, changing the assignment or re-enabling showed a retry reason. The saved suffix remained visible. Once the hub acknowledgement was simulated, a disjoint move succeeded and naming could be enabled again. Selecting the overlapping registration showed an infrastructure contact without writer details. |
 | Infrastructure admin investigates a former name | Searching the former FQDN returned the archived reservation. Keyboard activation opened its history. Selecting the destination and revision distinguished failed local deletion, pending DNS verification, verified removal and verified successor ownership. The fixture contained no attempt for the contested new name. Exact-ID lookup retained the verified entry after it left the outstanding list. |
 
+Three independent AI reviewers then inspected the revised interactions. The researcher endorsed one Major finding (EVL-16, retry feedback) and three Minor findings, EVL-17 (registration comparison), EVL-18 (mobile cleanup results), and the recurring EVL-9 (disabled tenant guidance). EVL-18 and EVL-9 are deferred to OSAC-8573.
+
+After the two provider fixes, Chromium repeated the walkthrough at both widths. A blocked retry retained the selected destination. With the editor still open, the next retry after simulated local acknowledgement saved that same draft and cleared the warning. In the overlapping case, both saved and proposed registration IDs were visible before save and after rejection. Figure 4 shows the revised retry action.
+
 The tenant read view also showed the assigned suffix, login domain and resolver guidance while naming was disabled. These were mock browser checks without participant sessions, live access-control tests or DNS observations.
 
 ---
@@ -291,8 +295,8 @@ The tenant read view also showed the assigned suffix, login domain and resolver 
 ## Provenance
 
 Authored: handoff @ ux-design 0.5.0 - 760cf64, workspace main @ 26d4c2b9c
-Final: revise [manual] @ ux-design 0.5.0 - 88d2544, workspace main @ a0d2ed385
+Final: revise @ ux-design 0.5.0 - 88d2544, workspace main @ a0d2ed385
 
 > Context changed between handoff and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
