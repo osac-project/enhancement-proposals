@@ -391,7 +391,8 @@ components:
           type: string
           description: >
             OSAC provider-agnostic attribution id. Usage events carry this value
-            only while the tenant's billing state is CONNECTED. When the
+            only while it is non-empty and the tenant's billing state is CONNECTED or
+            BILLING_NOT_CONFIGURED (billing off, manual value). When the
             provider exposes account externalId, assignment validation matches
             this value against that field. It is not the OSAC tenant id or the
             provider's native account_id.
