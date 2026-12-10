@@ -15,6 +15,8 @@ QE leads Infoblox qualification as a manual release exercise and also queries th
 
 Poll for final outcomes within the suite's configured test deadline. Capture last observations on timeout. A test deadline bounds the run and sets no product SLA. Record the actual identity of the replacement and a separate unrelated control. An identical IPv4 alone cannot distinguish them.
 
+**Evidence for a retained predecessor TXT (TC-D4-02 and TC-D6-03).** Apply this exception separately to each TXT that still names the original Service at the replacement checkpoint. Save its FQDN and original authoritative value. Account for all writes to that marker from the baseline through the replacement-only reconciliation and its authoritative sample. Check that the trace captured the original creation and final withdrawal. Validate the trace on a separate disposable record with a rewrite that leaves the same final TXT value. QE may reuse that validation for the same capture configuration. A gap, an unresolved write, or a batch whose affected records cannot be identified leaves retention unverified. Matching before-and-after answers alone cannot establish retention. A rewrite with the predecessor label fails the case. Inconclusive evidence leaves the run unqualified under the exception. When all markers name the replacement, use the ordinary handoff and final-withdrawal assertions.
+
 ## Test Case Index
 
 | ID | Scenario | IC | Priority |
@@ -403,7 +405,11 @@ TC-D4-04 and TC-D4-08 require two available OSAC publishers in one authority/vie
 |---|---|---|
 | IC-2, IC-3, IC-4, IC-5 | critical | manual |
 
-**Execution:** VM, DNS. **Preconditions:** Networking QE uses an isolated Infoblox zone with one reusable IPv4, an independent reader in the intended view and control over only the publisher’s provider connection. Keep the publisher Pods running with access to the Kubernetes API. Capture time-correlated hub and publisher observations for the reconciliation passes. Save the original allocation and Service identities, its authoritative A and all ownership TXT, an uncontested survivor’s FQDN and address, and unrelated tenant and foreign-owner controls. Include a second published reservation with a distinct name to release without replacement.
+**Execution:** VM, DNS. **Preconditions:** Networking QE uses an isolated Infoblox zone with one reusable IPv4, an independent reader in the intended view and control over only the publisher’s provider connection. Keep the publisher Pods running with access to the Kubernetes API. Capture time-correlated hub and publisher observations for the reconciliation passes.
+
+To evaluate a stale label, collect the grid’s record-level WAPI audit for the isolated view or a sanitized lab trace on its only writer’s WAPI path. Start before original publication and continue through final withdrawal. Use a source that identifies the TXT name or resolvable object reference, the mutation and its outcome, including subrequests in a batch. Verify this visibility on the deployed NIOS version. [NIOS audit settings](https://infoblox-docs.atlassian.net/wiki/spaces/nios90/pages/1393852570/Specifying%2Bthe%2BAudit%2BLog%2BType)
+
+Save the original allocation and Service identities, its authoritative A and all ownership TXT, an uncontested survivor’s FQDN and address, and unrelated tenant and foreign-owner controls. Include a second published reservation with a distinct name to release without replacement.
 
 ##### Steps
 
@@ -415,7 +421,7 @@ TC-D4-04 and TC-D4-08 require two available OSAC publishers in one authority/vie
 
 ##### Expected Results
 
-- While the replacement is live, require exactly its IPv4, the expected publisher in both TXT forms and evidence from steps 2–3 tying the writer’s pass to the replacement. Record any marker that still names the known retired Service. That attribution alone is acceptable only if final withdrawal removes all three RRsets by the deadline and the controls are preserved. A missing marker, missing or unrelated source label, foreign owner or inconclusive evidence blocks qualification.
+- While the replacement is live, require exactly its IPv4, the expected publisher in both TXT forms and evidence from steps 2–3 tying the writer’s pass to the replacement. Apply the [retained-TXT evidence rule](#authoritative-publication-check) to the audit or lab trace for each marker that still names the retired Service. Accept the limitation only if final withdrawal removes all three RRsets by the deadline and the controls are preserved. A missing marker, missing or unrelated source label, foreign owner or inconclusive evidence blocks qualification.
 - At convergence the survivor has its original FQDN and address, and the allocation created while disabled has its own FQDN and address. Each TXT identifies its current Service. The distinct name released without replacement passes the authoritative cleanup check. Both controls match their saved values at every sample.
 
 #### TC-D4-03: Move between accessible publication domains
@@ -728,7 +734,7 @@ The bad-reference control yields no intended A/TXT and fails onboarding. The cor
 |---|---|---|
 | IC-4 | high | automated |
 
-**Execution:** BIND. **Preconditions:** Provision a disposable BIND9 zone supporting TSIG-signed RFC 2136 and zone transfers. Configure the pinned publisher's Service source to select `ClusterIP` and OSAC's label and to accept hostname annotations. Use distinct Service names for the original and replacement allocations. Configure the registry prefix and TXT options to match the evaluated build. For 1.3.12 the fixture uses `external-dns-` with TXT encryption disabled.
+**Execution:** BIND. **Preconditions:** Provision a disposable BIND9 zone supporting TSIG-signed RFC 2136 and zone transfers. Configure the pinned publisher's Service source to select `ClusterIP` and OSAC's label and to accept hostname annotations. Use distinct Service names for the original and replacement allocations. Configure the registry prefix and TXT options to match the evaluated build. For 1.3.12 the fixture uses `external-dns-` with TXT encryption disabled. Have the harness record RFC 2136 UPDATE requests and their BIND responses on the fixture’s only update path, from original publication through final withdrawal. Inspect the operations in each accepted update, including whole-name or RRset deletion and delete/add within one message. [RFC 2136 update operations](https://datatracker.ietf.org/doc/html/rfc2136#section-2.5)
 
 **CI polling rule.** For each publication, handoff or withdrawal checkpoint in either timing, start a 30-second monotonic deadline when the fixture releases that source state to the publisher. Drive a reconciliation immediately. After it completes, query the BIND authority directly for the A and every expected TXT in one sample. While the sample is incomplete, repeat reconciliation and sampling at one-second intervals without overlapping passes. Bound reconciliation and DNS queries by the remaining deadline. Pass only when one complete sample matches the checkpoint before expiry. A timeout or non-authoritative response cannot satisfy an absence check. At expiry fail that timing and save the elapsed time, pass count, last A/TXT answers and query errors. These are harness timings for the isolated BIND9 contract.
 
@@ -748,7 +754,7 @@ For each candidate registry configuration, derive the legacy and typed owner nam
 
 ##### Expected Results
 
-- Both timings require the exact IPv4 and the expected publisher owner in every required TXT while the replacement is live. If the old records were removed first, all new markers must identify the replacement. If the old records survived, the recorded predecessor is the only other permissible source label. Record that limitation separately for each marker. Missing, extra or foreign ownership data fails the case.
+- Both timings require the exact IPv4 and the expected publisher owner in every required TXT while the replacement is live. If the old records were removed first, all new markers must identify the replacement. In the replacement-only timing, apply the [retained-TXT evidence rule](#authoritative-publication-check) to the RFC 2136 trace for each marker that still names the predecessor. Record the limitation only for markers shown to have survived untouched. Missing, extra or foreign ownership data fails the case.
 - In both timings, final withdrawal must produce authoritative negative answers for the A and every expected TXT by the deadline. The foreign control must keep its original A and TXT at every checkpoint. Missing evidence for the replacement-only pass or cleanup cannot qualify the run.
 
 ## Gaps

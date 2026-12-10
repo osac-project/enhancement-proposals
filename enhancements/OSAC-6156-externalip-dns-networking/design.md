@@ -62,7 +62,7 @@ flowchart LR
 2. Preserve each previous destination and its ownership evidence through archive.
 3. On allocation release, the existing hub finalizer removes the owned Service before calling Fabric. When the allocation stays live, release its claim after the hub reports withdrawal for the current intent.
 4. After local withdrawal, allow a move to disjoint names. An overlapping former writer must retire first.
-5. Retire a used registration only after draining its sources, resolving uncertain writes and verifying authoritative ownership in the intended view. Keep the last writer available for cleanup until then.
+5. Retire a used registration only after draining its sources, resolving uncertain writes and verifying authoritative ownership in the intended view. Fulfillment blocks configuration changes that would remove the last usable writer until the Cloud Infrastructure Admin records the DNS team’s cleanup or handoff evidence. This guard covers archived attempts after the last allocation is released.
 6. Accept feedback only for the matching allocation, hub object and intent revision.
 
 [Transaction and withdrawal rules](#transaction-and-withdrawal-rules) · [Coexistence with CaaS](#coexistence-with-caas)
@@ -293,7 +293,7 @@ On the evaluated build, runtime source withdrawal cannot confirm authoritative r
 
 ## Open Questions
 
-Can a simpler OSAC guard prevent removal of the last usable writer, or should the infrastructure admin take responsibility for safe retirement? Moving that responsibility entirely to the admin would require a change to D4. This draft keeps the current protection pending that decision. [Retirement discussion](https://github.com/osac-project/enhancement-proposals/pull/578#discussion_r4873620868)
+None for 0.6. D4 assigns retirement enforcement to Fulfillment under [guard rail 5](#guard-rails).
 
 ## Test Plan
 
@@ -319,7 +319,7 @@ QE verifies credential rotation, the supported External DNS Operator’s publica
 
 **Replacement ownership (D4, D6).** Exercise both BIND9 timings and the delayed handoff in the intended Infoblox view. Tie the replacement allocation to its distinct Service and show that the writer reconciled that Service as the sole source for the reused name. Verify the exact IPv4 and expected publisher owner in every required TXT. Preserve foreign records throughout. Withdraw the replacement without editing DNS and verify authoritative absence of its A and every expected TXT. Missing records while the replacement is live, unexpected owners, incomplete cleanup or unverified timing block qualification.
 
-Record each TXT’s Kubernetes source label separately. On a same-publisher, same-name, same-IPv4 handoff where the old records survived, a marker may still name the documented predecessor. QE may record that as a known limitation only after the complete lifecycle passes. Freshly created markers must identify the current Service. Missing, unknown or foreign attribution falls outside this exception. [Infoblox handoff](testplan.md#tc-d4-02-converge-after-outage-re-enable-and-same-nameip-reuse) · [BIND9 handoff](testplan.md#tc-d6-03-verify-publication-handoff-and-cleanup-against-authoritative-bind9-in-routine-ci)
+Record each TXT’s Kubernetes source label separately. On a same-publisher, same-name, same-IPv4 handoff, a TXT may still name the documented predecessor if record-level evidence shows that marker survived untouched and the complete lifecycle passes. A marker created or rewritten during handoff must identify the current Service. Missing, unknown or foreign attribution falls outside this exception. [Infoblox handoff](testplan.md#tc-d4-02-converge-after-outage-re-enable-and-same-nameip-reuse) · [BIND9 handoff](testplan.md#tc-d6-03-verify-publication-handoff-and-cleanup-against-authoritative-bind9-in-routine-ci)
 
 To offer same-Fulfillment writer migration, qualify the actual publisher and provider configuration under [TC-D4-08](testplan.md#tc-d4-08-move-overlapping-record-names-between-writers-in-the-same-view), including preservation of each writer’s authoritative A and ownership TXT while both can write the suffix.
 
@@ -371,4 +371,4 @@ Final: revise @ design 0.17.0 - 88d2544, workspace main @ a0d2ed385
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","respond","revise","respond","revise","revise","respond","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise","respond","revise","respond","respond","respond","respond","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","respond","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","respond","respond","revise","respond","revise","revise","respond","revise","revise","revise","respond","revise","revise","revise","revise","respond","revise","respond","revise","respond","respond","respond","respond","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","respond","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
