@@ -314,7 +314,8 @@ class EntryPointTests(unittest.TestCase):
                         mock.patch.object(tp_review, "gh", gh), \
                         mock.patch.object(tp_review, "fetch_pr_documents",
                                           return_value={"head_repo": head_repo}), \
-                        mock.patch.object(tp_review, "run_review") as review:
+                        mock.patch.object(tp_review, "run_review", side_effect=lambda *args, **kw:
+                                          kw["after_review"]()) as review:
                     tp_review.main()
                 self.assertEqual(review.call_args.args[1], "test-plan-review")
                 if head_repo == REPO:
@@ -666,7 +667,8 @@ class PublicationTests(unittest.TestCase):
                     with self.assertRaisesRegex(scope.ReviewSkipped, "PR head moved"):
                         tp_review.run_review(hooks, skill, "TP-42", {}, work_dir, model="test")
                 publish.assert_not_called()
-                self.assertEqual(list(work_dir.iterdir()), [])
+                self.assertEqual([path for path in work_dir.iterdir() if path.name != "_run"], [])
+                self.assertTrue((work_dir / "_run" / "claude-otel.jsonl").is_file())
 
     def test_tp_read_failure_at_publication_stops_score_and_response_writes(self):
         snapshot = scope.PullSnapshot(HEAD, BASE, "main", 1)

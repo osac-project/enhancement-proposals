@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import quote
 
@@ -21,6 +22,7 @@ import ep_review_scope as scope
 from ep_paths import top_level_enhancement_dir
 from tp_hooks import TestPlanHooks
 from tp_model import complete
+from tp_telemetry import ReviewTrace
 
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "osac-project/enhancement-proposals")
@@ -262,7 +264,7 @@ def accumulate_usage(totals, usage):
 
 
 def request_verdict(prompt_text, *, max_tokens, model, complete_fn=None,
-                    attempts=2):
+                    attempts=2, telemetry=None):
     """Ask for a verdict, retrying once when the model returns invalid JSON.
 
     The returned usage is the sum over every attempt, including the ones that
@@ -279,25 +281,57 @@ def request_verdict(prompt_text, *, max_tokens, model, complete_fn=None,
                 f"{last_error}. Return only the JSON object, with "
                 "double-quoted keys and strings, and no other text."
             )
-        output, usage = complete_fn(
-            request, SYSTEM_PROMPT, max_tokens=max_tokens, model=model
-        )
-        accumulate_usage(totals, usage)
-        stop_reason = usage.get("stop_reason")
-        if stop_reason not in (None, "end_turn"):
-            raise RuntimeError(
-                f"Vertex AI response ended early: {stop_reason}"
+        with telemetry.attempt() if telemetry else nullcontext() as span:
+            output, usage = complete_fn(
+                request, SYSTEM_PROMPT, max_tokens=max_tokens, model=model
             )
-        try:
-            return parse_verdict(output), totals
-        except (json.JSONDecodeError, ValueError) as exc:
-            last_error = exc
+            if span:
+                span.record_usage(usage)
+            accumulate_usage(totals, usage)
+            stop_reason = usage.get("stop_reason")
+            if stop_reason not in (None, "end_turn"):
+                if span:
+                    span.error_category = "incomplete_output"
+                raise RuntimeError(
+                    f"Vertex AI response ended early: {stop_reason}"
+                )
+            try:
+                return parse_verdict(output), totals
+            except (json.JSONDecodeError, ValueError) as exc:
+                if span:
+                    span.outcome = "error"
+                    span.error_category = "invalid_output"
+                last_error = exc
     raise RuntimeError(
         f"Model returned invalid JSON after {attempts} attempts: {last_error}"
     )
 
 
-def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model):
+def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model, after_review=None):
+    """Run with exclusive use of work_dir, from the skip check through tracing."""
+    with ReviewTrace(work_dir, skill_name, model) as telemetry:
+        owned_outputs = set()
+        try:
+            result = _run_review(
+                hooks, skill_name, ticket_key, ticket, work_dir,
+                model=model, telemetry=telemetry, owned_outputs=owned_outputs,
+            )
+            if after_review is not None:
+                after_review()
+            return result
+        except (scope.ReviewSkipped, scope.ReviewReadError) as error:
+            if isinstance(error, scope.ReviewSkipped):
+                telemetry.root.outcome = "stale"
+            for output in owned_outputs:
+                try:
+                    output.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
+
+
+def _run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model,
+                telemetry, owned_outputs):
     ticket = {**ticket, "_skill_name": skill_name}
     if skill_name == "test-plan-score":
         already_scored = hooks.check_already_scored(
@@ -305,12 +339,14 @@ def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model):
         )
         if already_scored:
             print(f"  [{skill_name}] {already_scored} — skipping")
+            telemetry.root.outcome = "skipped"
             return
 
     work_dir = Path(work_dir)
     if work_dir.exists():
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True)
+    telemetry.root.error_category = "context_error"
     hooks.write_context(
         ticket_key=ticket_key, ticket=ticket, mode="resolve", work_dir=work_dir
     )
@@ -318,27 +354,35 @@ def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model):
         ticket_key=ticket_key, mode="resolve", skill_name=skill_name
     )
     prompt_text = render_prompt(prompt, work_dir)
+    telemetry.root.error_category = "model_error"
     if skill_name == "test-plan-score":
         verdict, usage = request_verdict(
-            prompt_text, max_tokens=4096, model=model
+            prompt_text, max_tokens=4096, model=model, telemetry=telemetry
         )
     else:
-        output, usage = complete(
-            prompt_text, SYSTEM_PROMPT, max_tokens=12000, model=model
-        )
-        if usage.get("stop_reason") not in (None, "end_turn"):
-            raise RuntimeError(
-                f"Vertex AI response ended early: {usage['stop_reason']}"
+        with telemetry.attempt() as span:
+            output, usage = complete(
+                prompt_text, SYSTEM_PROMPT, max_tokens=12000, model=model
             )
+            span.record_usage(usage)
+            if usage.get("stop_reason") not in (None, "end_turn"):
+                span.error_category = "incomplete_output"
+                raise RuntimeError(
+                    f"Vertex AI response ended early: {usage['stop_reason']}"
+                )
 
+    telemetry.root.error_category = "review_error"
     hooks.ensure_current()
 
     summary = usage_summary(usage)
     print(f"  [{skill_name}] {summary}")
 
+    telemetry.root.error_category = "validation_error"
     if skill_name == "test-plan-score":
         verdict["_cost_summary"] = summary
-        (work_dir / "verdict.json").write_text(json.dumps(verdict, indent=2))
+        output_path = work_dir / "verdict.json"
+        output_path.write_text(json.dumps(verdict, indent=2))
+        owned_outputs.add(output_path)
         _, errors = hooks.validate_scores(
             ticket_key=ticket_key, ticket=ticket, mode="resolve",
             work_dir=work_dir,
@@ -346,7 +390,9 @@ def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model):
         if errors:
             raise RuntimeError("Invalid score output: " + "; ".join(errors))
     else:
-        (work_dir / "testplan-output.md").write_text(output.strip() + "\n")
+        output_path = work_dir / "testplan-output.md"
+        output_path.write_text(output.strip() + "\n")
+        owned_outputs.add(output_path)
         _, errors = hooks.validate_testplan_output(
             ticket_key=ticket_key, ticket=ticket, mode="resolve",
             work_dir=work_dir,
@@ -355,6 +401,7 @@ def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model):
             raise RuntimeError("Invalid revised test plan: " + "; ".join(errors))
         verdict = {"_cost_summary": summary}
 
+    telemetry.root.error_category = "publication_error"
     hooks.ensure_current()
     hooks.apply_labels(
         ticket_key=ticket_key,
@@ -363,6 +410,8 @@ def run_review(hooks, skill_name, ticket_key, ticket, work_dir, *, model):
         work_dir=work_dir,
         ticket=ticket,
     )
+    if getattr(hooks, "publication_failed", False) is True:
+        telemetry.root.outcome = "error"
 
 
 def main():
@@ -434,12 +483,15 @@ def review_pr(pr_number, head_sha, mode, shadow, model):
     ticket_key = f"TP-{pr_number}"
     print(f"EP slug: {ep_slug}, branch: {pr.get('head', {}).get('ref', '')}")
 
-    try:
-        work_dir = Path(f"workdir-{skill_name}")
-        run_review(hooks, skill_name, ticket_key, ticket, work_dir, model=model)
+    def after_review():
         if mode == "respond" and not shadow and pr_data["head_repo"] != REPO:
             ensure_current()
             scope.set_output("response_snapshot", snapshot.serialize())
+
+    try:
+        work_dir = Path(f"workdir-{skill_name}")
+        run_review(hooks, skill_name, ticket_key, ticket, work_dir,
+                   model=model, after_review=after_review)
     except (scope.ReviewSkipped, scope.ReviewReadError):
         raise
     except Exception as exc:
