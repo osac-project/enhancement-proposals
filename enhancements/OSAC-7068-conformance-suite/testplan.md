@@ -457,16 +457,18 @@ The core creates no Tenant and no resources, so cleanup and leftovers are deferr
 
 ##### Preconditions
 
-- A synthetic tree with generic, vmaas, bmaas, caas, netris, multi-selector, and informing tests.
+- A synthetic tree with generic, vmaas, vmaas_additional, bmaas, caas, netris, multi-selector, and informing tests.
 
 ##### Steps
 
-1. Run `list` with `profiles: [vm]`.
+1. Run `list` with `profiles: [vm, vm_additional]`.
 2. Read `conformance-plan.yaml`.
+3. Run `list` with `profiles: [vm]` in a fresh results directory and read its plan.
 
 ##### Expected Results
 
-- The plan holds the union of `generic` and `vmaas` tests.
+- The first plan holds the union of `generic`, `vmaas`, and `vmaas_additional` tests, the selectors of the shipped `vm` and `vm_additional` profiles.
+- The second plan holds the `generic` and `vmaas` tests and no `vmaas_additional` test, because the shipped `vm` profile's only selector is `vmaas`.
 - Each test has `id`, `key`, `name`, `profiles`, and `markers`.
 - `complete` is `true`.
 

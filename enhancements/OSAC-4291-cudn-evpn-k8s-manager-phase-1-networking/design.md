@@ -87,7 +87,8 @@ OSAC's NetworkClass dispatcher supports dual-manager provisioning (fabric + k8s)
 
 - Cross-cluster VM networking: one tenant's VMs on more than one cluster, or VMs on different clusters sharing a VirtualNetwork or Subnet (deferred to OSAC-3667 Phase 2)
 - Inter-subnet L3 routing between VMs on same cluster (requires OVN Connectors)
-- Multiple fabric-reachable VM networks per VirtualNetwork, or multi-NIC VMs with a NIC per Subnet (deferred to Phase 2 when OVN-K supports secondary CUDNs)
+- Multiple fabric-reachable VM networks per VirtualNetwork (deferred to Phase 2)
+- A VM's additional interfaces: [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md) builds them, because OVN-Kubernetes supports EVPN only on primary networks. This manager builds each VM's primary interface only.
 - IPv6 or dual-stack support (Phase 1 is IPv4-only)
 - Automatic gateway MAC coordination (manual prerequisite) (physical hosts on an EVPN Subnet only; open, contract §4.9)
 - Automatic VTEP provisioning (manual prerequisite)
@@ -96,7 +97,7 @@ OSAC's NetworkClass dispatcher supports dual-manager provisioning (fabric + k8s)
 
 **Central Design Statement:**
 
-Phase 1 extends an existing Netris VPC and its VNets into OpenShift. **A VirtualNetwork has one hub CUDN, owned by the first Subnet whose Kubernetes create claims it.** Every Subnet with `cudn_evpn` is provisioned through both managers, and sibling Subnets are accepted. The owner Subnet keeps the CUDN and supports VMs; a VM attachment on a sibling Subnet fails at apply; the tenant sees its eligibility fields and `SubnetDoesNotSupportVMs` with fixed guidance to choose a supported Subnet. Bare-metal attachments on that sibling continue to work. Secondary CUDNs and multi-NIC VMs remain deferred.
+Phase 1 extends an existing Netris VPC and its VNets into OpenShift. **A VirtualNetwork has one hub CUDN, owned by the first Subnet whose Kubernetes create claims it.** Every Subnet with `cudn_evpn` is provisioned through both managers, and sibling Subnets are accepted. The owner Subnet keeps the CUDN and supports VMs; a VM attachment on a sibling Subnet fails at apply; the tenant sees its eligibility fields and `SubnetDoesNotSupportVMs` with fixed guidance to choose a supported Subnet. Bare-metal attachments on that sibling continue to work. Secondary CUDNs remain deferred; a VM's additional interfaces are built by [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md).
 
 This design introduces a new k8s manager (`cudn_evpn`) registered via osac-installer ConfigMap, used when a NetworkClass declares `k8s_manager: "cudn_evpn"`.
 
@@ -419,6 +420,14 @@ An already successful sibling is not automatically promoted. Its overlay range r
 - Kubernetes `apply_network_attachment` adds `osac.openshift.io/compute-instance-id: <VM ID>` to each selected group's podSelector and returns `vm_attachment: {namespace: osac-vn-<VN ID>}`. `delete_network_attachment` removes the VM ID. A rule update replaces the rules and keeps the members; a bind or unbind changes the members and keeps the rules.
 - A VM with no SecurityGroup gets only the baseline deny. On a sibling Subnet, `apply_network_attachment` fails as final with the VM eligibility diagnostic; its delete succeeds because nothing was bound.
 
+**Namespace shared with the additional-role manager:**
+
+A VM with additional interfaces runs in the namespace of its primary interface, `osac-vn-<VirtualNetwork API ID>`, and [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md) writes its own objects there: a namespace label `subnet.osac.openshift.io/<Subnet API ID>` per attached additional-role Subnet and MultiNetworkPolicies with its own owner labels ([contract §4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#osac-kubernetes-manager-tasks-osac-internal)). `cudn_evpn` receives only the primary interface's attachment.
+
+- `cudn_evpn` changes and deletes only objects whose owner labels are its own. A re-run of `create_virtual_network` restores its own namespace labels and annotations with a merge patch and never replaces the namespace's label set.
+- Its NetworkPolicies act on the primary network only; they neither allow nor block traffic on additional interfaces.
+- Every task accepts the contract's `vm_services` input, which for `cudn_evpn` is always `{gateway: kubernetes, dhcp: kubernetes, default_route: true}` and changes nothing.
+
 **`delete_subnet` ownership:**
 
 The [role](https://github.com/osac-project/osac/blob/main/osac-aap/collections/ansible_collections/osac/templates/roles/cudn_evpn/README.md#tasks) reads the CUDN and removes it only if its tenant, VirtualNetwork, manager, and owner labels identify this Subnet. Deletion uses the observed UID as a precondition and waits until the CUDN is gone. An absent CUDN or a sibling's CUDN needs no change. This task never deletes the VirtualNetwork namespace, its baseline deny, or its SecurityGroup policies.
@@ -658,7 +667,7 @@ Cloud Infrastructure Admin must configure VTEP, FRRConfiguration, BGP underlay, 
 
 Only the first Subnet whose Kubernetes `create_subnet` claims the VirtualNetwork's hub network can host VMs. Every Subnet with `cudn_evpn` is accepted and provisions its Fabric VNet; sibling Subnets carry bare-metal workloads, and a VM attachment on one fails finally. Tenants see Subnet eligibility and the ComputeInstance `SubnetDoesNotSupportVMs` reason with fixed guidance to choose a supported Subnet.
 
-**Trade-off justification:** OVN Connectors (inter-subnet routing) and OVN-K secondary CUDN support (multi-NIC VMs) are pending. Phase 1 delivers EVPN bridging on each tenant's VM-hosting cluster with one CUDN per VirtualNetwork. Phase 2 will enable: (1) OVN Connectors for inter-subnet routing between VMs, (2) OVN-K secondary CUDN support for multi-NIC VMs (one NIC per subnet).
+**Trade-off justification:** OVN Connectors (inter-subnet routing) and OVN-K secondary CUDN support are pending. Phase 1 delivers EVPN bridging on each tenant's VM-hosting cluster with one CUDN per VirtualNetwork. Phase 2 will enable OVN Connectors for inter-subnet routing between VMs. A VM's additional interfaces are built by [`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md), not by this manager.
 
 **Sequential Provisioning Latency:**
 
