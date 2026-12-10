@@ -43,7 +43,7 @@ The Cloud Provider Admin creates a `ComputeInstanceAdoption` and checks its prog
 - An `InstanceType` and boot `StorageTier`.
 
 1. Fulfillment checks access and OSAC records on submission, then uses tenant placement to select the VM’s cluster.
-2. The operator verifies the VM and disk. Fulfillment checks eligibility and quota.
+2. The operator verifies the VM and disk. Fulfillment checks eligibility.
 3. Fulfillment saves the `ComputeInstance` before creating its hub object. The operator saves the original settings, applies any required resize, and sets up the `NetworkAttachment`.
 4. Fulfillment creates the boot `Volume` first. It then links the `Volume` to the same `ComputeInstance` and records handoff.
 
@@ -119,15 +119,15 @@ The provider enables existing [quota enforcement](https://github.com/osac-projec
 | Network | The selected Subnet is ready, supports VMs, and matches the VM's namespace and cluster. All groups are ready and from the same tenant and `VirtualNetwork`. Use no defaults or fallback. |
 | Boot disk | Follow the VM’s boot disk reference to its `PersistentVolumeClaim` and the bound `PersistentVolume`. Both must match the [normal `StorageClass`](https://github.com/osac-project/osac/blob/main/docs/storage/concepts/storageclass.md) for the selected tier, tenant, and cluster. Apply the disk checks below. |
 | Size | Compare the configured and running size with the selected `InstanceType`. Use [normal in-place resize](https://github.com/osac-project/osac/blob/main/docs/guides/developer/computeinstance-resize-guide.md) for CPU or memory only. Require a way to restore the old settings on the same VM and disk. |
-| Quota | Use native tenant and project checks for selected compute size and boot disk capacity before changing the VM. Keep normal checks when saving records and count each resource once. |
+| Quota | Adoption may put the tenant or project over quota. At handoff, OSAC counts the VM and its boot disk toward quota. Normal quota rules apply after handoff. |
 
 ### Failure Handling and Recovery
 
 | Failure | What happens | Recovery | What the user sees |
 |---|---|---|---|
-| Access denied, target cannot be verified, or eligibility check fails | No change to the VM or disk. | Fix the reported issue before retrying. | Normal access or quota error, or a reason such as `WORKLOAD_ACCESS_DENIED` or `STORAGE_CLASS_MISMATCH`. For a duplicate, use `ALREADY_EXISTS` only if the caller can see the instance. Otherwise use `ADOPTION_UNAVAILABLE`. |
+| Access denied, target cannot be verified, or eligibility check fails | No change to the VM or disk. | Fix the reported issue before retrying. | Normal access error, or a reason such as `WORKLOAD_ACCESS_DENIED` or `STORAGE_CLASS_MISMATCH`. For a duplicate, use `ALREADY_EXISTS` only if the caller can see the instance. Otherwise use `ADOPTION_UNAVAILABLE`. |
 | Request ID reused or work interrupted | Read saved state before acting. A timeout does not show whether handoff happened. | Resume with the same records. Do not repeat changes or undo a completed handoff. | Same inputs return progress or result. Changed inputs with the same ID return `INVALID_ARGUMENT`. |
-| Network, quota, or other final failure before handoff | Stop setup and remove unfinished OSAC records through adoption cleanup. | Verify the original target and network before restoring settings and power. Leave the VM stopped if restart would be unsafe. | Reason for failure, or `RECOVERY_REQUIRED` with what remains changed. The prior owner and Cloud Provider Admin coordinate repair. |
+| Network or other final failure before handoff | Stop setup and remove unfinished OSAC records through adoption cleanup. | Verify the original target and network before restoring settings and power. Leave the VM stopped if restart would be unsafe. | Reason for failure, or `RECOVERY_REQUIRED` with what remains changed. The prior owner and Cloud Provider Admin coordinate repair. |
 
 ### Gotchas
 
@@ -141,7 +141,7 @@ The provider enables existing [quota enforcement](https://github.com/osac-projec
 
 See the [test plan](testplan.md) for cases and execution paths. No deployment has qualified yet.
 
-- **Component integration:** Use PostgreSQL to verify authority, duplicate prevention, and retries. Check quota and confirm that Get and List hide unfinished instances.
+- **Component integration:** Use PostgreSQL to verify authority, duplicate prevention, and retries. Verify over-quota adoption counts each resource once. Confirm that Get and List hide unfinished instances.
 - **Envtest:** Verify guarded writes, stale results, and recovery with a Kubernetes API server and etcd.
 - **Contract:** Verify installed OpenShift permissions and the inputs to normal network and AAP jobs.
 - **Deployed end-to-end:** Verify one attachment replaces the source interfaces. Check tenant isolation and first start on the selected network. Verify console access and normal VM and Volume operations on the original VM and disk. Check teardown for double reclaim.
@@ -163,8 +163,8 @@ None.
 ## Provenance
 
 Authored: draft @ design 0.16.0 - 5e62d34, workspace slintes/OSAC-4661 @ 6d1dae702 (405 behind origin/main)
-Final: respond @ design 0.17.0 - 49da173, workspace slintes/OSAC-4661 @ 641925b97
+Final: respond @ design 0.17.0 - 88d2544, workspace slintes/OSAC-4661 @ 641925b97 (21 behind origin/main)
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"49da173","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":21,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

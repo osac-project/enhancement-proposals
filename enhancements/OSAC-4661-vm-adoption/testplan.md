@@ -27,7 +27,7 @@
 | TC-DAY2-02 | Attached disk protected; authorized teardown follows native policy | IC-4 | critical |
 | TC-DAY2-03 | Console handshake cannot open a replacement VM | IC-4 | critical |
 | TC-DAY2-04 | Shared AAP jobs never provision or touch a replacement VM or boot disk | IC-4 | critical |
-| TC-LIMITS-01 | Adoption uses existing quota checks | IC-3 | critical |
+| TC-LIMITS-01 | Adoption can exceed quota | IC-3 | critical |
 | TC-LIMITS-02 | Meter only the handed-off workload once | IC-4 | high |
 | TC-PILOT-01 | Qualify one real guest and backing disk | IC-4 | critical |
 
@@ -237,7 +237,7 @@
 | Selected groups cannot preserve required access and isolation | `FAILED_PRECONDITION`; no network or VM change. |
 | Request omits `InstanceType` | `INVALID_ARGUMENT`; no new claim, sizing write, stop or CI. |
 | Selected `InstanceType` requires a GPU configuration change | `FAILED_PRECONDITION` for unsupported resize; no sizing write, stop or CI. |
-| Deployment cannot establish native quota or active-reference Volume protection | `FAILED_PRECONDITION` naming missing capability; no admissible plan or CI. |
+| Deployment cannot account for adopted resources or protect a Volume in use | `FAILED_PRECONDITION` naming missing capability; no admissible plan or CI. |
 
 #### TC-COMPAT-02: Policy holds through qualified handoff
 
@@ -330,7 +330,7 @@
 
 ### LIMITS: Quota, accounting and handoff
 
-#### TC-LIMITS-01: Adoption uses existing quota checks
+#### TC-LIMITS-01: Adoption can exceed quota
 
 | Interface Change | Priority | Automation |
 |---|---|---|
@@ -338,12 +338,12 @@
 
 ##### Steps
 
-1. Enable native quota with `global.quota.enabled=true`. Select an `InstanceType` that requires a supported resize. Use a boot disk not yet managed by OSAC. Set quota below the requested compute size or boot capacity and submit adoption.
-2. Set enough quota and submit a new request. Check `QuotaUsage` and the published resources after handoff. On a separate attempt, fail setup before handoff and check usage again.
+1. Enable native quota with `global.quota.enabled=true`. Set the tenant and project quotas below the VM's compute usage and boot disk capacity. Record `QuotaUsage` and submit adoption. Fail setup before handoff and check usage after cleanup.
+2. Retry with a new request ID without raising the quota. Check `QuotaUsage` after handoff. Submit an otherwise valid create that would increase usage in the over-quota scope.
 
 ##### Expected Results
 
-- Adoption over quota reports the native quota error and does not resize or stop the VM. Successful adoption counts the compute size and original boot disk once each. A failed attempt before handoff adds no final usage. No new resize quota reservation or concurrency behavior is required.
+- The failed attempt leaves usage unchanged. Adoption succeeds on retry, and recorded usage exceeds quota. OSAC counts the VM and original boot disk once each. The normal create returns `FAILED_PRECONDITION` with reason `QUOTA_EXCEEDED`.
 
 #### TC-LIMITS-02: Meter only the handed-off workload once
 
@@ -388,7 +388,7 @@ All paths and commands below are from the repository root unless the row says ot
 | Operator DEV / Envtest | Guarded pre-commit mutation and recovery, actual UID/resourceVersion conflict behavior and effect replay: SAFE/IC-3 and IC-2; TC-SAFE-02/03/05 | Extend `osac-operator/internal/controller/` existing Envtest suite via `make -C osac-operator test`. | Real Kubernetes API/etcd and CRD writes, controlled VM/VMI state, Fulfillment commit and AAP/provider responses as doubles. Does not establish real guest power/restore. |
 | Fulfillment + Operator DEV / Component integration | Adoption request feedback, no API visibility or normal VM management before handoff, and safe replay with one bound hub ComputeInstance: SAFE/IC-3; TC-SAFE-04 | Extend existing `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=compute-storage`. | Real Fulfillment/PostgreSQL and installed operator/CRDs; recording AAP, Volume controller off, networking disabled, no real guest/backend. Not evidence of isolation, power or live console. |
 | Operator and AAP DEV / Contract | Native network job inputs, matching the attachment to the verified VM, and safe setup and rollback before handoff: COMPAT/IC-3; TC-COMPAT-02 contract slice and TC-COMPAT-01 manager namespace result | Planned operator/AAP job-input assertions in compute-storage harness (requires enabled network fixtures); existing `make -C osac-aap test` component suite is a separate task-role baseline. Real AAP job/API exact runner unresolved ([OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843)). | Recording AAP covers only caller-to-job request assertions; role fixture invokes Ansible, not real AAP or Netris. Full contract requires production AAP and real Kubernetes/KubeVirt objects on the intended profile; don't substitute these fixtures for the provider boundary. |
-| Fulfillment DEV / Component integration | Native quota refusal and counted-once usage at handoff: LIMITS/IC-3; TC-LIMITS-01 | Extend `fulfillment-service/it/`, same Fulfillment installer target. It enables `global.quota.enabled=true`. | Real Fulfillment/PostgreSQL and native quota evaluator; source checks and operator effects use fixtures. |
+| Fulfillment DEV / Component integration | Over-quota adoption, counted-once usage at handoff, and normal quota refusal afterward: LIMITS/IC-3; TC-LIMITS-01 | Extend `fulfillment-service/it/`, same Fulfillment installer target. It enables `global.quota.enabled=true`. | Real Fulfillment/PostgreSQL and native quota evaluator; source checks and operator effects use fixtures. |
 | Operator + AAP DEV / Contract | Same VM update tasks with verified bindings and no initial provisioning fallback: DAY2/IC-4; TC-DAY2-04 | Proposed operator/AAP contract suite; no executable target yet. | Real operator, AAP jobs, and workload OpenShift/KubeVirt API with actual VM and boot disk objects. Recording AAP can show what was dispatched, not whether the job preserved the VM and disk. |
 | VMaaS DEV / Contract | UID-bound console and day-2 target selection at provider handshake/action: DAY2/IC-4; TC-DAY2-03 | Held handshake and replacement fixture proposed against installed console proxies + real KubeVirt; current `make -C osac-operator integration-tests` covers installed Kind/proxy/RBAC only. Exact provider runner is unresolved. | Real console proxy and KubeVirt streaming handler needed, with staged timing injected only at the handshake. No fake WebSocket endpoint can establish selected guest identity. For held restart/delete test, use real Kubernetes API and VMI under pinned UID. |
 | VMaaS/Storage QE / E2E | Verify resize and recovery on the same VM, normal VM+Volume lifecycle and authorized destructive teardown: SAFE/IC-3, DAY2/PILOT/IC-4; TC-SAFE-05 deployed slice, TC-DAY2-01/02, TC-PILOT-01 | Proposed `tests/e2e/vmaas/regression/test_compute_instance_adoption.py`. Reuse existing console, instance-type and storage-tier test patterns. Adoption runner blocked on build, lab, qualified backing and native matrix; no command currently executes these cases. | Real CLI/gRPC/REST as applicable, provider and tenant identities, Fulfillment DB, hub/operator/AAP, KubeVirt/CDI, CSI and vendor storage; independent backend inventory. No mocked completion or copied disk. Provider-boundary infrastructure gap [OSAC-4845](https://redhat.atlassian.net/browse/OSAC-4845). |
