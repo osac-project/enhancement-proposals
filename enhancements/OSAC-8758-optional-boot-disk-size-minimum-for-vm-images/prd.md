@@ -3,7 +3,7 @@ title: image-management
 authors:
   - yblum@redhat.com
 creation-date: 2026-12-07
-last-updated: 2026-12-07
+last-updated: 2026-12-09
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-8758
 see-also:
@@ -39,6 +39,8 @@ A `ComputeInstanceCatalogItem` is one way an undersized configuration can reach 
 
 **FR-1 — Declare an optional minimum.** As a Cloud Provider Admin with permission to publish a disk image, I can register a `DiskImage` with or without a minimum boot-volume size. When I supply a minimum, it must be a positive whole number of GiB, matching the existing Volume size convention. OSAC accepts omission without assigning a default and rejects an explicit zero, negative, or otherwise invalid value with a size-specific error.
 
+The minimum stays fixed for the life of the image. An image registered without a minimum keeps it unset. [User]
+
 **FR-2 — Keep existing images usable without changes.** As an admin responsible for published images, I can upgrade without updating or backfilling images that have no minimum. Those images continue to be usable under the same rules as newly published images with no minimum.
 
 **FR-3 — Reject undersized VMs at creation when a minimum is set.** As a Cloud Infrastructure Admin, I want OSAC to reject a VM request on the server before creating the VM instance record or starting provisioning if its effective boot volume is below the selected image’s declared minimum. A request at or above the minimum passes this check. If no minimum is set, OSAC skips this check; all other creation requirements still apply.
@@ -56,3 +58,13 @@ The catalog save error identifies the configured boot-disk size and the image mi
 **FR-6 — Show the VM boot-volume size mismatch.** As a Tenant User with permission to create a VM, I want the error for an undersized boot volume to state only the disk image’s minimum required size and the actual boot-volume size set for the request, both in GiB. The error does not infer which fields are editable or suggest corrective actions. The same two sizes are shown on supported console and CLI VM creation paths.
 
 > Illustrative message: “This disk image requires at least 30 GiB. The boot volume is set to 20 GiB.”
+
+---
+
+## Provenance
+
+Authored: revise @ prd 0.13.0 - 88d2544, workspace main @ a0d2ed385
+
+> This document's phase history does not include an initial /draft — structure was not verified against the template from origin.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":true} -->
