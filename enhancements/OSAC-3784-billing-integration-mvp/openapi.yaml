@@ -474,13 +474,13 @@ components:
             reason:
               type: string
               description: >
-                Machine-readable reason for the assignment status. PENDING caused by the
-                provider correlation write limit reports
-                TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED.
+                Machine-readable reason, computed from connection_state and
+                effective_to_timestamp and not stored. MANUAL_PROVIDER_REMEDIATION
+                when connection_state is PENDING and the interval is current;
                 UNSPECIFIED otherwise.
               enum:
                 - TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED
-                - TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED
+                - TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION
     TenantBillingAssignmentList:
       type: object
       required: [size, total, items]
