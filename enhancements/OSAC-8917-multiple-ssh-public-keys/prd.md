@@ -47,20 +47,24 @@ at provisioning. [User]
   contains a malformed key or unrelated data, even if other keys are valid.
   The error explains the failure, may identify the entry by name, and omits
   all Secret values. [Clarify: R1.Q1] [Clarify: R1.Q2] [Clarify: R1.Q3]
-- As a Tenant User, I want to keep using my existing single-key Secrets so that
-  I can provision VMs, bare-metal instances, and clusters without editing those
-  Secrets. The existing key still grants first-boot SSH access, including on
-  CaaS workers, when a previously accepted Secret contains unrelated entries.
-  Only validated SSH public keys grant access. [Clarify: R2.Q2]
+- As a Tenant User, I want to use my existing SSH public-key Secrets as
+  stored so that I can provision VMs, bare-metal instances, and clusters
+  without migration or opt-in. Every valid SSH public key in an existing
+  Secret grants first-boot access, including keys in entries OSAC previously
+  ignored. OSAC continues to ignore unrelated entries in previously accepted
+  Secrets. [Clarify: R2.Q2] [User]
 - As a Tenant User, I want the Secret guide to describe the supported formats
   and validation behavior so that I can prepare a Secret for first-boot SSH
-  access.
+  access. The guide explains that valid keys in previously ignored entries
+  grant first-boot access when an existing Secret is used for provisioning.
 
 ---
 
 ## Provenance
 
-Authored: revise @ prd 0.13.0 - 88d2544, workspace main @ 094210ffd
-Phases: draft, revise
+Authored: draft @ prd 0.13.0 - 88d2544, workspace main @ 094210ffd
+Final: respond @ prd 0.13.0 - 88d2544, workspace main @ 09ce83c6e
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"094210ffd","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+> Context changed between draft and respond.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"09ce83c6e","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

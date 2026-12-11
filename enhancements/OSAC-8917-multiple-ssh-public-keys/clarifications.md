@@ -172,6 +172,19 @@ that a tenant can create one Secret with several entries.
 · [Console validation](https://github.com/osac-project/osac/blob/094210ffd93d0b799a997760708a4272c3391e82/osac-ui/libs/ui-components/src/components/Secret/CreatePage/validation.ts)
 · [OSAC-8726](https://redhat.atlassian.net/browse/OSAC-8726)
 
+## PR review — Existing Secrets with additional valid keys
+
+The review asks whether a valid key in a previously ignored entry of an
+existing SSH public-key Secret grants access once multi-key support ships.
+[Review comment](https://github.com/osac-project/enhancement-proposals/pull/606#discussion_r4892546276)
+
+#### Decision (D7)
+
+Every valid SSH public key in an existing Secret grants first-boot access,
+including keys in previously ignored entries. OSAC is pre-GA, so tenants can
+use existing Secrets as stored without a migration or opt-in step. D6 still
+applies to unrelated entries.
+
 ## Remaining Gaps
 
 None identified for drafting.
