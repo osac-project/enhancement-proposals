@@ -14,7 +14,7 @@ see-also:
 
 # Show progress and failures for VM start, stop and restart
 
-Fulfillment stores the latest accepted power action in the VM’s `status.power_action` field. The field records the action, its status, and its timestamps. It includes a safe explanation when available. The API returns this field to the CLI and UI. OSAC updates the field from existing job and VM observations without changing how actions run or retry.
+This design proposes that Fulfillment store the latest accepted power action in the VM’s `status.power_action` field. The field records the action, its status, and its timestamps. It includes a safe explanation when available. The API returns this field to the CLI and UI. OSAC updates the field from existing job and VM observations without changing how actions run or retry.
 
 ## High-Level Design
 
@@ -161,7 +161,9 @@ Test locked updates and tenant read access in Fulfillment. Test matching, late f
 
 ## Provenance
 
-Authored: revise @ design 0.17.0 - 88d2544, workspace osac-wt-OSAC-7682-design @ c980daf1f
-Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise
+Authored: draft @ design 0.17.0 - 88d2544, workspace osac-wt-OSAC-7682-design @ c980daf1f
+Final: revise @ design 0.17.0 - 88d2544, workspace osac-wt-OSAC-7682-design @ c980daf1f (22 behind origin/main)
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"osac-wt-OSAC-7682-design","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+> Context changed between draft and revise.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"osac-wt-OSAC-7682-design","commits_behind_main":22,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
