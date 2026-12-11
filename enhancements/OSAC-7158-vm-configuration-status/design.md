@@ -79,6 +79,8 @@ See [PRD #466](https://github.com/osac-project/enhancement-proposals/pull/466) a
 
 Public Create ignores supplied status. Successful dry-run Create returns the validated VM without an operation entry or accepted operation ID, saves nothing, reserves no IP, and starts no work. Public Update rejects explicit masks for `status` or any descendant with `InvalidArgument`; maskless or writable-field updates preserve status.
 
+To follow a specific attach request, use the attachment ID returned by `ExternalIPAttachments.Create` to read that attachment’s status. VM List/Get shows attach and detach operations separately when they overlap, but does not link the attachment ID to a VM operation ID. The Create response stays unchanged.
+
 ```protobuf
 // Private source for ComputeInstanceStatus; generate into the public API.
 ComputeInstanceConfigurationStatus configuration = 15;
@@ -210,7 +212,7 @@ Install matching Fulfillment, operator, and CRDs that preserve the new fields. G
 | Schedule retry | First durable decision; reuse the original OSAC-6008 failure observation time for `provision` when available. |
 | Finish | Verified AAP `Finished` only if it establishes the outcome; otherwise first saved confirmation by the controller or Fulfillment. |
 
-Omit invalid, missing, or pre-request times; never substitute zero. Repeated reports for the same attempt and state keep the transition time. Clear the start when execution stops or the attempt or IP stage changes. Never use feedback arrival, Delete receipt, or browser time as a source. If resize `op-42` starts at `10:03:00Z` and is still applying at `10:03:46Z`, its elapsed time is 46 seconds.
+Omit invalid, missing, or pre-request times. Always set a finished result’s transition time using the Finish rule above. Never substitute zero. Repeated reports for the same attempt and state keep the transition time. Clear the start when execution stops or the attempt or IP stage changes. Never use feedback arrival, Delete receipt, or browser time as a source. If resize `op-42` starts at `10:03:00Z` and is still applying at `10:03:46Z`, its elapsed time is 46 seconds.
 
 ### Failure Handling and Recovery
 
@@ -257,8 +259,8 @@ How will VMaaS maintainers and QE hold and release real resize and manual attach
 ## Provenance
 
 Authored: draft @ design 0.15.0 - 87d14ea, workspace main @ f34109e7b
-Final: revise @ design 0.17.0 - 88d2544, workspace main @ c980daf1f
+Final: respond @ design 0.17.0 - 88d2544, workspace main @ 1585ed92c
 
-> Context changed between draft and revise.
+> Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"1585ed92c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
