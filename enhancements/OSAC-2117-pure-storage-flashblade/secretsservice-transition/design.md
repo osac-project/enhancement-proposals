@@ -17,7 +17,7 @@ see-also:
 
 # Pure FlashBlade SecretsService transition
 
-The operator provisions Pure NFS from an admin's Realm assignment in SecretsService. The assignment replaces pool checkout in the [original FlashBlade design](../design.md). The operator sends the validated fields and a Secret ID to AAP. AAP reads the token at execution. [PRD](../prd.md)
+An admin's SecretsService assignment replaces Pure Realm pool checkout. The operator sends the validated assignment and Secret ID to AAP, which reads the token at execution. [Original design](../design.md) · [PRD](../prd.md)
 
 ## High-Level Design
 
@@ -54,6 +54,7 @@ flowchart LR
 | IC-1 | StorageBackend, StorageTier, SecretsService | Allow endpoint-only Pure NFS. Fix the origin and mode for an endpoint-only backend ID. Reject switching an in-use backend to this mode. [Example](#admin-example) | Authorized Cloud Provider Admins write catalog and assignment records. The operator lists and gets the exact assignment. Tenant identities cannot read it. | R1, R2 |
 | IC-2 | Operator → AAP launch and AAP → SecretsService | Add `osac_job_vars.storage_backend_assignments` keyed by the tier's `backend_id`. [Example](#aap-launch-example) | Grant Execute only to operator automation and trusted platform administrators. Disable credential prompting. The reader has private `Secrets/Get` access. The job checks the returned Secret against the tenant and backend selected by the operator. | R2, R3 |
 | IC-3 | Runtime configuration and CSI | Reconcile Pure resources directly from the assignment. Keep controller routing and CSI requests. | Platform runtime identities can read the credential Secrets. Tenant users consume their StorageClasses. | R3, R4 |
+| IC-4 | CLaaS credential refresh job | Take tenant name and backend ID. Update the token on the existing controller Secret. | Grant Execute only to trusted platform administrators. Disable credential prompting. The attached reader fetches the recorded assignment. | R2–R4 |
 
 ## Observability
 
@@ -61,9 +62,7 @@ Use existing storage readiness, AAP job status and events with redacted failure 
 
 ## Security
 
-Reuse the existing `osac-fulfillment-secret-reader` credential and extend the lookup's optional metadata checks. The lookup rejects mismatched IDs and addresses before the job uses the token. Fulfillment's interim grant still spans tenants. Attach the reader only to templates that read the token. Limit template, project, credential and runner administration to trusted platform identities.
-
-Tenant identities cannot read assignment records or runtime credentials. Use verified TLS and `no_log` for credential-bearing tasks. Keep the value out of launch inputs, outputs, records, logs and artifacts. FlashBlade enforces the token's Realm scope.
+Attach the existing `osac-fulfillment-secret-reader` only to token-reading templates. Its interim `Secrets/Get` grant spans tenants. Limit template, project, credential and runner administration to trusted platform identities. Use verified TLS and `no_log`. Keep tokens out of job inputs, results, logs and artifacts. Tenant identities cannot read assignments or runtime credentials. FlashBlade enforces the token's Realm scope.
 
 As with VAST NFS, administrators own the vendor-side allocation. They assign each Realm on an array to one OSAC tenant. OSAC validates each assignment by its exact address. Two correctly addressed records that name the same Realm can both pass validation and share its storage scope. [VAST NFS preparation](https://github.com/osac-project/osac/blob/main/docs/storage/guides/tenant-onboarding.md#vast-nfs-preparation-for-claas)
 
@@ -79,7 +78,7 @@ Start with fresh onboarding. Pause and drain Pure dispatch before updating or re
 
 Land after the Pure provider PRs. Use their `purestorage.flashblade` collection and `py-pure-client` dependency. Realm support requires Purity//FB 4.6.1+ with a compatible PX-CSI release. [VMaaS #1531](https://github.com/osac-project/osac/pull/1531) · [CLaaS #2957](https://github.com/osac-project/osac/pull/2957)
 
-Storage DEV updates the tenant onboarding guide with Pure backend registration, Realm ownership, the bundle, network prerequisites, correction and cleanup. It also documents how tenants find and use Pure tiers. [Tenant onboarding guide](https://github.com/osac-project/osac/blob/main/docs/storage/guides/tenant-onboarding.md)
+Storage DEV documents Pure registration, Realm ownership, preparation, network access, recovery, token refresh and cleanup. It also covers how tenants find and use Pure tiers. [Tenant onboarding guide](https://github.com/osac-project/osac/blob/main/docs/storage/guides/tenant-onboarding.md)
 
 ## Implementation
 
@@ -152,6 +151,16 @@ In the shared Pure preflight, require AAP's `awx_job_launch_type` to be `manual`
 
 Keep tenant and owner metadata on runtime outputs. Remove the CLaaS tenant-namespace credential copy and drop the token from the hub routing record once its consumers use the assignment. Teardown follows the provider's existing order and leaves the admin's source Secret for SecretsService to manage.
 
+### CLaaS token refresh
+
+Update `credentials.token` in place. Launch `refresh-pure-claas-credential` with `tenant_name=acme` and the registered `backend_id`. Allow only those survey fields and fresh direct launches. Serialize refresh jobs and complete each rotation before editing the source again.
+
+Fresh onboarding records the backend name on the hub route and source ID on the controller Secret. Bind both to the full tenant UID and backend ID. Refresh verifies the active tenant, bindings and mounted Secret. Reuse Pure preflight with the recorded ID and the address derived from tenant and backend names. Match provider, Realm and NFS endpoint to the runtime.
+
+Setup initializes `APIToken` only on Secret creation. Refresh pins the runtime Secret UID before fetching the source. Recheck route and source revisions before a conditional token-only patch. Retry version conflicts twice with backoff and revalidation on the original UID. Reject absent or changed bindings.
+
+Keep the old token valid through refresh and verification. Qualify per-tenant Secret reload on PX-CSI 26.3.0. Verify FlashBlade audit attributes CSI operations to the replacement identity before and after revocation. [CLaaS provider defaults](https://github.com/osac-project/osac/blob/2b855ff1ed74564e4e016058288466fa9796064e/osac-aap/collections/ansible_collections/osac/templates/roles/pure_storage/defaults/main.yaml) · [Portworx reload behavior](https://docs.portworx.com/portworx-csi/faq#how-are-changes-to-purejson-reflected-in-the-kubernetes-cluster)
+
 ### Failure Handling and Recovery
 
 | Failure | What happens | Recovery | What the admin sees |
@@ -159,6 +168,7 @@ Keep tenant and owner metadata on runtime outputs. Remove the CLaaS tenant-names
 | Missing, ambiguous or invalid assignment | Skip dispatch. | Follow the tier to its backend. If `pure-nfs` points to `flashblade-east`, Acme's record is `acme--flashblade-east` in the default project of `system`. Correct the record and let the storage status poll retry. | Tenant storage readiness identifies the tenant, backend and required correction. |
 | Stale job input or a different Realm on an existing runtime record | Stop before provider calls and preserve existing resources. | Include the Secret ID and Vault `data_revision` in the config version for failed tenant onboarding. Poll by exact address. Fetch the bundle and dispatch again after a valid revision changes that version. Fresh VM provisioning resolves the current assignment. | Tenant status and job events show the mismatch. |
 | Missing or invalid routing record | Stop CSI dispatch. | Restore the routing record before retrying the volume request. | Volume provisioning reports a routing error. |
+| Refresh fails | Preserve the controller and route. | Correct the record and start a fresh refresh. Verify CSI before revocation. | AAP reports the safe failure reason. |
 
 ### Gotchas
 
@@ -167,7 +177,7 @@ Keep tenant and owner metadata on runtime outputs. Remove the CLaaS tenant-names
 
 ## Validation Strategy
 
-Unit and Envtest cover address validation, dispatch, retries and CSI requests. Deployed Fulfillment, Vault and AAP verify the reference handoff. Kind checks that concurrent onboarding with distinct Realms keeps runtime owners and credentials separate. Real-provider E2E checks CLaaS PVCs and VM boot and additional disks. [Transition test plan](../testplan.md) · [Provider graduation criteria](../design.md#graduation-criteria)
+Unit and Envtest cover validation, dispatch, retry and CSI requests. Kind covers isolation and the runtime Secret update. Deployed AAP with Fulfillment and Vault verifies handoff and refresh permissions. Real-provider E2E checks CLaaS PVCs, token reload and VM disks. [Transition test plan](../testplan.md) · [Provider graduation criteria](../design.md#graduation-criteria)
 
 ## Alternatives
 
@@ -179,9 +189,10 @@ Unit and Envtest cover address validation, dispatch, retries and CSI requests. D
 
 | Deferred item | Jira | Cutover |
 | --- | --- | --- |
-| Owner-checked AAP reads from the tenant's reserved `system` project | [OSAC-5308](https://redhat.atlassian.net/browse/OSAC-5308), [OSAC-8415](https://redhat.atlassian.net/browse/OSAC-8415) | Core created the projects and excluded the existing reader. Wire owner-checked authorization for storage jobs. Verify same-assignment access and cross-assignment denial, then migrate the records and remove the interim storage-template attachment. [Core change](https://github.com/osac-project/osac/pull/2773) |
+| Owner-checked AAP reads from the tenant's reserved `system` project | [OSAC-5308](https://redhat.atlassian.net/browse/OSAC-5308), [OSAC-8415](https://redhat.atlassian.net/browse/OSAC-8415) | Core excludes the current reader. Verify owner-checked reads and cross-assignment denial before migrating records and removing the interim reader attachment. [Core change](https://github.com/osac-project/osac/pull/2773) |
 | Realm deletion or token revocation at offboarding | [OSAC-8560](https://redhat.atlassian.net/browse/OSAC-8560) | Realm administration stays with the provider. |
 | Atomic reservation of preassigned storage scopes | No ticket yet | Discuss a shared guard across storage providers. The current flow relies on admin allocation and uses no Pure-specific Lease. |
+| Automatic CLaaS token refresh | No ticket yet | Detect assignment revisions on ready tenants. Track the applied revision and report retries and status. |
 
 ## Open questions
 
@@ -192,8 +203,8 @@ None.
 ## Provenance
 
 Authored: draft @ design 0.17.0 - 49da173, workspace main @ 789b85485
-Final: revise @ design 0.17.0 - 88d2544, workspace main @ 845f56531 (2 behind origin/main)
+Final: revise @ design 0.17.0 - 88d2544, workspace main @ 845f56531 (5 behind origin/main)
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"845f56531","source_repo_branch":"main","commits_behind_main":2,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"845f56531","source_repo_branch":"main","commits_behind_main":5,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

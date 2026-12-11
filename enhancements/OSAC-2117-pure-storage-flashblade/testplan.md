@@ -2,16 +2,16 @@
 
 ## Overview
 
-This plan covers the four transition behaviors derived from the [PRD](prd.md) and the three interfaces in the [design](secretsservice-transition/design.md). [OSAC-8683](https://redhat.atlassian.net/browse/OSAC-8683)
+This plan traces four transition behaviors from the PRD and design to four interfaces. Manual refresh carries forward the original design's admin-triggered rotation. [PRD](prd.md) · [Transition design](secretsservice-transition/design.md) · [Original design](design.md) · [OSAC-8683](https://redhat.atlassian.net/browse/OSAC-8683)
 
 | Requirement | Observable behavior |
 | --- | --- |
 | R1 | Authorized admin records an assignment. Tiers on the same backend share it. Access follows shared SecretsService permissions. |
 | R2 | Missing, incomplete, ambiguous, or mismatched data blocks provisioning before any FlashBlade call. The admin can correct it and recover. |
-| R3 | Trusted automation uses the assigned credential at execution. Launch inputs, job history, provisioning responses, status, and logs omit the value. |
-| R4 | Onboarding through the assignment preserves the existing VMaaS and CLaaS workflows and Pure CSI request contract. |
+| R3 | Trusted automation uses the assigned credential at execution. A platform admin can refresh the CLaaS runtime token. Launch inputs, job history, provisioning responses, status, and logs omit the value. |
+| R4 | The assignment preserves VMaaS and CLaaS workflows and the Pure CSI request contract. CLaaS can provision after manual rotation and revocation. |
 
-Ten cases cover the four requirements and three interfaces. Seven are critical and three are high priority. Seven are automated and three are manual. Execution of these cases is pending.
+Thirteen cases cover four requirements and four interfaces. Ten are critical and three are high priority. Eight are automated and five are manual. Execution is pending.
 
 ### Shared fixtures
 
@@ -28,9 +28,12 @@ Use the design's `flashblade-east` backend ID and `acme` assignment. Add `beta` 
 | TC-R2-02 | AAP rejects malformed or mismatched input before provider calls | IC-2, IC-3 | Unit and component integration, AAP DEV |
 | TC-R3-01 | Trusted AAP jobs resolve the expected Secret without credential exposure | IC-2 | Contract, operator and AAP DEV |
 | TC-R3-02 | Concurrent onboarding and retries keep runtime outputs isolated | IC-3 | Component integration, AAP DEV |
+| TC-R3-03 | Credential refresh updates only the bound controller Secret | IC-4 | Unit and component integration, AAP DEV |
+| TC-R3-04 | Authorized refresh reads the new token from deployed SecretsService | IC-4 | Contract, AAP DEV |
 | TC-R4-01 | The provisioner uses the expected controller and CSI request shape | IC-3 | Envtest, operator DEV |
 | TC-R4-02 | CLaaS tenant can create and mount a PVC | IC-3 | E2E, QE |
 | TC-R4-03 | VMaaS tenant can boot and use an additional disk on Pure | IC-3 | E2E, QE |
+| TC-R4-04 | Running CLaaS controller uses the rotated token | IC-4 | E2E, QE |
 
 ## Test cases
 
@@ -152,7 +155,35 @@ Use the design's `flashblade-east` backend ID and `acme` assignment. Add `beta` 
 
 **Expected.** Both tenants succeed. Routing records and StorageClasses carry their own `osac.openshift.io/tenant` and `osac.openshift.io/storage-backend-id` labels and retain their own projected `osac.openshift.io/owner-reference` where applicable. Each route points at its own controller and Realm-qualified server and policy. Each VMaaS class references a distinct platform Secret per tenant and backend. The mounted configuration for each tenant contains its own token, Realm and endpoints. Repeated runs leave Beta unchanged and add no duplicates. CLaaS creates no credential copy in a tenant namespace. Output and status omit credential values.
 
-Teardown removes Acme's StorageClasses, runtime Secrets, routing record and controller resources. Beta's resources stay intact. The source lookup records zero assignment writes or deletes.
+Each CLaaS controller Secret records its own source ID and its route records the canonical backend name. Teardown removes Acme's classes, runtime Secrets, route and controller resources. Beta's resources stay intact. The source lookup records zero assignment writes or deletes.
+
+#### TC-R3-03 — Credential refresh updates only the bound controller Secret
+
+| Interface change | Priority | Automation |
+| --- | --- | --- |
+| IC-4 | critical | automated |
+
+**Preconditions.** Acme and Beta are onboarded. Their runtime Secrets store their source IDs and both routes identify `flashblade-east`. The Acme fixture has a new synthetic token under the same assignment ID.
+
+1. Run the Acme refresh with its tenant name and backend ID. Repeat it with the same source token.
+2. Repeat independently with a wrong backend ID, Beta's source ID with Beta's valid bundle, a different Realm or NFS endpoint, a deleting tenant, a reused tenant name with a new UID, and a missing controller Secret.
+3. Change the runtime Secret version before the first write. Verify the retry revalidates the original UID. Repeat with three version conflicts, deletion and a same-name replacement using a different UID.
+4. Change the source revision or replace the route before the pre-write recheck. Separately, finish a setup run that read the old token after a successful refresh.
+
+**Expected.** Refresh changes only Acme's `APIToken`. Repetition produces zero writes. Three conflicts exhaust the retry budget. Invalid inputs, stale source or route, and missing or replaced Secrets leave the runtime unchanged. Late setup preserves the refreshed token. Beta's Secret, both routes, classes, Services and Deployments stay intact. The refresh does not call FlashBlade or expose a token.
+
+#### TC-R3-04 — Authorized refresh reads the new token from deployed SecretsService
+
+| Interface change | Priority | Automation |
+| --- | --- | --- |
+| IC-4 | critical | manual |
+
+**Preconditions.** The deployed lab has the refresh template and reader attached. Acme has a ready CLaaS runtime fixture bound to its deployed SecretsService record. Use the authorized platform and ordinary AAP identities from TC-R3-01.
+
+1. Update the source token in place. Verify the runtime Secret still holds the prior value. As a platform admin, launch a fresh refresh for Acme and its backend.
+2. Attempt launch as the ordinary identity. As a platform admin, try supplying an extra Secret ID input and relaunching the completed job. Inspect job parameters, responses, events, logs and artifacts.
+
+**Expected.** The fresh job reads through Fulfillment and Vault and updates only the bound runtime Secret. The ordinary launch and native relaunch cause zero writes. An extra input cannot replace the bound Secret ID. Neither token is visible in the inspected job surfaces.
 
 ### R4 — Existing service and CSI behavior
 
@@ -198,6 +229,20 @@ Teardown removes Acme's StorageClasses, runtime Secrets, routing record and cont
 
 **Expected.** The compute job creates both classes. The VM boots from its selected class and the additional disk returns the expected bytes. The authorized runtime can read the CSI Secret and both tenant identities are denied.
 
+#### TC-R4-04 — Running CLaaS controller uses the rotated token
+
+| Interface change | Priority | Automation |
+| --- | --- | --- |
+| IC-4 | critical | manual |
+
+**Preconditions.** Acme's Pure NFS PVC qualifies under TC-R4-02. Record the controller pod UID and restart count. Use distinct FlashBlade test identities with valid tokens scoped to the same Realm. The lab admin can view array audit records. [FlashBlade audit API](https://code.purestorage.com/swagger/redoc/fb2.27-api-reference.html#tag/Audits)
+
+1. Update the source record with the second token. Run the admin refresh and verify the runtime Secret changed with a protected assertion.
+2. Create and delete a 20 GiB RWX PVC named `rotation-before` within the five-minute bounds in TC-R4-02. Confirm both operations in the array audit under the replacement identity.
+3. Revoke the first token. Repeat with a new PVC named `rotation-after` and confirm the array audit shows the replacement identity. [FlashBlade REST sessions](https://code.purestorage.com/swagger/redoc/fb2.13-api-reference.html#section/REST-Authentication-and-Authorization)
+
+**Expected.** Array audit shows both operations under the replacement identity after revocation. The controller pod UID and restart count stay the same. The route and StorageClasses stay intact. The provider removes the test volume.
+
 ## Execution and gaps
 
 | Cases | Existing suite or planned execution | Boundary evidence |
@@ -208,6 +253,9 @@ Teardown removes Acme's StorageClasses, runtime Secrets, routing record and cont
 | TC-R2-02 (unit) | Extend AAP lookup coverage in `tests/unit/plugins/lookup/test_fulfillment_token.py` and tenant mapping in `tests/unit/test_compute_instance_jit_storage_target.py`. From `osac-aap/`, run `uv run --group development pytest tests/unit`. | Synthetic bundle, launch and SecretsService fixtures. |
 | TC-R2-02 (Kind), TC-R3-02 | From `osac-aap/`, run `STORAGE_TESTS_ENABLED=true make test` after the provider PRs land. Proposed additions to `tests/integration/targets/pure_storage_setup/tasks/main.yml`, `pure_storage_ensure_sc/tasks/main.yml` and `pure_storage_multi_tenant/tasks/main.yml` under the same targets directory. Use `tests/integration/targets/compute_instance_create/` for the VM branch. [VMaaS #1531](https://github.com/osac-project/osac/pull/1531) · [CLaaS #2957](https://github.com/osac-project/osac/pull/2957) | Real Ansible and Kind API, mock FlashBlade, a recording fake SecretsService lookup, fixture CSI resources and VM/DV CRDs. Deployed AAP, Fulfillment, Vault and vendor I/O are outside this fixture. |
 | TC-R3-01 | Manual contract run through the AAP gateway in a deployed lab. Install the transition playbooks and reader, then use the storage backend, cluster storage and compute instance templates. No shell working directory applies. No dedicated automated runner or Pure-specific runner ticket or owner is assigned. [AAP contract infrastructure](https://redhat.atlassian.net/browse/OSAC-4843) | Real operator, AAP, execution environment, Fulfillment and Vault. Synthetic records and controlled FlashBlade endpoint. The earlier lookup check used a synthetic playbook. |
-| TC-R4-02, TC-R4-03 | Follow the manual QE procedures on a Pure-backed environment with the matching templates, tiers and guest access. Reuse cluster setup from `tests/e2e/storage/test_caas_cluster_storage.py` and disk setup from `tests/e2e/vmaas/sanity/test_compute_instance_storage_tier.py`. No shell working directory applies. No lab owner or dedicated follow-up ticket is assigned. | Real FlashBlade and vendor CSI, deployed OSAC stack, cluster and VM workload I/O. Existing fixture cases establish setup only. |
+| TC-R3-03 (Unit) | Extend `tests/unit/plugins/lookup/test_fulfillment_token.py` and add proposed `tests/unit/test_pure_storage_refresh.py`. From `osac-aap/`, run `uv run --group development pytest tests/unit`. | Synthetic records and controlled runtime state. |
+| TC-R3-03 (Kind) | Extend the pending `tests/integration/targets/pure_storage_setup/tasks/main.yml` and `pure_storage_multi_tenant/tasks/main.yml` targets from #2957. From `osac-aap/`, run `STORAGE_TESTS_ENABLED=true make test`. | Real Ansible and Kind API with fake SecretsService and CSI fixtures. Checks version conflicts and the Secret update. |
+| TC-R3-04 | Follow the manual AAP contract procedure in a deployed lab with the refresh template installed. No shell working directory applies. No dedicated automated runner or Pure-specific runner ticket or owner is assigned. [AAP contract infrastructure](https://redhat.atlassian.net/browse/OSAC-4843) | Deployed AAP/EE, Fulfillment, Vault and hub Kubernetes. Synthetic tokens and fixture controller. |
+| TC-R4-02, TC-R4-03, TC-R4-04 | Follow the manual QE procedures on a Pure-backed environment with matching templates, tiers and guest access. For rotation the lab admin must be able to issue and revoke tokens on a dedicated test Realm. Reuse cluster setup from `tests/e2e/storage/test_caas_cluster_storage.py` and disk setup from `tests/e2e/vmaas/sanity/test_compute_instance_storage_tier.py`. No shell working directory applies. No lab owner or dedicated follow-up ticket is assigned. | Real FlashBlade and vendor CSI, deployed OSAC stack, cluster and VM workload I/O. Only TC-R4-04 proves authenticated CSI after revocation. |
 
 The test plan assumes distinct, admin-prepared Realms. Cross-record Realm reservation is future work for multiple providers, with no ticket yet. Review the onboarding guide update for the allocation and cleanup prerequisites.
