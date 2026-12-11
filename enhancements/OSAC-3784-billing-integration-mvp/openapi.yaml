@@ -469,9 +469,18 @@ components:
             message:
               type: string
               description: >
-                Optional detail such as the PENDING remediation and its
-                stable reason (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED);
-                omitted on success.
+                Optional human-readable detail, such as the PENDING remediation.
+                Do not match on this text; classify on reason.
+            reason:
+              type: string
+              description: >
+                Machine-readable reason for the assignment status. PENDING caused by the
+                provider correlation write limit reports
+                TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED.
+                UNSPECIFIED otherwise.
+              enum:
+                - TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED
+                - TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED
     TenantBillingAssignmentList:
       type: object
       required: [size, total, items]
