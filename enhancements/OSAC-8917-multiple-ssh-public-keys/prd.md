@@ -15,9 +15,9 @@ workflow supplies only one of the keys they need.
 
 ## In Scope
 
-OSAC 0.7 covers first-boot SSH access on VMaaS virtual machines, BMaaS
-bare-metal instances, and CaaS cluster workers that accept an SSH Secret
-at provisioning. [User]
+First-boot SSH access on VMaaS virtual machines, BMaaS bare-metal instances,
+and CaaS cluster workers expands from one public key to multiple public keys
+in a single Secret. [User]
 
 ## Out of Scope
 
@@ -67,4 +67,4 @@ Final: respond @ prd 0.13.0 - 88d2544, workspace main @ 09ce83c6e
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"09ce83c6e","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"09ce83c6e","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
