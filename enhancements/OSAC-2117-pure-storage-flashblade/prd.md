@@ -12,17 +12,8 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 
 ## In Scope
 
-- Pure FlashBlade as a file storage (NFS) provider for CaaS and VMaaS services
-- Automated tenant onboarding: per-tenant isolated NFS storage provisioned automatically during tenant creation, including storage tier selection and tenant-isolated access controls
-- Automated tenant offboarding cleans up tenant storage resources.
-- Before storage onboarding, an authorized Cloud Provider Admin records the pre-assigned FlashBlade realm, its realm-scoped token, and the required endpoint configuration for a tenant and backend. The admin uses the shared SecretsService workflow. Tiers on that backend share the assignment.
-- If the assignment is missing, incomplete, or mismatched, OSAC blocks Pure storage provisioning before contacting FlashBlade and reports how the admin can correct it. Trusted platform automation retrieves the token when provisioning runs. Launch inputs, job history, provisioning responses, status, and logs omit the value. SecretsService access follows the shared policy.
-- Persistent storage delivered through osac-csi-driver — the vendor CSI controller runs on the hub cluster and only the vendor node plugin runs on the tenant cluster
-- Tenant-facing UI: Pure-backed StorageClasses visible to tenants in the console on their provisioned clusters
-- Pure-backed StorageClasses provisioned as OSAC StorageClasses with the tier pointing at Pure, discoverable through the same channels as existing storage providers
-- ComputeInstance (VMaaS) workloads can consume Pure-backed storage for boot and additional disks using tenant-resolved StorageClasses
-- E2E test for tenant onboarding with a Pure file storage tier
-- Administrator documentation covers realm assignment and network prerequisites. User documentation covers consuming Pure-backed storage.
+- Tenant-isolated Pure FlashBlade NFS for CaaS and VMaaS, from onboarding through offboarding, using admin-prepared Realm assignments.
+- Administrator guidance for Realm assignment and network prerequisites. User guidance for finding and using Pure storage.
 
 ## Out of Scope
 
@@ -50,9 +41,9 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 
 - As a Cloud Provider Admin, I want tenant offboarding to clean up tenant storage resources, so that tenant data or access state is cleared before any realm reuse.
 
-- As a Cloud Provider Admin, I want to record an assigned realm and its scoped configuration before onboarding, so that all Pure NFS tiers on that backend provision within the tenant’s assigned realm.
+- As a Cloud Provider Admin, I want to record one Realm assignment per tenant and backend before onboarding, so that all Pure NFS tiers on that backend use the tenant’s assigned Realm. Only authorized platform identities can access its credential.
 
-- As a Cloud Provider Admin, I want to see why Pure storage onboarding is blocked and correct the assignment, so that I can retry without exposing credentials or leaving partial FlashBlade resources.
+- As a Cloud Provider Admin, I want an actionable error when the assignment is missing or invalid, so that I can correct it and see storage become ready on retry. Blocked attempts leave FlashBlade resources intact and keep credentials private.
 
 ### Tenant Admin / Tenant User
 
@@ -62,7 +53,7 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 
 ## Assumptions
 
-- Datacenter administrators pre-create FlashBlade realms with capacity and network constraints before assigning them to tenants.
+- Datacenter administrators prepare FlashBlade Realms with capacity and network constraints and assign each Realm on an array to one tenant.
 - Workload clusters that consume Pure storage have network connectivity to both the FlashBlade management API and the NFS data network. This connectivity is established outside OSAC by datacenter and Pure administrators.
 - Coordination between OSAC administrators and Pure Storage administrators is required for initial setup — Realm creation, network configuration, and credential provisioning happen outside OSAC.
 - The realm lifecycle after tenant offboarding is tracked separately in [OSAC-8560](https://redhat.atlassian.net/browse/OSAC-8560).
@@ -70,19 +61,17 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 
 ## Dependencies
 
-- **Pure Storage administrators:** Must pre-create FlashBlade Realms, configure network connectivity between workload clusters and FlashBlade, and provide credentials before OSAC can provision Pure storage.
-- **osac-csi-driver:** Pure storage integration must go through osac-csi-driver, which deploys the vendor CSI controller on the hub cluster and the vendor node plugin on the tenant cluster.
-- **Compatible Pure FlashBlade AAP collection version:** Required for NFS storage automation during tenant onboarding.
+- Pure Storage administrators prepare Realms, network connectivity, and delegated credentials before OSAC provisions Pure storage.
 
 ---
 
 ## Provenance
 
 Authored: revise @ prd 0.13.0 - 49da173, workspace main @ 789b85485
-Final: revise @ prd 0.13.0 - 88d2544, workspace main @ 845f56531
+Final: revise @ prd 0.13.0 - 88d2544, workspace main @ 845f56531 (2 behind origin/main)
 
 > Context changed between revise and revise.
 
 > This document's phase history does not include an initial /draft — structure was not verified against the template from origin.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"845f56531","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":true} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"845f56531","source_repo_branch":"main","commits_behind_main":2,"commits_ahead_main":0,"main_ref":"main","phases":["revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":true} -->
