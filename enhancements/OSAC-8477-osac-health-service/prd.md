@@ -8,67 +8,82 @@
 
 ## Problem Statement
 
-A Cloud Infrastructure Admin installs OSAC with Helm. The chart's **install
-preflight** (shipped in chart 0.0.64 and later) runs inside `helm install` and
-`helm upgrade` and stops the install with a report when the cluster is missing
-something it can see, such as an unsupported OpenShift version, a missing
-operator or CRD, or an absent required Secret. That is the end-to-end
-experience today, and it covers what the Kubernetes API can show at install
-time.
+A Cloud Infrastructure Admin installs OSAC with Helm. Since chart 0.0.64 the
+chart has an **install preflight**: it runs inside `helm install` and
+`helm upgrade`, and stops the install with a report if the cluster lacks
+something the Kubernetes API can show, like a supported OpenShift version, an
+operator or CRD, or a required Secret. That works, but only at install time and
+only for what the API can see.
 
-Three gaps remain:
+So three things are missing today.
 
-- **No way to ask before installing.** The install preflight cannot run on its
-  own. An admin learns that an environment cannot work only after starting an
-  install, and often only after a Helm timeout.
-- **Nothing outside the cluster is checked.** An external PostgreSQL, Kafka,
-  Vault, identity provider, or the image registry or mirror can be unreachable
-  or misconfigured, and the admin finds out from a crash-looping pod.
-- **No answer after the install.** "Is this deployment ready?" means reading
-  pods and logs by hand. Enclave, CI and support each keep their own partial
-  checks.
+The admin can't ask before installing. The preflight can't run on its own, so
+an admin finds out an environment can't work after starting an install, often
+after a Helm timeout.
 
-When this is not addressed, installs keep failing late with causes buried in
-logs, and nobody can say how often or why, because neither the first-attempt
-install success rate nor the time to diagnose a failed install is measured
-today.
+Nothing outside the cluster is checked. An external PostgreSQL, Kafka, Vault,
+identity provider, or the image registry or mirror can be unreachable or
+misconfigured, and the admin hears about it from a crash-looping pod.
 
-The **install check** introduced by this PRD closes these gaps: an on-demand
-check of one OSAC environment, run outside an install, before OSAC is
-installed and after.
+And there's no answer after the install. "Is this deployment ready?" means
+reading pods and logs by hand, and Enclave, CI and support each keep their own
+partial checks.
 
-**How success is measured.** Two measures: the share of installs that succeed
+If we leave this alone, installs keep failing late with causes buried in logs.
+We also can't say how often or why, because nobody measures the first-attempt
+install success rate or the time it takes to diagnose a failed install.
+
+The **install check** is the same set of checks run on demand against one OSAC
+environment, outside an install, both before OSAC is installed and after.
+
+**How we'll know it worked.** Two measures: the share of installs that succeed
 on the first attempt (no retry caused by a prerequisite problem), and the time
-from a failed install to its identified cause. Neither has a baseline. The
-baseline is taken from the last 15 to 20 failed or retried installs (CI lanes,
-Enclave runs, support threads), classified by what failed, how it was found,
-how long it took, and whether a before-install or after-install check would
-have caught it. Targets are set once that baseline is attached to this PRD.
+from a failed install to its identified cause. Neither has a baseline yet, and
+each needs its own data.
+
+For the first-attempt share we count all install attempts and the ones that
+succeeded first time, over the same period. The sources are the run history of
+the CaaS, VMaaS and BMaaS e2e lanes and the Enclave installs, for the last 90
+days. For the diagnosis time we take the last 15 to 20 failed or retried
+installs (CI lanes, Enclave runs, support threads) and record what failed, how
+it was found, how long that took, and whether a before-install or
+after-install check would have caught it. Targets get set once both baselines
+are attached here.
 
 ## In Scope
 
 - A Cloud Infrastructure Admin or Cloud Provider Admin checks one OSAC
   environment on demand, without installing OSAC, in two situations: before
   installation (prerequisites) and after installation (readiness).
-- Both situations apply to connected and disconnected environments, and cover
-  the services the admin enables (BMaaS, CaaS, VMaaS, MaaS) together with Core.
-- The result lists what the check found in the environment, to the extent the
+- Both work in connected and disconnected environments, and cover the services
+  the admin enables (BMaaS, CaaS, VMaaS) plus the Core and metering parts. The
+  install preflight catalog has no MaaS-specific prerequisite today, so for MaaS
+  the Core checks are what apply.
+- The result lists what the check found in the environment, as far as the
   checks need it. It is not a separate inventory.
+- The Feature ships in three increments, in this order, and each is usable on
+  its own: first, the existing install preflight checks run on demand before
+  installation; second, reachability checks for the external services; third,
+  the after-installation verdict. They are one Feature because they use the
+  same checks, the same result and the same way of running it.
 
 ## Out of Scope
 
 - Continuous or scheduled monitoring, alerting, availability and SLA metrics,
   and tenant-facing health. These belong to OSAC-6986.
-- A standalone environment inventory view. A later Feature, if the result
-  proves insufficient for troubleshooting.
-- Checking readiness for upgrading an existing deployment.
+- A standalone environment inventory view. That can be a later Feature if the
+  result isn't enough for troubleshooting.
+- Checking whether an existing deployment is ready to upgrade.
+- Checking that the credentials OSAC is configured with are accepted by an
+  external service. The check shows that the service is reachable and that its
+  certificate is trusted, not that a login would work.
 - Automated remediation, root-cause analysis and runbooks.
-- Replacing the install preflight. It remains the gate inside `helm install`
-  and `helm upgrade`.
+- Replacing the install preflight. It stays the gate inside `helm install` and
+  `helm upgrade`.
 - Making each OSAC service expose metrics and health endpoints, and collecting
   metrics (OSAC-6980).
-- Checks run on behalf of tenants, and the health of tenant-provisioned
-  resources.
+- Checks run on behalf of tenants, and the health of resources tenants
+  provisioned.
 
 ## User Stories
 
@@ -76,77 +91,76 @@ have caught it. Targets are set once that baseline is attached to this PRD.
 
 - As a Cloud Infrastructure Admin, I want to check an environment against the
   prerequisites of the services I plan to enable without installing anything,
-  so that an unsupported OpenShift version, a missing operator or CRD, or a
-  missing Secret is found and fixed before I start an install.
+  so that I find and fix an unsupported OpenShift version, a missing operator
+  or CRD, or a missing Secret before I start an install.
 - As a Cloud Infrastructure Admin, I want the check to cover only the services
-  I enable, so that I am not blocked by requirements of services I do not use.
+  I enable, so that requirements of services I don't use don't block me.
 - As a Cloud Infrastructure Admin, I want the check to confirm that the
   external services OSAC will use (PostgreSQL, Kafka, Vault, the identity
-  provider, and the image registry or mirror) are reachable from my
-  environment, so that I do not discover a bad endpoint from a crash-looping
-  pod.
+  provider, and the image registry or mirror) can be reached, that their
+  certificates are trusted and match the host name, and that something answers
+  with the expected protocol, so that a bad endpoint doesn't first show up as a
+  crash-looping pod. A failure names the service and the endpoint. A pass means
+  the service is reachable, not that OSAC's credentials work.
+- As a Cloud Infrastructure Admin, I want the result to say where the external
+  service was tested from, so that I know whether it was my machine or the
+  cluster. A service that my machine can reach but the cluster can't is never
+  reported as passing for OSAC.
 - As a Cloud Infrastructure Admin, I want a problem the install preflight would
-  report to appear under the same name and with the same fix, so that I learn
-  one vocabulary.
+  report to show up under the same name and with the same fix, so that I only
+  learn one vocabulary. On a cluster missing a required operator, the check
+  fails before installation and names the operator.
 
 ### After installation
 
 - As a Cloud Infrastructure Admin or Cloud Provider Admin, I want to verify an
-  installed deployment on demand and get one verdict (ready, degraded or not
-  ready) with each failing item and what to do about it, so that I can tell
-  whether OSAC is usable without reading pods and logs.
+  installed deployment on demand and get one verdict with each failing item and
+  what to do about it, so that I can tell whether OSAC is usable without
+  reading pods and logs. The verdict is:
+  - **ready** when every check that applies to the enabled services passes;
+  - **not ready** when at least one check that an enabled service requires
+    fails. A required component scaled to zero is not ready, and the result
+    names the component;
+  - **degraded** otherwise: nothing required fails, but some check warns, can't
+    be determined, or fails without blocking. A component that is still rolling
+    out is degraded until its rollout time runs out, then not ready.
 
 ### Both situations
 
 - As a Cloud Infrastructure Admin, I want to run both checks in a disconnected
-  environment, so that I can use them where installs are hardest.
+  environment with a mirrored registry and no internet access, because that is
+  where installs are hardest.
 - As a Cloud Infrastructure Admin, I want the result as a readable summary and
   also in a machine-readable form, so that I can attach it to a support request
-  and so that CI and installation tooling can act on it.
+  and CI and installation tooling can act on it.
 - As a Cloud Infrastructure Admin, I want the check to change nothing in the
   environment and never show secret values, so that I can run it on a
-  production cluster and share the output.
-
-### Acceptance scenarios
-
-- A prepared cluster with all prerequisites passes before-install verification
-  with no blocking problems.
-- A cluster missing a required operator fails before installation, names the
-  operator, and states how to fix it. The same problem is reported under the
-  same name by the install preflight.
-- An unreachable external PostgreSQL fails before installation and names that
-  service and the endpoint that could not be reached.
-- With only VMaaS enabled, a requirement that applies only to BMaaS is not
-  reported.
-- After a successful install, verification reports ready. After a component is
-  scaled to zero, it reports degraded or not ready and names the component.
-- On a cluster with no internet access and a mirrored registry, both checks run
-  and produce a result.
-- Two runs against the same environment leave no resource changed, and no
-  Secret value appears in the result.
+  production cluster and share the output. Running it twice leaves every
+  resource unchanged.
 
 ## Assumptions
 
-- The admin can run the check from a place that reaches the cluster and the
-  external services OSAC will use. Not yet verified for disconnected sites.
-- The prerequisites the install preflight already knows are the starting set;
-  external-service reachability and the after-install verdict are new.
+- The admin can run the check from somewhere that reaches the cluster and the
+  external services OSAC will use. We haven't verified this for disconnected
+  sites.
+- The prerequisites the install preflight already knows are the starting set.
+  External-service reachability and the after-install verdict are new.
 - OSAC-6986 needs health and install state from this work, not tenant-facing
-  views. To be confirmed with that Feature's owner, who must also say whether it
-  needs only metrics or also a queryable interface.
-- The baseline analysis of failed installs is not done yet and may change which
+  views. We still have to confirm that with the Feature's owner, and ask
+  whether they need only metrics or also a queryable interface.
+- The baseline analysis of failed installs isn't done and may change which
   prerequisites matter most.
 
 ## Dependencies
 
 - **Install preflight (OSAC-6561):** defines the problem names and fixes this
-  check reuses; it remains the install-time gate.
+  check reuses. It remains the install-time gate.
 - **Health and Availability Monitoring (OSAC-6986):** consumes install and
-  environment health. The boundary in terms of what an admin sees: this
-  Feature answers "can I install, and did it install correctly"; OSAC-6986
-  answers "is it available now, and for which tenant".
+  environment health. Seen from the admin's side, this Feature answers "can I
+  install, and did it install correctly", and OSAC-6986 answers "is it
+  available now, and for which tenant".
 - **Enclave, e2e CI lanes and support:** consumers of the result. Enclave is one
-  consumer of an OSAC installation among several. Enclave's own schema check of
+  consumer of an OSAC installation among several, and its own schema check of
   installer values stays separate.
 - **Service-specific prerequisites tracked elsewhere:** registry access as a
   provisioning gate (OSAC-6653) and access to BMC virtual media (OSAC-6796).
