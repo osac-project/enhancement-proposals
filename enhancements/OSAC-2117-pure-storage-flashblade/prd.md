@@ -16,7 +16,7 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 - Automated tenant onboarding: per-tenant isolated NFS storage provisioned automatically during tenant creation, including storage tier selection and tenant-isolated access controls
 - Automated tenant offboarding cleans up tenant storage resources.
 - Before storage onboarding, an authorized Cloud Provider Admin records the pre-assigned FlashBlade realm, its realm-scoped token, and the required endpoint configuration for a tenant and backend. The admin uses the shared SecretsService workflow. Tiers on that backend share the assignment.
-- If the assignment is missing, incomplete, or mismatched, OSAC blocks Pure storage provisioning before contacting FlashBlade and reports an actionable error. Provisioning responses, status, and logs omit credentials. Authorized SecretsService access follows the shared policy.
+- If the assignment is missing, incomplete, or mismatched, OSAC blocks Pure storage provisioning before contacting FlashBlade and reports how the admin can correct it. Trusted platform automation retrieves the token when provisioning runs. Launch inputs, job history, provisioning responses, status, and logs omit the value. SecretsService access follows the shared policy.
 - Persistent storage delivered through osac-csi-driver — the vendor CSI controller runs on the hub cluster and only the vendor node plugin runs on the tenant cluster
 - Tenant-facing UI: Pure-backed StorageClasses visible to tenants in the console on their provisioned clusters
 - Pure-backed StorageClasses provisioned as OSAC StorageClasses with the tier pointing at Pure, discoverable through the same channels as existing storage providers
@@ -34,6 +34,7 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 - BMaaS and MaaS services
 - Dedicated admin UI for realm assignment or storage backend registration.
 - Shared realm pool management and creation or deletion of FlashBlade realms through the onboarding workflow.
+- Migration to each tenant's platform-only project and owner-checked AAP access follows the Core work and storage integration. [OSAC-5308](https://redhat.atlassian.net/browse/OSAC-5308) · [OSAC-8415](https://redhat.atlassian.net/browse/OSAC-8415)
 
 ## User Stories
 
@@ -78,7 +79,10 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 ## Provenance
 
 Authored: revise @ prd 0.13.0 - 49da173, workspace main @ 789b85485
+Final: revise @ prd 0.13.0 - 88d2544, workspace main @ 845f56531
+
+> Context changed between revise and revise.
 
 > This document's phase history does not include an initial /draft — structure was not verified against the template from origin.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"49da173","source_repo":"789b85485","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":true} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"845f56531","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":true} -->
