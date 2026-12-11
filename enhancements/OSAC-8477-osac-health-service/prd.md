@@ -56,9 +56,8 @@ are attached here.
   environment on demand, without installing OSAC, in two situations: before
   installation (prerequisites) and after installation (readiness).
 - Both work in connected and disconnected environments, and cover the services
-  the admin enables (BMaaS, CaaS, VMaaS) plus the Core and metering parts. The
-  install preflight catalog has no MaaS-specific prerequisite today, so for MaaS
-  the Core checks are what apply.
+  the admin enables (BMaaS, CaaS, VMaaS) plus the Core and metering parts. No
+  MaaS-specific check exists today, so for MaaS the Core checks are what apply.
 - The result lists what the check found in the environment, as far as the
   checks need it. It is not a separate inventory.
 - The Feature ships in three increments, in this order, and each is usable on
@@ -113,14 +112,14 @@ are attached here.
 
 ### After installation
 
-- As a Cloud Infrastructure Admin or Cloud Provider Admin, I want to verify an
-  installed deployment on demand and get one verdict with each failing item and
-  what to do about it, so that I can tell whether OSAC is usable without
-  reading pods and logs. The verdict is:
+- As a Cloud Infrastructure Admin or Cloud Provider Admin (both have the cluster
+  access the check needs), I want to verify an installed deployment on demand
+  and get one verdict with each failing item and what to do about it, so that I
+  can tell whether OSAC is usable without reading pods and logs. The verdict is:
   - **ready** when every check that applies to the enabled services passes;
   - **not ready** when at least one check that an enabled service requires
-    fails. A required component scaled to zero is not ready, and the result
-    names the component;
+    fails. A required component that is missing or scaled to zero is not ready,
+    and the result names the component;
   - **degraded** otherwise: nothing required fails, but some check warns, can't
     be determined, or fails without blocking. A component that is still rolling
     out is degraded until its rollout time runs out, then not ready.
@@ -133,10 +132,11 @@ are attached here.
 - As a Cloud Infrastructure Admin, I want the result as a readable summary and
   also in a machine-readable form, so that I can attach it to a support request
   and CI and installation tooling can act on it.
-- As a Cloud Infrastructure Admin, I want the check to change nothing in the
-  environment and never show secret values, so that I can run it on a
-  production cluster and share the output. Running it twice leaves every
-  resource unchanged.
+- As a Cloud Infrastructure Admin, I want the check to leave the environment as
+  it found it and never show secret values, so that I can run it on a
+  production cluster and share the output. Anything temporary the check needs is
+  removed when it finishes, and running it twice leaves every resource
+  unchanged.
 
 ## Assumptions
 

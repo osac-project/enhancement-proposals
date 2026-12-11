@@ -3,7 +3,8 @@
 Companion to [design.md](design.md) and [prd.md](prd.md). It follows the planning
 evidence in the OSAC integration-testing policy (`docs/INTEGRATION-TESTING.md`
 in `osac-project/osac`). Owner tags: **[DEV]** developer, **[QE]** quality
-engineering. "Existing" means the path was verified in `osac-project/osac`.
+engineering. All cases are in `osac-installer` unless the row says otherwise; "PRD
+story" is the PRD user-story group the case traces to. "Existing" means the path was verified in `osac-project/osac`.
 **Proposed** means it does not exist yet and its command is a proposal. Tiers
 use the policy's names: Unit, Component integration, Contract, E2E.
 
@@ -32,24 +33,25 @@ use the policy's names: Unit, Component integration, Contract, E2E.
 
 ## Coverage matrix
 
-| ID | Behavior (design reference) | Tier and boundary | Command, from `osac-installer` | Status | Real / simulated | Owner |
-|---|---|---|---|---|---|---|
-| TC-01 | Each of the 11 existing kinds returns pass, fail, unknown (forbidden read) and skipped correctly (Guard Rail 5) | Unit; engine against a fake Kubernetes client | `GOWORK=off go test ./pkg/check/` | 5 of 11 kinds written | Engine real; API simulated | [DEV] |
-| TC-02 | Value merging equals Helm's (chart defaults, `-f`, `--set`) so `when` and `requiredFor` agree | Unit with the real Helm binary as oracle | Proposed: `pkg/check/values_test.go` | Proposed | Helm real; no cluster | [DEV] |
-| TC-03 | The same fixture gives the same status in the Helm and Go engines (Guard Rail 2) | Component integration; real API server on Kind, both engines | Extend `test-preflight-kind.py` (Helm side); a Go driver runs the built binary against the same Kind context | Proposed | API and Helm real; prerequisites are stand-ins | [DEV] |
-| TC-05 | A missing required CRD fails, names the check id and its fix, exit `1` | Component integration; Kind | New case in the Kind suite | Proposed | As TC-03 | [DEV] |
-| TC-06 | External service (`endpoint-reachable`): a closed port fails naming host, port and cause; an untrusted, mismatched or expired certificate fails with its cause; a listener that accepts passes; no credential is sent | Component integration; Kind plus local listeners | New case in the Kind suite | Proposed | Probe real; targets simulated | [DEV] |
-| TC-07 | A Deployment scaled to zero gives `not-ready`; a rollout inside grace gives `warn` and `degraded` (Guard Rail 6) | Component integration; Kind, pause-image workloads | New case in the Kind suite | Proposed | Real Deployment controller; OSAC images simulated | [DEV] |
-| TC-08 | `--probe-from cluster` creates, runs and deletes the Job; the report says `from: cluster`; after an interrupt or a kill the Job is gone after the deadline plus TTL, and the next run deletes stale labeled Jobs | Component integration; Kind with the image loaded | New case in the Kind suite | Proposed | Job and image real | [DEV] |
-| TC-09 | A Secret with a sentinel value never appears in stdout, JSON or logs (Guard Rail 4) | Component integration; Kind | New case in the Kind suite | Proposed | Real API | [DEV] |
-| TC-10 | Output validates against `report.schema.json`, including `verdict` and `tier: external` | Contract; JSON schema validation | `GOWORK=off go test ./pkg/check/` (`schema_test.go`); `test-preflight-render.py` keeps validating the Helm reports | Written | None | [DEV] |
-| TC-11 | A pre-0.0.64 chart exits `2`; a 0.0.64 catalog without `phase` and `runs` still runs | Unit with fixture charts | Proposed: `pkg/check/compat_test.go` | Proposed | None | [DEV] |
-| TC-12 | Exit codes: `0` for `ready` and `degraded`, `1` for `not-ready`, `2` when the run cannot complete; a partly `unknown` result gives `degraded` and exit `0` | Unit plus Kind | `GOWORK=off go test ./pkg/check/ ./cmd/osac-install/`; Kind case | Unit written; Kind proposed | As TC-01 | [DEV] |
-| TC-13 | The CaaS, VMaaS and BMaaS lanes pass pre-install and post-install checks with no false positives | E2E; deployed lanes | `tests/e2e/` lanes; ticket OSAC-8938 | Not started | Real deployments | [QE] |
-| TC-14 | Disconnected: both phases run with no internet and a mirrored registry | E2E in a disconnected environment | No lane exists; ticket OSAC-8939 | Not started | Real | [QE] |
-| TC-15 | Completion: `--phase`, `-o`, `--color` and `--probe-from` complete statically; `--skip` lists the chart's check ids; an unreachable cluster gives no error and no delay beyond 2 s | Unit; Cobra completion functions | `GOWORK=off go test ./cmd/osac-install/`, modeled on `fulfillment-service/internal/cmd/cli/root_cmd_test.go` | Written, except the 2 s bound | Cobra real; cluster simulated | [DEV] |
-| TC-16 | The owned-Secrets list `osac-install` renders equals the Helm preflight context's, for several release names and Kafka on and off (Guard Rail 7); a chart without the template gives `ErrNoOwnedTemplate` | Unit; the real chart rendered offline | `GOWORK=off go test ./pkg/check/` (`chart_test.go`) | Written | Chart and Helm engine real; no cluster | [DEV] |
-| TC-17 | Output formats: `-o json` and `--json` work on every command and conflict with `-o text`; errors are JSON on stderr with `exitCode`; colors only on a terminal, never with `NO_COLOR` or `--color never`, forced by `--color always` | Unit | `GOWORK=off go test ./cmd/osac-install/` | Written | Cobra real | [DEV] |
+| ID | PRD story | Behavior (design reference) | Tier and boundary | Command, from `osac-installer` | Status | Real / simulated | Owner |
+|---|---|---|---|---|---|---|---|
+| TC-01 | Before | Each of the 11 existing kinds returns pass, fail, unknown (forbidden read) and skipped correctly (Guard Rail 5) | Unit; engine against a fake Kubernetes client | `GOWORK=off go test ./pkg/check/` | 5 of 11 kinds written; the other six are a required gap before release | Engine real; API simulated | [DEV] |
+| TC-02 | Before | Value merging equals Helm's (chart defaults, `-f`, `--set`) so `when` and `requiredFor` agree | Unit with the real Helm binary as oracle | Proposed: `pkg/check/values_test.go` | Proposed | Helm real; no cluster | [DEV] |
+| TC-03 | Before | The same fixture gives the same status in the Helm and Go engines (Guard Rail 2) | Component integration; real API server on Kind, both engines | Extend `test-preflight-kind.py` (Helm side); a Go driver runs the built binary against the same Kind context | Proposed | API and Helm real; prerequisites are stand-ins | [DEV] |
+| TC-05 | Before | A missing required CRD fails, names the check id and its fix, exit `1` | Component integration; Kind | New case in the Kind suite | Proposed | As TC-03 | [DEV] |
+| TC-06 | Before | External service (`endpoint-reachable`): a closed port fails naming host, port and cause; an untrusted, mismatched or expired certificate fails with its cause; a listener that accepts passes; no credential is sent | Component integration; Kind plus local listeners | New case in the Kind suite | Proposed | Probe real; targets simulated | [DEV] |
+| TC-07 | After | A Deployment scaled to zero gives `not-ready`; a rollout inside grace gives `warn` and `degraded` (Guard Rail 6) | Component integration; Kind, pause-image workloads | New case in the Kind suite | Proposed | Real Deployment controller; OSAC images simulated | [DEV] |
+| TC-08 | Both | `--probe-from cluster` creates, runs and deletes the Job; the report says `from: cluster`; after an interrupt or a kill the Job is gone after the deadline plus TTL; a run deletes stale Jobs but never the Job of a run still going, including a concurrent one | Component integration; Kind with the image loaded | New case in the Kind suite | Proposed | Job and image real | [DEV] |
+| TC-09 | Both | A Secret with a sentinel value never appears in stdout, JSON or logs (Guard Rail 4) | Component integration; Kind | New case in the Kind suite | Proposed | Real API | [DEV] |
+| TC-10 | Both | Output validates against `report.schema.json`, including `verdict` and `tier: external` | Contract; JSON schema validation | `GOWORK=off go test ./pkg/check/` (`schema_test.go`); `test-preflight-render.py` keeps validating the Helm reports | Written | None | [DEV] |
+| TC-11 | Both | A pre-0.0.64 chart exits `2`; a 0.0.64 catalog without `phase` and `runs` still runs | Unit with fixture charts | Proposed: `pkg/check/compat_test.go` | Proposed | None | [DEV] |
+| TC-12 | After | Exit codes: `0` for `ready` and `degraded`, `1` for `not-ready`, `2` when the run cannot complete; a partly `unknown` result gives `degraded` and exit `0` | Unit plus Kind | `GOWORK=off go test ./pkg/check/ ./cmd/osac-install/`; Kind case | Unit written; Kind proposed | As TC-01 | [DEV] |
+| TC-13 | Both | The CaaS, VMaaS and BMaaS lanes pass pre-install and post-install checks with no false positives | E2E; deployed lanes | Proposed, `tests/e2e/`: each lane runs `osac-install check --phase pre-install` before its install and `--phase post-install` after, with the lane chart, namespace and values, and fails on exit `1`; ticket OSAC-8938 | Not started | Real deployments | [QE] |
+| TC-14 | Both | Disconnected: both phases run with no internet and a mirrored registry | E2E in a disconnected environment | Manual until a lane exists: from a host inside a disconnected network with a mirrored registry, run both phases with a local `.tgz` chart and record the reports; ticket OSAC-8939 | Not started | Real | [QE] |
+| TC-15 | Both | Completion: `--phase`, `-o`, `--color` and `--probe-from` complete statically; `--skip` lists the chart's check ids; an unreachable cluster gives no error and no delay beyond 2 s | Unit; Cobra completion functions | `GOWORK=off go test ./cmd/osac-install/`, modeled on `fulfillment-service/internal/cmd/cli/root_cmd_test.go` | Written, except the 2 s bound | Cobra real; cluster simulated | [DEV] |
+| TC-16 | Before | The owned-Secrets list `osac-install` renders equals the Helm preflight context's, for several release names and Kafka on and off (Guard Rail 7); a chart without the template gives `ErrNoOwnedTemplate` | Unit; the real chart rendered offline | `GOWORK=off go test ./pkg/check/` (`chart_test.go`) | Written | Chart and Helm engine real; no cluster | [DEV] |
+| TC-17 | Both | Output formats: `-o json` and `--json` work on every command and conflict with `-o text`; errors are JSON on stderr with `exitCode`; colors only on a terminal, never with `NO_COLOR` or `--color never`, forced by `--color always` | Unit | `GOWORK=off go test ./cmd/osac-install/` | Written | Cobra real | [DEV] |
+| TC-18 | Both | Running the check twice leaves every resource unchanged, with and without `--probe-from cluster` | Component integration; Kind | New case in the Kind suite | Proposed | Real API and Job | [DEV] |
 
 ## Supplemental validation
 
@@ -79,11 +81,15 @@ its row says. Steps run in order and the last line is the assertion.
   that stays unready and rerun inside the grace period. Expected: first
   `not-ready` and exit `1`, naming the Deployment; second `warn`, `degraded`,
   exit `0`.
-- **TC-08.** Steps: run with `--probe-from cluster`, then run again and send
-  `SIGINT` mid-probe, then `kill -9` and wait deadline plus TTL. Expected: the
-  report says `from: cluster`; no Job with the label remains after the first
-  run or the interrupt; after the kill the Job disappears by the TTL; a later
-  run deletes any labeled Job it finds first.
+- **TC-08.** Steps: run with `--probe-from cluster`; run again and send `SIGINT`
+  mid-probe; run and `kill -9`, then wait deadline plus TTL; start two runs at
+  once in the same namespace and let one finish first. Expected: the report says
+  `from: cluster`; no Job of ours remains after the first run or the interrupt;
+  after the kill the Job disappears by the TTL; the run that finishes first
+  leaves the other's Job alone, and the second still completes with a report.
+- **TC-18.** Steps: record every resource's name, UID and `resourceVersion` in the
+  cluster, run `check` twice (once with `--probe-from cluster`), record again.
+  Expected: the two records are identical, except events, and no Job remains.
 - **TC-09.** Precondition: a Secret with the value `SENTINEL-8477`. Steps: run
   `check` in text and JSON with debug logging. Expected: the sentinel appears
   nowhere in stdout, stderr or the report; the Secret name and key do appear.
@@ -104,6 +110,7 @@ The remaining rows are unit cases whose input and assertion are in the row.
   Tracked as [OSAC-8939](https://redhat.atlassian.net/browse/OSAC-8939). Not
   claimed as covered.
 - **TC-01:** the other six kinds, including `secret-keys`, are not ported yet.
+  This is a gap that must close before the first release, not a deferral.
 - **CI leg:** the `GOWORK=off` leg is written but has not run on GitHub; its first
   run is the evidence.
 - The OSAC components are not part of any unit or Kind case. Only the e2e lanes

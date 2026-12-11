@@ -61,7 +61,8 @@ lacks `helm`; existing entries don't change. Shell completion uses Cobra, as the
    binary, so the checks match the chart the admin will install.
 2. An entry both engines run means the same in each. Shared fixtures per `kind`
    run against both engines in CI.
-3. The tool only reads, except for the optional [probe Job](#probe-job).
+3. The tool only reads, except for the optional [probe Job](#probe-job), which
+   lives only for the run and is removed at its end.
 4. Output has Secret names and keys, never values, as in the preflight.
 5. A failed read is `unknown`, with the RBAC rule it needed, never `pass`.
 6. A resource that may recover (a workload in its rollout grace) is `warn`.
@@ -115,17 +116,17 @@ It tests the network path to an external service. It never sends credentials.
 
 ### Probe Job
 
-`--probe-from cluster` runs the probes in a pod, as the workloads see them. The
-Job lives in the namespace given by `--probe-namespace`, uses its `default`
-ServiceAccount with no token mounted, and runs `osac-install probe`, which takes
-the targets as arguments and prints one JSON document that the CLI reads from
-the pod log.
+`--probe-from cluster` runs the probes in a pod, as the workloads see them. Each
+run creates one Job named with a run id, in the namespace given by
+`--probe-namespace`. It uses the `default` ServiceAccount with no token mounted
+and runs `osac-install probe`, which takes the targets as arguments and prints
+one JSON document that the CLI reads from the pod log.
 
 | Event | Result |
 |---|---|
-| Normal exit, or `SIGINT`/`SIGTERM` | The CLI deletes the Job, with a 10 s limit, and exits (`2` if interrupted) |
+| Normal exit, or `SIGINT`/`SIGTERM` | The CLI deletes its own Job, with a 10 s limit, and exits (`2` if interrupted) |
 | CLI killed or crashed | The Job stops at `activeDeadlineSeconds` (the run timeout) and is removed `ttlSecondsAfterFinished` (300 s) later |
-| Orphans from earlier runs | Every run first deletes Jobs labeled `app.kubernetes.io/managed-by=osac-install` in that namespace |
+| Stale Jobs from earlier runs | A run deletes only labeled (`app.kubernetes.io/managed-by=osac-install`) Jobs whose `expires-at` annotation, set to creation plus deadline plus TTL, has passed. A Job of a run still going, here or elsewhere, is never touched |
 
 An orphan lasts at most the run timeout plus 300 s. The CLI needs `create`,
 `get` and `delete` on Jobs, `list` on pods and `get` on `pods/log` there.
