@@ -156,7 +156,7 @@ Keep tenant and owner metadata on runtime outputs. Remove the CLaaS tenant-names
 
 | Failure | What happens | Recovery | What the admin sees |
 | --- | --- | --- | --- |
-| Missing, ambiguous or invalid assignment | Skip dispatch. | Correct the record. The storage status poll re-resolves it. | Tenant storage readiness identifies the tenant, backend and required correction. |
+| Missing, ambiguous or invalid assignment | Skip dispatch. | Follow the tier to its backend. If `pure-nfs` points to `flashblade-east`, Acme's record is `acme--flashblade-east` in the default project of `system`. Correct the record and let the storage status poll retry. | Tenant storage readiness identifies the tenant, backend and required correction. |
 | Stale job input or a different Realm on an existing runtime record | Stop before provider calls and preserve existing resources. | Include the Secret ID and Vault `data_revision` in the config version for failed tenant onboarding. Poll by exact address. Fetch the bundle and dispatch again after a valid revision changes that version. Fresh VM provisioning resolves the current assignment. | Tenant status and job events show the mismatch. |
 | Missing or invalid routing record | Stop CSI dispatch. | Restore the routing record before retrying the volume request. | Volume provisioning reports a routing error. |
 
@@ -164,7 +164,6 @@ Keep tenant and owner metadata on runtime outputs. Remove the CLaaS tenant-names
 
 - Provisioning waits for the admin to prepare the Realm and its assignment.
 - Update the management origin by draining jobs on the old backend and registering a replacement. The origin stays stable while jobs are queued.
-- Check or correct the exact Secret address from the affected tier and backend. The source Secret stays under the admin's management after teardown.
 
 ## Validation Strategy
 
@@ -172,8 +171,8 @@ Unit and Envtest cover address validation, dispatch, retries and CSI requests. D
 
 ## Alternatives
 
-- **Password survey.** The edge-17 AAP 4.7.16 check showed native replay reuses the old value.
-- **AAP credential per assignment.** Requires credential reconciliation, cleanup and multi-backend dispatch changes.
+- **Password survey.** A deployed AAP 4.7.16 check showed that relaunch reuses the old token.
+- **Store tokens as AAP credentials.** Create a credential for each tenant and backend and inject its token into the job. OSAC would sync the stored copy from SecretsService, attach the credential at launch, and clean it up.
 - **Keep the Pure pool.** Its Lease serializes claims, but pool selection moves Realm allocation into onboarding and keeps a second configuration path.
 
 ## Tech debt management
@@ -197,4 +196,4 @@ Final: revise @ design 0.17.0 - 88d2544, workspace main @ 845f56531 (2 behind or
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"845f56531","source_repo_branch":"main","commits_behind_main":2,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"845f56531","source_repo_branch":"main","commits_behind_main":2,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
