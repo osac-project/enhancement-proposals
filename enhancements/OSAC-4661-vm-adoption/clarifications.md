@@ -770,3 +770,16 @@ Only authorized Cloud Provider Admins may request VM adoption. Authorized Tenant
 - Automatic mapping of existing source labels is outside the pilot but remains retained broader OSAC-4661 scope until delivered or explicitly assigned. General existing-cluster import remains broader retained scope as well.
 - Required tenant and VM identity remain mandatory. Mention identity options, but leave the identification mechanism to design.
 - Full existing-Volume support is a pilot eligibility prerequisite only when already provided by existing OSAC storage capabilities; changing storage features to provide it is outside this MVP.
+
+## Updates to the PRD from #506
+
+This table compares requirements from [PR #506](https://github.com/osac-project/enhancement-proposals/pull/506) with the accompanying PRD. Earlier decisions remain above for reference.
+
+| Requirement from #506 | Updated requirement |
+|---|---|
+| R13.Q1: The requester needs OpenShift read access. | Keep adoption limited to authorized Cloud Provider Admins. Use OSAC's installed OpenShift access instead of the requester's. |
+| D16: The existing owner remains responsible until adoption succeeds and ownership is explicitly handed over. | Submission by the authorized Cloud Provider Admin authorizes OSAC to take over on success. No separate agreement from the existing owner is required. The existing owner remains responsible until adoption succeeds. |
+| D7: Refuse adoption when normal quota limits would be exceeded. | Adoption may put the tenant or project over quota. Count the VM and boot disk at handoff. Normal quota rules apply after handoff. |
+| D28: Obtain approval before a required stop. | Adoption starts on submission, with no separate notice or approval. Any required stop is graceful. A stopped VM stays stopped. |
+| Preserve the source network attachment and require one source interface. | Replace the source settings with one OSAC network attachment. The number of source interfaces does not affect eligibility. Use normal first-start setup for a stopped VM. |
+| D34/D35: Do not change storage features. | Allow only the changes needed to manage the original boot disk as a full OSAC Volume. No copy, replacement, or general disk import. |
