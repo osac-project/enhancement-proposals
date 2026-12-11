@@ -17,8 +17,11 @@ everything marked **proposed** does not exist yet, and its command is a proposal
 - **Offline render suite** (existing): `osac-installer/scripts/test-preflight-render.py`,
   `uv run --script scripts/test-preflight-render.py` from `osac-installer`.
   Runs `helm template` with no cluster.
-- **Go unit suite** (proposed): a new nested module, `osac-installer/pkg/check`,
-  `go test ./...` run from that directory (proposed command).
+- **Go unit suite** (proposed, written on branch `NO-ISSUE-osac-install-check`, not merged): the
+  module under `osac-installer/`, run from there with `GOWORK=off ginkgo run -r .` (CI leg
+  `Unit tests (osac-install)`, proposed in `.github/ci-tests.yml`) or `make install-check-test`.
+  The module is outside `go.work`, so the workspace is switched off. Ginkgo runs its standard
+  `testing` tests; they are not Ginkgo specs.
 
 ## Coverage matrix
 
@@ -33,10 +36,11 @@ everything marked **proposed** does not exist yet, and its command is a proposal
 | TC-07 | Post-install: a Deployment scaled to zero gives `not-ready`; a rollout inside grace gives `warn` and `degraded` (Guard Rail 6) | Integration; Kind, stub workloads using a pause image | New case, Kind suite | Real Deployment controller; OSAC images simulated | [DEV] |
 | TC-08 | `--probe-from cluster` creates, runs and deletes the Job; vantage labeled in the report | Integration; Kind with the image loaded | New case, Kind suite | Job and image real | [DEV] |
 | TC-09 | A Secret with a sentinel value never appears in stdout, JSON or logs (Guard Rail 4) | Integration; Kind | New case, Kind suite | Real API | [DEV] |
-| TC-10 | Output validates against `report.schema.json`, including `verdict` and `tier: external` | Contract; `jsonschema` | Extend `test-preflight-render.py` | None | [DEV] |
+| TC-10 | Output validates against `report.schema.json`, including `verdict` and `tier: external` | Contract; JSON schema validation | Proposed on the branch: `pkg/check/schema_test.go` (Go reports); existing `test-preflight-render.py` keeps validating the Helm reports | None | [DEV] |
 | TC-11 | A pre-0.0.64 chart exits `2`; a 0.0.64 catalog without `phase`/`runs` still runs | Unit with fixture charts | Proposed: `osac-installer/pkg/check/compat_test.go` | None | [DEV] |
 | TC-12 | Exit codes: `0` ready, `1` blocking, `2` cannot complete (bad flags, no cluster, interrupted) | Unit plus Kind | Proposed with TC-01; Kind case | As above | [DEV] |
 | TC-13 | The CaaS, VMaaS and BMaaS lanes pass pre-install and post-install checks with no false positives | E2E; deployed cross-component lanes | `tests/e2e/` lanes; **execution not defined** | Real deployments | [QE] |
+| TC-16 | The owned-Secrets list `osac-install` renders equals the Helm preflight context's, for several release names and Kafka on and off (Guard Rail 7); a chart without the template gives `ErrNoOwnedTemplate` | Unit; the real chart rendered offline with the Helm engine | Proposed on the branch: `pkg/check/chart_test.go` | Chart and Helm engine real; no cluster | [DEV] |
 | TC-14 | Disconnected: both phases run with no internet and a mirrored registry | E2E in a disconnected environment | **No disconnected lane exists** | Real | [QE] |
 | TC-15 | Completion: `--phase`, `-o`, `--probe-from` complete statically; `--skip` lists the chart's check ids; an unreachable cluster yields no error and no delay beyond 2 s | Unit; Cobra completion functions, no cluster | Proposed: `osac-installer/cmd/osac-install/*_test.go`, modeled on `fulfillment-service/internal/cmd/cli/root_cmd_test.go` | Cobra real; cluster simulated | [DEV] |
 
@@ -44,6 +48,8 @@ everything marked **proposed** does not exist yet, and its command is a proposal
 
 - **TC-13:** no command wires `osac-install` into the e2e lanes, and no Jira ticket exists for it. Recorded as a gap; to be created when the implementation breakdown is made.
 - **TC-14:** no disconnected CI lane and no owning ticket. The disconnected proof of concept was manual. Recorded as a gap, not claimed as covered.
+- **TC-01:** five of the 11 kinds are covered on the branch (`crd-exists`, `version-range`, `namespace-active`, `nodes-schedulable`, `storageclass-usable`); the other six, including `secret-keys`, are not yet.
+- **CI leg:** the `GOWORK=off` leg is written but has not run on GitHub; its first run is the evidence.
 - **TC-03 Helm side:** whether `test-preflight-render.py` can read the shared fixtures or needs a second harness is Open question 1 of the design.
 - The OSAC components themselves are not part of any unit or Kind case here. Only the e2e lanes (TC-13) exercise real OSAC workloads.
 

@@ -69,13 +69,17 @@ ids from the `--chart` already typed; `--namespace` completes from the kubeconfi
 5. A failed read is `unknown` with the missing RBAC rule, never `pass`.
 6. A resource that recovers on its own (workload within its rollout grace) is
    `warn`, never blocking.
+7. Names the chart derives with Helm helpers (the Secrets the release creates itself) are
+   never copied into Go. The chart exposes them as the `osac.preflight.owned` template; the Helm
+   preflight and `osac-install` both render it, so there is one list.
 
 ## API and Access Changes
 
 | Interface | Change | Permissions |
 |---|---|---|
 | `catalog.yaml` | Added optional `phase`, `runs`; new `kinds` below | Chart-internal |
-| Report schema | `tier` gains `external`; optional top-level `verdict` | Public read |
+| Report schema | `tier` gains `external`; optional top-level `verdict`; closed otherwise | Public read |
+| `osac.preflight.owned` | New chart template (extracted from the preflight context) | Chart-internal |
 | Kubernetes API | `get`/`list` on the kinds the checks read; `create`/`delete` Job only with `--probe-from cluster` | Caller's kubeconfig |
 | `osac-install` CLI | New: `check`, `probe` (Job entrypoint), `version`, `completion` (bash, zsh, fish, powershell) | Local user |
 
@@ -112,15 +116,20 @@ Bounded by catalog size: 19 existing entries plus the new ones, tens of API read
 - Charts at or after 0.0.64 carry the catalog; older charts make `check` exit `2`
   with a clear message.
 - New catalog fields are optional, and the Helm engine and its catalog ship in one chart,
-  so a chart's engine always understands its own catalog. Additive report changes stay in `v1alpha1`;
-  removing or renaming a field requires `v1alpha2` and a release note. Enclave and CI
-  consumers must ignore unknown fields.
+  so a chart's engine always understands its own catalog. A chart that has the catalog but not
+  `osac.preflight.owned` still runs; checks that need the owned list report `unknown`.
+- Report schema: today only the chart's own tests and the install guide use it, and the Enclave
+  repository does not parse it, so no consumer breaks. The rule from now: while `v1alpha1`,
+  adding optional top-level fields or enum values is allowed and consumers must tolerate them;
+  removing or renaming a field needs `v1alpha2` and a release note.
 - The binary's version tracks the chart version; it warns when run against a newer
   minor chart.
 
 ## Deployment
 
-Released as a binary asset and as a container image through `osac-release.yaml`. No
+The module is outside `go.work`: adding it would require every Containerfile that copies the
+workspace `go.mod` files to copy this one. CI runs its tests with `GOWORK=off`. It is
+released as a binary asset and as a container image through `osac-release.yaml`. No
 chart change installs it; admins download it. Disconnected sites mirror the image only if they
 use `--probe-from cluster`; the binary needs no network except to the cluster and
 the probe targets.
@@ -131,8 +140,9 @@ the probe targets.
   3 new kinds, Helm-compatible value merging via the Helm SDK); `cmd/osac-install`;
   shared fixtures under `osac-installer/charts/osac/files/preflight/fixtures/`.
 - **Changed:** `catalog.yaml` (new entries, `phase`, `runs`); `_engine.tpl` (skip
-  `runs` without `helm`); `report.schema.json` (additive); release workflow; install
-  guide.
+  `runs` without `helm`; extract `osac.preflight.owned`); `report.schema.json` (additive);
+  `tests.yml`, `ci-tests.yml`, `ci-filters.yml` (a `GOWORK=off` unit leg); release workflow;
+  install guide.
 
 ### Failure Handling and Recovery
 
@@ -151,6 +161,8 @@ the probe targets.
 - Helm `lookup` returns empty under `helm template`; the Go engine always reads live,
   so a fixture mismatch between engines is a test bug, not a feature.
 - `--probe-from host` cannot see a cluster-only network; the report labels the vantage.
+- `osac.preflight.owned` must stay free of `lookup` and `required`: `osac-install` renders it
+  with no cluster, only the chart's partials, and the chart's values.
 - Completion runs on every Tab: cluster lookups use a 2 s timeout and fail silently, never print
   an error, and never use `--probe-from cluster`.
 
@@ -165,6 +177,12 @@ extending the existing preflight harness; the CaaS, VMaaS and BMaaS e2e lanes ru
 - **Subcommand of `osac`** (closed PR #1216). Rejected: that CLI is tenant-facing, and
   a Kubernetes-admin command needs a carve-out.
 - **Second Go catalog.** Rejected: duplicates the data, drifts from the chart.
+- **Copy the helper-derived names into Go.** Rejected: the names depend on the release name and
+  values, so the copy drifts silently.
+- **Add the module to `go.work`.** Rejected: every image build that lists the workspace modules
+  would also need this one, for a tool none of them uses.
+- **Put the code in the fulfillment-service module.** Rejected: its images would carry the Helm
+  SDK, and it would repeat the tenant-CLI carve-out.
 - **Service first.** Rejected: cannot validate a cluster before OSAC exists.
 - **Prometheus rules and blackbox probes.** Rejected: no pre-install run, no per-check fix.
 - **In-cluster hook only.** Rejected: runs only during install.
