@@ -54,7 +54,7 @@ sequenceDiagram
     F-->>T: Return VM state and the operation list
 ```
 
-A resize keeps one ID from the API request through feedback. External IP work uses its own hub resources.
+Fulfillment assigns an ID when it accepts a request for tracked configuration work. The operation keeps that ID through every attempt and its feedback. The diagram shows resize as one example. External IP work uses its own hub resources.
 
 ### Guard Rails
 
@@ -116,9 +116,17 @@ enum ComputeInstanceConfigurationOperationState {
 }
 ```
 
-**Retry display.** `represents_provisioning_retry` is true only on the current compute operation that owns an active `Provisioned=False` retry (`RetryScheduled` or `RetryRunning`). Only that link associates any `last_provisioning_failure`; failure details alone prove neither retry nor association. For a recognized, displayed linked operation, hide only the duplicate retry label. When a change request’s operation represents the provisioning retry and that retry is queued, the table and `describe` name the change and say its retry is queued. For example, `Resize: retry queued`. Hide its separate provisioning retry label only when the summary identifies the queued retry. Keep unrelated retries and safe failure detail. JSON/YAML keep both views.
+**Retry display.** `represents_provisioning_retry` is true only on the current compute operation that owns an active `Provisioned=False` retry (`RetryScheduled` or `RetryRunning`). Only that link associates any `last_provisioning_failure`; failure details alone prove neither retry nor association. The CLI reads `Provisioned` from `status.conditions` and the operation from `status.configuration.operations`. If the displayed operation represents the same retry, the CLI hides the duplicate provisioning label. For a queued retry, the operation summary must say the retry is queued before the CLI hides that label.
 
-On `vm-scheduled`, the operator has scheduled the retry but hasn’t sent the next attempt to AAP. On `vm-queued`, AAP has the job but hasn’t started it.
+| Example | `Provisioned` in `status.conditions` | Resize in `status.configuration.operations` | CLI output |
+|---|---|---|---|
+| `vm-scheduled` | `False / RetryScheduled` | `RETRYING`, retry marker `true` | `Resize: retry scheduled`. No separate provisioning retry label. |
+| `vm-queued` | `False / RetryRunning` | `WAITING / ProviderQueued`, retry marker `true` | `Resize: retry queued`. No separate provisioning retry label. |
+| `vm-other` | `False / RetryScheduled` | `WAITING / RequestAccepted`, retry marker `false` | `Resize: waiting to start`. Keep `PROVISIONING: Retrying` because it refers to different work. |
+
+Here, **retry marker** means `represents_provisioning_retry`. The table and `describe` keep any safe details from the previous failed attempt. JSON and YAML keep both status views unchanged.
+
+Selected columns from `osac get computeinstances`:
 
 ```text
 NAME          CONFIGURATION             PROVISIONING   LAST FAILURE
@@ -241,4 +249,4 @@ Final: revise @ design 0.17.0 - 88d2544, workspace main @ c980daf1f
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
