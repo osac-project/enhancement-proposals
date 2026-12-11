@@ -48,7 +48,7 @@ sequenceDiagram
     F->>F: Update status.power_action
 ```
 
-Fulfillment sets the power-action status to `Waiting` in the same update as the accepted power change. The power-action annotation does not select, trigger, or change any job. The operator checks that each observation belongs to the accepted action before sending it through the private API. Fulfillment updates `status.power_action`. When the evidence cannot establish an outcome, the status explains what is missing without claiming success or failure.
+Fulfillment sets the power-action status to `Waiting` in the same update as the accepted power change. The power-action annotation does not select, trigger, or change any job. The operator checks that each observation belongs to the accepted action before sending it through the private API. Fulfillment updates `status.power_action`. When work ends without proof of the outcome, or OSAC can no longer link the work to the request, it sets the action status to `UNVERIFIED`. For example: **Restart: Outcome not verified.** OSAC observed the VM running but could not confirm that it restarted in response to this request.
 
 The UI, CLI, or another API client makes a separate `Get` or `List` request. Fulfillment returns the VM’s power state and any stored `status.power_action`. Reading status does not start a job.
 
@@ -166,4 +166,4 @@ Final: revise @ design 0.17.0 - 88d2544, workspace osac-wt-OSAC-7682-design @ c9
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"osac-wt-OSAC-7682-design","commits_behind_main":22,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"osac-wt-OSAC-7682-design","commits_behind_main":22,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
