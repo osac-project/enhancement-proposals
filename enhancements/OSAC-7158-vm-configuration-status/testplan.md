@@ -6,7 +6,7 @@
 - **Requirements:** [Merged PRD #466](https://github.com/osac-project/enhancement-proposals/pull/466) at `7068dedd8`. FR-1 through FR-6 refer to the requirement crosswalk below, not bullet positions.
 - **Code baseline:** OSAC upstream `main` at `bee6d9812`. The OSAC-6008 API, CLI, checkpoint and feedback tests already exist. Reuse them and the current fixtures, including their explicit tenant scope for catalog and InstanceType references. The new configuration assertions below are planned.
 - **Contract:** Public List/Get return compute and External IP operations and retained results in `status.configuration.operations`, independently of `Provisioned` and `last_provisioning_failure`. Fields 5 and 14 remain `external_ip_address` and `interfaces`. An accepted request replaces a finished result of its own kind, not a different kind's result or an independent current operation. Updating an operation does not erase an unrelated provisioning retry.
-- **Planned coverage:** 83 cases across 30 active case IDs, six requirements and five interface changes. Parameter rows count separately. No new case has been executed. Cases with two supplied operation records test reporting, not concurrent execution in the existing workflow. VM list and Details cases check the behavior the API enables. The separate UI design chooses the layout, labels, indicators, time format, and refresh schedule, and whether Details shows an elapsed timer.
+- **Planned coverage:** 87 cases across 30 active case IDs, six requirements and five interface changes. Parameter rows count separately. No new case has been executed. Cases with two supplied operation records test reporting, not concurrent execution in the existing workflow. VM list and Details cases check the behavior the API enables. The separate UI design chooses the layout, labels, indicators, time format, and refresh schedule, and whether Details shows an elapsed timer.
 
 ### Requirement crosswalk
 
@@ -24,7 +24,6 @@
 | ID | Scenario | IC | Priority | Count |
 |---|---|---|---|---:|
 | TC-FR1-01 | Applied configuration and lifecycle are separate | IC-1, IC-2, IC-4 | high | 3 |
-| TC-FR1-02 | Legacy applied indication requires positive evidence | IC-2, IC-4 | medium | 2 |
 | TC-FR2-01 | Compute states and OSAC-6008 retry facts stay distinct | IC-1, IC-2, IC-3, IC-4, IC-5 | critical | 10 |
 | TC-FR2-02 | Missing evidence does not invent status or hide known entries | IC-1, IC-2, IC-3, IC-4 | medium | 5 |
 | TC-FR2-04 | External IP status follows the attachment attempt | IC-1, IC-5 | critical | 7 |
@@ -35,8 +34,9 @@
 | TC-FR3-04 | Controlled records retain finished results for both kinds | IC-1, IC-2, IC-3, IC-4, IC-5 | critical | 4 |
 | TC-FR3-06 | A new request replaces only its own kind's finished result | IC-1, IC-5 | critical | 2 |
 | TC-FR3-07 | A power-triggered rerun only reopens a matching failed result | IC-1, IC-5 | critical | 3 |
-| TC-FR3-08 | Detach retires the matching attach and finishes after cleanup | IC-1, IC-5 | critical | 3 |
+| TC-FR3-08 | Detach retires the matching attach and finishes after cleanup | IC-1, IC-5 | critical | 4 |
 | TC-FR3-09 | Deployed resize and External IP attach report independent progress | IC-1, IC-2, IC-5 | critical | 1 |
+| TC-FR3-10 | Same-kind operations keep the most recent finished result | IC-1, IC-5 | critical | 4 |
 | TC-FR4-01 | Tenant personas see the same complete VM status in List/Get | IC-1 | critical | 2 |
 | TC-FR4-02 | Table, describe, JSON, and YAML preserve distinct status facts | IC-4 | high | 4 |
 | TC-FR4-03 | Public callers cannot overwrite configuration status | IC-1 | critical | 5 |
@@ -44,7 +44,7 @@
 | TC-FR4-05 | Request acceptance and waiting entry commit together | IC-1, IC-5 | critical | 1 |
 | TC-FR4-06 | Live browser reads and presents the public resize result | IC-2, IC-3 | high | 1 |
 | TC-FR4-07 | Old and new readers preserve established field meanings | IC-1, IC-4 | high | 2 |
-| TC-FR4-08 | VM Create commits automatic External IP status with the request | IC-1, IC-5 | critical | 3 |
+| TC-FR4-08 | VM Create commits automatic External IP status with the request | IC-1, IC-5 | critical | 4 |
 | TC-FR5-01 | Provider details do not enter configuration explanations | IC-1, IC-2, IC-3, IC-4, IC-5 | critical | 1 |
 | TC-FR5-02 | Progress has no percentage, ETA, or retry control | IC-2, IC-3 | medium | 5 |
 | TC-FR6-01 | An applying clock survives remount and reconnect | IC-1, IC-2, IC-5 | critical | 1 |
@@ -54,7 +54,7 @@
 | TC-FR6-05 | Missing provider timing never starts a client-local clock | IC-1, IC-2 | medium | 1 |
 | TC-FR6-06 | Controlled records keep independent applying timers | IC-1, IC-2, IC-5 | critical | 1 |
 
-Retired IDs `TC-FR2-03` and `TC-FR3-05` covered External IP attachment. Do not reuse them.
+Retired ID `TC-FR1-02` covered the older-VM fallback, which is out of scope for fresh installations. Retired IDs `TC-FR2-03` and `TC-FR3-05` covered External IP attachment. Do not reuse these IDs.
 
 ## Test Cases
 
@@ -78,21 +78,6 @@ Retired IDs `TC-FR2-03` and `TC-FR3-05` covered External IP attachment. Do not r
 | STOPPED | The lifecycle state does not imply configuration failure. |
 | PAUSED | The lifecycle state does not imply configuration failure. |
 
-#### TC-FR1-02: Legacy applied indication requires positive evidence (parameterized)
-
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-2, IC-4 | medium | automated |
-
-**Preconditions:** A legacy VM response has no `status.configuration` and no recorded operation.
-
-**Steps:** Render the response using each `{applied_condition}`. Advance a fake clock by one second.
-
-| Applied condition | Expected |
-|---|---|
-| `CONFIGURATION_APPLIED=True` | The list indicates that compute configuration is applied. It does not invent an operation ID, transition time, or elapsed time. |
-| Condition missing | The list conveys that configuration status is unavailable rather than implying success or progress. |
-
 ### FR-2: Waiting, applying, retrying, final failure, and completion are distinguishable
 
 #### TC-FR2-01: Compute states and OSAC-6008 retry facts stay distinct (parameterized)
@@ -110,7 +95,7 @@ Retired IDs `TC-FR2-03` and `TC-FR3-05` covered External IP attachment. Do not r
 | Initial VM creation accepted | `INITIAL_CONFIGURATION`, `WAITING / RequestAccepted`, with its own ID and request time. |
 | Storage gate before launch | `WAITING / StorageNotReady` and `Waiting for tenant storage to be ready.` No launch or timer. |
 | Initial compute network gate before launch | `WAITING / NetworkNotReady` and `Waiting for the VM network to be ready.` No timer. |
-| AAP reports pending | `WAITING / ProviderQueued` and `Waiting for the configuration job to start.` No timer. |
+| AAP reports pending | `WAITING / ProviderQueued` and `Waiting for the configuration job to start.` No timer. When AAP queues the first attempt after `WAITING / RequestAccepted`, the reason changes to `ProviderQueued` and `state_transition_time` stays at the acceptance time. |
 | AAP reports running and a valid start | `IN_PROGRESS / Applying` and `in_progress_since` equals the provider start. |
 | Matching provision attempt fails and engine schedules retry | `RETRYING / RetryScheduled`, no timer, one retry summary. Also `Provisioned=False / RetryScheduled` and retained `last_provisioning_failure` with `Provisioning failed.`, failed attempt 1 and original `observed_at`. No field is merged or dropped. |
 | Matching retry attempt runs | Same operation ID, `IN_PROGRESS / Applying`, start from attempt 2. `Provisioned=False / RetryRunning` and the same failure object from attempt 1. One Applying summary, not a second provisioning status. |
@@ -118,7 +103,7 @@ Retired IDs `TC-FR2-03` and `TC-FR3-05` covered External IP attachment. Do not r
 | Engine records non-retryable failure | The same ID stays in `operations` as `FAILED / ApplyFailed` with safe text, no applying start time, and no active retry marker. Retained failure detail does not imply a retry. |
 | Matching compute target is applied | The same ID stays in `operations` as `COMPLETED / Applied`, with its outcome time and no applying start time. The existing rule clears the retry label and failure. No change to VM running type or readiness solely from this report. |
 
-Extend `compute-storage` to check List/Get after a retry that recovers and after a non-retryable failure. Retain its assertions that the original failed-attempt time and VM lifecycle transition time remain unchanged through retry, and that success clears the failure before infrastructure readiness. Queued retry has `WAITING` and no timer even if the legacy condition says `RetryRunning`. The recorder supplies both outcomes; this is not a real provider failure test.
+Extend `compute-storage` to check List/Get after a retry that recovers and after a non-retryable failure. Retain its assertions that the original failed-attempt time and VM lifecycle transition time remain unchanged through retry, and that success clears the failure before infrastructure readiness. Queued retry has `WAITING` and no timer even if the legacy condition says `RetryRunning`. The recorder supplies both outcomes; this is not a real provider failure test. Inspect the raw AAP launch JSON captured by `compute-storage` for the first provision attempt and its retry. Verify the existing job inputs are preserved and none of the new operation tracking fields is present.
 
 #### TC-FR2-02: Missing evidence does not invent status or hide known entries (parameterized)
 
@@ -221,7 +206,7 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 **Steps:** Select the second type using Update; observe the new operation and the eventual result.
 
-**Expected:** The desired type changes, a different `RESIZE` ID is allocated, and its verified no-job convergence is `COMPLETED` with a time at or after its own request. The fixture records no extra job caused solely by status tracking.
+**Expected:** The desired type changes, a different `RESIZE` ID is allocated, and its verified no-job convergence is `COMPLETED` with a time at or after its own request. The fixture records no extra job caused solely by status tracking. Verify that accepting the new operation ID for the equal-resource resize leaves the desired configuration hash unchanged.
 
 #### TC-FR3-04: Controlled records retain finished results for both kinds (parameterized)
 
@@ -283,15 +268,16 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 |---|---|---|
 | IC-1, IC-5 | critical | automated |
 
-**Steps:** Delete the manual attachment at `{attach_stage}`. Repeat the accepted Delete while the record still exists. Read the VM before cleanup, then deliver the controller's verified completion and replay any old attach feedback.
+**Steps:** Delete the manual attachment at `{attach_stage}`. Repeat Delete. If the attachment is not archived immediately, read the VM before cleanup, then deliver the controller's verified completion and replay any old attach feedback.
 
-**Expected:** The first accepted Delete creates one new `EXTERNAL_IP_ATTACHMENT` ID; the repeat does not replace it. `DELETING`, a cleared parent `attached` flag, and missing address information do not prove completion. Verified cleanup updates the detach entry in place with its source time even if feedback is delayed. The compute entry is untouched.
+**Expected:** The first accepted Delete creates one new `EXTERNAL_IP_ATTACHMENT` ID; the repeat does not replace it. `DELETING`, a cleared parent `attached` flag, and missing address information do not prove completion. When the controller reports completion, its feedback updates the detach entry in place with its source time even if feedback is delayed. The compute entry is untouched.
 
 | Attach stage | Additional assertion |
 |---|---|
-| Attach is ready | Detach replaces the retained attach result. A failed detach attempt remains retrying; only successful cleanup completes it. |
+| Attach is ready | Detach replaces the retained attach result. A failed detach attempt remains retrying; only successful cleanup completes it. With only the feedback finalizer remaining, make the completion update return `Aborted`. Verify the finalizer stays in place. After a fresh read and a successful retry, verify the same detach ID is `COMPLETED` with its original source time and the feedback finalizer can be removed. |
 | Attach is still applying when Delete is accepted | Retire only the superseded attach. A late attach success does not restore it or complete the detach. |
 | The controller confirms no provider work needs cleanup | The recorded no-cleanup decision completes the detach without a provider job. Do not infer that decision from an absent object. |
+| Delete is accepted before the Fulfillment attachment controller saves its finalizer | Pause the Fulfillment attachment controller before it saves its finalizer, then delete the attachment. Verify Delete archives it and the next VM List/Get returns one new detach ID as `COMPLETED / ExternalIPDetached`, with the saved confirmation time and no `in_progress_since`. No hub feedback is needed. Repeating Delete does not add another operation. |
 
 #### TC-FR3-09: Deployed resize and External IP attach report independent progress
 
@@ -304,6 +290,25 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 **Steps:** Start a manual attach, then resize the same VM before the attach completes. Observe both running attempts through List/Get. Release one and read the VM again before releasing the other.
 
 **Expected:** Both entries are `IN_PROGRESS` with distinct IDs and their own verified start times. On completion of one operation, its timer clears, its finished result remains, and the other operation keeps its original start and active state. Read both retained results after completion. Do not substitute injected status for two real jobs.
+
+#### TC-FR3-10: Same-kind operations keep the most recent finished result (parameterized)
+
+| Interface Change | Priority | Automation |
+|---|---|---|
+| IC-1, IC-5 | critical | automated |
+
+**Preconditions:** Give a VM a current External IP detach A and a newer attach B for a different address. Supply controlled feedback for both. This does not launch two provider jobs.
+
+**Steps:** Deliver `{reports}` and read the VM after each report. Where the row does not specify a delivery order, deliver B before A.
+
+**Expected:** After the first report, the other operation stays current with the same ID, state, and applying start time. After both reports, List/Get shows exactly one finished External IP result, with its original ID and source time.
+
+| Reports delivered | Expected result |
+|---|---|
+| A finished at 10:05, then B finished at 10:04 | Keep A. |
+| B finished at 10:04, then A finished at 10:05 | Keep A again. |
+| Both finished at 10:05, and B was accepted later | Keep B. |
+| Both finish and request times match, and B’s ID sorts later | Keep B. |
 
 ### FR-4: Public API, UI, and existing CLI formats agree
 
@@ -328,15 +333,15 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 |---|---|---|
 | IC-4 | high | automated |
 
-**Preconditions:** Supply two public snapshots, each with current entries and finished results in `operations`. In one, a recognized compute entry represents the provisioning retry. In the other, an External IP entry is retrying but no current entry represents the compute retry. Include safe failure, timestamp, and interface values.
+**Preconditions:** Supply three public snapshots, each with current entries and finished results in `operations`. In one, a recognized compute entry represents the provisioning retry. In another, an External IP entry is retrying but no current entry represents the compute retry. In the third, a resize is `WAITING / ProviderQueued` and represents the active `Provisioned` retry (`represents_provisioning_retry=true`). Include safe failure, timestamp, and interface values.
 
 **Steps:** Render each snapshot through `{format}`. Check the known operation order and separate lifecycle output.
 
 | Format | Expected |
 |---|---|
-| get table | `CONFIGURATION` includes each listed kind and state in API order and distinguishes finished results from current work. Match hides only the redundant provisioning retry label. Non-match keeps `PROVISIONING: Retrying`; `LAST FAILURE` still retains its safe value. |
-| describe | Each current or finished operation has its own ID, status, safe message, and any available RFC 3339 times. Existing retry/failure rows follow the same match rule. |
-| get JSON | The full `configuration.operations` list, `last_provisioning_failure`, `interfaces`, and other existing fields decode to their original values. No private observation or raw provider diagnostic. |
+| get table | `CONFIGURATION` includes each listed kind and state in API order and distinguishes finished results from current work. Match hides only the redundant provisioning retry label. Non-match keeps `PROVISIONING: Retrying`; `LAST FAILURE` still retains its safe value. The queued resize shows `Resize: retry queued` once and keeps the safe failure detail. |
+| describe | Each current or finished operation has its own ID, status, safe message, and any available RFC 3339 times. Existing retry/failure rows follow the same match rule. The queued resize shows `Resize: retry queued` once and keeps the safe failure detail. |
+| get JSON | The full `configuration.operations` list, `Provisioned` condition, `last_provisioning_failure`, `interfaces`, and other existing fields decode to their original values. No private observation or raw provider diagnostic. |
 | get YAML | The same independent fields and all known timestamps survive YAML decoding. |
 
 #### TC-FR4-03: Public callers cannot overwrite configuration status (parameterized)
@@ -353,7 +358,7 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 | Update mask `status.configuration` | `InvalidArgument`; the operation list is unchanged. |
 | Update mask `status.configuration.operations` | `InvalidArgument`; the caller cannot add, replace, or remove a list entry. |
 | Maskless metadata update with echoed/modified status | Writable change succeeds; all current entries and finished results remain unchanged. |
-| Create with forged status | Supplied record is ignored. Only the server-assigned initial waiting entry is stored; no supplied failure or terminal result. |
+| Create with forged status and `spec.auto_external_ip_attachment=false` | Supplied record is ignored. Only the server-assigned initial waiting entry is stored; no supplied failure or terminal result. |
 
 #### TC-FR4-04: Status does not widen VM visibility (parameterized)
 
@@ -400,12 +405,12 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 |---|---|---|
 | IC-1, IC-4 | high | automated |
 
-**Steps:** Exchange a recorded pre-feature response and a new response on `{consumer_path}` using compatible schemas. Check decoded values, not just field names.
+**Steps:** Decode the appropriate response fixture on `{consumer_path}` using a compatible schema. Check decoded values, not just field names.
 
 | Consumer path | Expected |
 |---|---|
 | Old protobuf reader consumes new response | The existing external address still decodes at field 5, failure details at field 13, and interface name/IP/MAC at field 14. Old reader ignores field 15. Private field 12 round-trips registration where authorized without appearing in the public response. |
-| New reader consumes old response without `configuration` | Old fields render unchanged, including an independent provisioning retry. No new operation or timestamp is generated from the missing field. No guarantee for older writers or JSON readers that reject unknown fields. |
+| Current reader consumes a response without `configuration` | Old fields render unchanged, including an independent provisioning retry. No new operation or timestamp is generated from the missing field. No guarantee for older writers or JSON readers that reject unknown fields. |
 
 #### TC-FR4-08: VM Create commits automatic External IP status with the request (parameterized)
 
@@ -420,6 +425,7 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 | Provider networking enabled, pool has capacity | The VM, pool reservation, pending ExternalIP, and two distinct waiting operation IDs commit together. No attachment exists yet. |
 | Provider networking enabled, no pool has capacity | Create returns the existing error. No VM record, operation entry, or ExternalIP is stored and pool counts are unchanged. |
 | Provider networking disabled | The accepted VM has only `INITIAL_CONFIGURATION`. No ExternalIP, reservation, or External IP operation is created. |
+| Dry-run Create with automatic external access requested and pool capacity available | The response contains no operation entry or accepted operation ID. Fulfillment stores no VM, ExternalIP, or operation, and pool counts stay unchanged. |
 
 ### FR-5: Provide safe explanations and simple progress
 
@@ -477,7 +483,7 @@ Times are UTC. Feed the controller a specific source operation and attempt. Use 
 
 **Steps:** Start attempt 1 at 10:00:00. Observe retry scheduled at 10:00:30, then a queued attempt 2, then running attempt 2 with Started=10:03:00. Read at 10:03:20. Repeat without a client read between attempt 1 running and attempt 2 running.
 
-**Expected:** `state_transition_time` for backoff is the first retry decision, with the original OSAC-6008 failure observation where applicable. It does not advance on repeated backoff polls. Queued state retains its first source observation. The VM list shows no applying timer during queue or backoff. It shows 20 seconds of applying time for attempt 2 in both sequences, not total time since request or combined attempts. Neither the launch sequence nor the existing retry policy changes.
+**Expected:** `state_transition_time` for backoff is the first retry decision, with the original OSAC-6008 failure observation where applicable. It does not advance on repeated backoff polls. When the operation moves from `RETRYING` to `WAITING / ProviderQueued` for attempt 2, use the first saved queue observation as `state_transition_time`. Repeated queue reports do not move that time. The VM list shows no applying timer during queue or backoff. It shows 20 seconds of applying time for attempt 2 in both sequences, not total time since request or combined attempts. Neither the launch sequence nor the existing retry policy changes.
 
 #### TC-FR6-03: Delayed feedback preserves terminal source times (parameterized)
 
@@ -533,14 +539,14 @@ These are planned feature checks. An existing entry point does not mean its OSAC
 
 | Component, tier, owner and boundary | Cases / ICs | Existing entry point and planned extension | Real versus controlled dependencies |
 |---|---|---|---|
-| Fulfillment, Component integration, DEV: save and merge status in PostgreSQL | FR2-04/05, FR3-02..04/06..08, FR4-04/05/08, FR6-06; IC-1, IC-5 | Extend `private_compute_instances_server_test.go` and `private_external_ip_attachments_server_test.go` under `fulfillment-service/internal/servers/`. From `fulfillment-service/`: `ginkgo run --timeout 10m internal/servers` per its AGENTS.md. Requires PostgreSQL testcontainer and container runtime. | Real server and DB with controlled compute, allocation, and attachment observations. Check acceptance, source handoff, version/tenant/target checks, and both report orders. No real AAP, KubeVirt, or authenticated cross-tenant routing. |
+| Fulfillment, Component integration, DEV: save and merge status in PostgreSQL | FR2-04/05, FR3-02..04/06..08/10, FR4-04/05/08, FR6-06; IC-1, IC-5 | Extend `private_compute_instances_server_test.go` and `private_external_ip_attachments_server_test.go` under `fulfillment-service/internal/servers/`. From `fulfillment-service/`: `ginkgo run --timeout 10m internal/servers` per its AGENTS.md. Requires PostgreSQL testcontainer and container runtime. | Real server and DB with controlled compute, allocation, and attachment observations. Check acceptance, source handoff, version/tenant/target checks, and both report orders. No real AAP, KubeVirt, or authenticated cross-tenant routing. |
 | Operator, Unit, DEV: derive safe state and timing from job evidence | FR2-01, FR5-01, FR6-02/03/05; IC-5 | Extend `osac-operator/internal/networktask/engine_test.go`. From `osac-operator/`: `make test` (Makefile:76–77). | Real engine, controlled provider responses, clocks and Kubernetes client. No live API, DB or provider. |
 | Operator, Envtest, DEV: save and replay compute and networking observations | FR2-01/04/05, FR3-02/07/08, FR5-01, FR6-02..05; IC-5 | Extend the compute provision/feedback suites and `networking_attachments_test.go` and `networking_delete_feedback_test.go` under `osac-operator/internal/controller/`. From `osac-operator/`: `make test` prepares Envtest. | Real Kubernetes API/etcd and controllers with controlled AAP and Fulfillment responses. Check attempt phase, source timing, cleanup completion before finalizer removal, and conflict recovery. No Fulfillment database or real provider. |
 | Fulfillment, Component integration, DEV: authorized public API and CLI | FR1-01, FR4-01..04/07, FR5-01; IC-1, IC-4 | Extend `fulfillment-service/it/it_compute_instance_update_test.go` and its CLI siblings. From OSAC root: `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` (Makefile:1263–1307). Requires disposable Kind, local images and authenticated identities in same and different tenants/projects. | Real Fulfillment/PostgreSQL, Keycloak and CLI. The fixture supplies the status data. This does not establish parallel execution. |
 | Fulfillment/operator, Component integration, DEV: compute retry recovery and final failure into public List/Get | FR2-01, FR5-01, FR6-02/03; IC-1, IC-5 | Extend the existing OSAC-6008 retry and clearing case at `fulfillment-service/it/it_compute_instance_storage_handoff_test.go:142`, add a non-retryable failure case there, and extend its HTTP recorder under `it/testdata/compute_storage_aap.py`. Root: `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=compute-storage` (Makefile:1308–1311). Requires disposable Kind and current images/CRDs. Extend the recorder to return explicit queued state and Started/Finished times for these assertions. | Real Fulfillment, PostgreSQL, Kubernetes API, operator and feedback controller. The recorder supplies AAP responses and the fixture sets VM phases. No real AAP, KubeVirt or CSI. |
 | Operator/AAP, Contract, DEV: AAP observations that drive compute retry | FR2-01, FR6-02/03; IC-5 | Reuse `TestProvisionRetryAAPBoundary` and extend timing assertions where needed. From `osac-operator/`: `go test ./test/contract -run '^TestProvisionRetryAAPBoundary$' -count=1 -v` per `osac-operator/test/contract/README.md`. Opt-in, pinned fixture EE and project, trusted HTTPS and approved sandbox credentials/cleanup required. | Real AAP API and fixture playbook, in-memory Kubernetes, controlled clock. No Fulfillment or real guest/provider. A skip is not evidence. |
-| Fulfillment CLI, Unit, DEV: render summaries and structured outputs | FR1-01/02, FR2-02, FR3-04, FR4-02/07, FR5-01, FR6-03; IC-4 | Extend `fulfillment-service/internal/rendering/table_renderer_compute_instance_test.go` and CLI get/describe suites. From `fulfillment-service/`: `go test ./internal/rendering ./internal/cmd/cli/describe/computeinstance ./internal/cmd/cli/get`. | Real renderers and encoders with response/reflection fixtures. Does not replace deployed command validation. |
-| UI, Unit, DEV: safe VM list and Details status from public data | FR1-01/02, FR2-01/02, FR3-01/04, FR5-01/02; IC-2, IC-3 as mapped in the cases | The UI design owns presentation checks. Existing starting points are `VmTable.test.tsx` and `VmDetails.test.tsx` in `osac-ui/libs/ui-components/src/components/vm/`. From `osac-ui/`: `pnpm --filter @osac/app-frontend run test` (UI AGENTS.md). | Real React/PatternFly components with controlled Connect. No real browser/provider or deployed API. |
+| Fulfillment CLI, Unit, DEV: render summaries and structured outputs | FR1-01, FR2-02, FR3-04, FR4-02/07, FR5-01, FR6-03; IC-4 | Extend `fulfillment-service/internal/rendering/table_renderer_compute_instance_test.go` and CLI get/describe suites. From `fulfillment-service/`: `go test ./internal/rendering ./internal/cmd/cli/describe/computeinstance ./internal/cmd/cli/get`. | Real renderers and encoders with response/reflection fixtures. Does not replace deployed command validation. |
+| UI, Unit, DEV: safe VM list and Details status from public data | FR1-01, FR2-01/02, FR3-01/04, FR5-01/02; IC-2, IC-3 as mapped in the cases | The UI design owns presentation checks. Existing starting points are `VmTable.test.tsx` and `VmDetails.test.tsx` in `osac-ui/libs/ui-components/src/components/vm/`. From `osac-ui/`: `pnpm --filter @osac/app-frontend run test` (UI AGENTS.md). | Real React/PatternFly components with controlled Connect. No real browser/provider or deployed API. |
 | UI, Unit, DEV: VM list time from public data | FR6-01..03/05/06; IC-2 | Use the VM list test suite above with a controlled clock. No Details timer is required. | Real UI components with controlled Connect and clock. No real browser or deployed API. |
 | VMaaS, E2E, QE: real resize and restart contract | FR1-01, FR2-01, FR3-01/03, FR4-01, FR6-03; IC-1, IC-4 | Extend `tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py`. Root: `uv run pytest -n 0 tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py -k resize` per `tests/e2e/vmaas/regression/resize/README.md`. Requires a deployed VMaaS stack, public/private clients, image/types, runtime network/storage, AAP, KubeVirt and kubeconfig. | Real API/provider/VM execution and VMI assertions. No browser; no controlled overlap or deterministic provider failures. Keep restart-required versus actually running type assertions. |
 | UI/VMaaS, E2E, QE: live browser with public resize result | FR4-06; IC-2, IC-3 | Extend `osac-ui/apps/e2e-tests/src/vmaas/resize/resize.vm.spec.ts`. From `osac-ui/`: `pnpm --filter @osac/playwright exec playwright test --project=vmaas-resize`, whose project and dependencies are defined in `apps/playwright/playwright.config.ts:248–256`. Requires prepared credentials and flow resources per `apps/e2e-tests/README.md` and a deployed matching stack. | Live browser, authentication, UI proxy, real API and VMaaS provider. No claim of live overlap or controlled retry coverage. |
@@ -559,7 +565,6 @@ Case references omit the common `TC-` prefix. Ranges refer to the listed IDs, no
 
 ### Requirement Coverage Gaps
 
-- **FR-1 / FR-6:** The agreed fallback for an older VM is to show applied compute configuration when known, without an invented historical time. TC-FR1-02 covers this behavior.
 - **FR-3 / FR-6:** TC-FR3-09 names resize plus manual External IP attach. Its deployed hold/release setup remains open. Controlled cases verify independent reporting and timers, not real overlap.
 - **FR-2 / FR-6:** Saving the confirmed AAP phase, source times, and detach completion is new work. The current `Running` entry and deletion timestamp do not supply those facts.
 - **Separate QE follow-up:** A real VM provisioning retry and final failure across the deployed stack belongs to the existing [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812) boundary. This design adds controlled compute feedback checks, not a new real-provider failure fixture.
@@ -572,12 +577,12 @@ All five interface changes have planned cases. No existing installer phase prove
 
 | Metric | Count |
 |---|---:|
-| Total planned cases | 83 |
-| Critical | 54 |
+| Total planned cases | 87 |
+| Critical | 60 |
 | High | 16 |
-| Medium | 13 |
+| Medium | 11 |
 | Low | 0 |
-| Automated | 83 |
+| Automated | 87 |
 | Manual | 0 |
 | Requirements with planned cases | 6 / 6 |
 | Interface changes with planned cases | 5 / 5 |
