@@ -49,7 +49,7 @@ Hooks:
 
 ### Automated EP Review
 
-`.github/workflows/ep-review.yml` runs an AI-assisted review (`.github/scripts/ep_review.py`) on PRs and can be re-triggered by commenting `/review-ep`. It dispatches `prd-review` for changed `prd.md` files and `design-review` for changed `design.md` files or legacy `enhancements/<feature>/README.md` files. Document filenames match case-insensitively.
+`.github/workflows/ep-review.yml` was retired; EP, design and test-plan reviews now run from the **EP Review Claw** OCE agent (`osac-dev-bot`). It posts one comment per review type per PR (updated in place): `prd-review` for changed `prd.md`, `design-review` for changed `design.md` (or legacy `README.md`), `test-plan-score` for changed `TestPlan.md`. Reviews land within ~10 minutes of a push. Document filenames match case-insensitively.
 
 ### Review Requirements
 

@@ -710,12 +710,9 @@ class PublicationTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_preflight_gates_review_setup_and_runner_in_both_workflows(self):
+    def test_preflight_gates_review_setup_and_runner_in_test_plan_workflow(self):
         directory = Path(__file__).resolve().parents[1] / "workflows"
         setups = {
-            "ep-review.yml": ("ep", ("Stage canonical OSAC context for skill lookups",
-                                     "Stage enhancement-proposals content for skill lookups",
-                                     "Set up GCP credentials", "Run EP review")),
             "test-plan-review.yml": ("tp", ("Authenticate to GCP with Workload Identity Federation",
                                           "Set up GCP service account key fallback",
                                           "Run test plan review")),
