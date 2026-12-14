@@ -777,7 +777,7 @@ This table compares requirements from [PR #506](https://github.com/osac-project/
 
 | Requirement from #506 | Updated requirement |
 |---|---|
-| R13.Q1: The requester needs OpenShift read access. | Keep adoption limited to authorized Cloud Provider Admins. Use OSAC's installed OpenShift access instead of the requester's. |
+| R13.Q1: The requester needs target-tenant authorization and OpenShift read access. | Limit adoption to the built-in `cloud-provider-admin` role. No separate tenant or project assignment is required. The tenant and project set the destination. Use OSAC's installed OpenShift access instead of the requester's. |
 | D16: The existing owner remains responsible until adoption succeeds and ownership is explicitly handed over. | Submission by the authorized Cloud Provider Admin authorizes OSAC to take over on success. No separate agreement from the existing owner is required. The existing owner remains responsible until adoption succeeds. |
 | D7: Refuse adoption when normal quota limits would be exceeded. | Adoption may put the tenant or project over quota. Count the VM and boot disk at handoff. Normal quota rules apply after handoff. |
 | D28: Obtain approval before a required stop. | Adoption starts on submission, with no separate notice or approval. Any required stop is graceful. A stopped VM stays stopped. |
