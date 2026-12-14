@@ -12,14 +12,14 @@
 
 | ID | Scenario | IC | Priority |
 |---|---|---|---|
-| TC-REF-01 | Concurrent claim and request replay | IC-1 | critical |
-| TC-REF-02 | Already-managed disclosure follows CI visibility | IC-1 | high |
+| TC-REF-01 | Concurrent claim and lost-response recovery | IC-1 | critical |
+| TC-REF-02 | Duplicate Create preserves ComputeInstance visibility | IC-1 | high |
 | TC-AUTH-01 | Adoption role checks | IC-1 | critical |
 | TC-AUTH-02 | Operator reads and writes without requester OpenShift access | IC-3 | critical |
 | TC-SAFE-01 | Automatic apply uses current checks only | IC-2 | critical |
 | TC-SAFE-02 | Recover interrupted pre-commit stop | IC-3 | critical |
 | TC-SAFE-03 | Unsafe power restoration leaves VM halted | IC-2 | high |
-| TC-SAFE-04 | Retry reuses the boot Volume and ComputeInstance | IC-3 | high |
+| TC-SAFE-04 | Adoption resumes with the same boot Volume and ComputeInstance | IC-3 | high |
 | TC-SAFE-05 | Apply or undo a required resize on the original VM | IC-3 | critical |
 | TC-COMPAT-01 | Refuse incompatible source or environment | IC-1 | critical |
 | TC-COMPAT-02 | Policy holds through qualified handoff | IC-3 | critical |
@@ -33,13 +33,13 @@
 
 ## Test Cases
 
-### REF: Verified reference, duplicates and safe replay
+### REF: Verified reference, duplicate prevention and lost-response recovery
 
 ##### Shared Preconditions
 
 - Fulfillment API and PostgreSQL run with two requesters. Fixture pins a source with an eligible authoritative snapshot and UID; no physical provider is exercised here.
 
-#### TC-REF-01: Concurrent claim and request replay
+#### TC-REF-01: Concurrent claim and lost-response recovery
 
 | Interface Change | Priority | Automation |
 |---|---|---|
@@ -47,16 +47,16 @@
 
 ##### Steps
 
-1. Release two Create calls with different request IDs for the same source UID from a barrier; replay the winning Create with the original request ID after discarding its first response.
-2. Observe both request results; after simulated operator handoff, list authorized ComputeInstances and retry with the winning request ID and an altered immutable payload.
+1. Send two Create calls at the same time for the same VM UID. Drop the successful response and hold handoff until both calls finish.
+2. List adoption requests by VM UID. Use the returned ID to Get status. Finish handoff and list the tenant’s ComputeInstances.
 3. After handoff, submit an adoption for a different VM UID in another tenant. The source fixture reports a different PVC and PV but the same verified backend disk ID as the first VM. All other eligibility checks pass.
 
 ##### Expected Results
 
-- The winning request keeps the same ID on replay. After handoff, the authorized caller sees exactly one `ComputeInstance` for that VM. The other returns `ADOPTION_UNAVAILABLE` or `ALREADY_EXISTS` as visibility permits; it cannot advance another operation. Altered replay returns `INVALID_ARGUMENT`.
+- One Create starts adoption. The other returns `ALREADY_EXISTS`. List finds one request for that VM, Get reports its status, and handoff produces one ComputeInstance.
 - Fulfillment refuses the second adoption as a duplicate. It does not hand off another ComputeInstance or register another boot Volume. The original ComputeInstance and Volume are unchanged.
 
-#### TC-REF-02: Already-managed disclosure follows CI visibility
+#### TC-REF-02: Duplicate Create preserves ComputeInstance visibility
 
 | Interface Change | Priority | Automation |
 |---|---|---|
@@ -67,7 +67,7 @@
 - In the first run, an OSAC-created ComputeInstance is visible through normal Get and links to the VM by cluster, namespace, and name. The link does not store the VM’s UID.
 - In the second run, another adoption is already underway. Normal Get hides its unfinished ComputeInstance.
 
-**Expected:** The first request returns `ALREADY_EXISTS`. The second returns `ADOPTION_UNAVAILABLE` without exposing the hidden record. Neither request starts operator inspection.
+**Expected:** The first Create returns `ALREADY_EXISTS` because the VM is already managed. The second returns `ALREADY_EXISTS` because an adoption request already exists. It does not expose the unfinished ComputeInstance. Neither call starts operator inspection.
 
 ### AUTH: OSAC authorization and operator access
 
@@ -80,8 +80,7 @@
 ##### Steps
 
 1. For each caller in the table, use private Create to submit adoption for an existing tenant and a project in that tenant. Check the response and whether the request reaches operator inspection.
-2. Use private Get with the accepted request ID. Try as the requester, a tenant caller, a different Cloud Provider Admin, and the requester signed in without the built-in role.
-3. Check that the public gRPC API and REST gateway expose neither operation.
+2. Use private List with the source VM UID, then private Get with the adoption ID. Try both as the requester, a different Cloud Provider Admin, a tenant caller, and the requester after losing the built-in role. Verify public gRPC and REST expose none of these operations.
 
 ##### Expected Results
 
@@ -91,7 +90,7 @@
 | Tenant User | `PERMISSION_DENIED`; no adoption request ID or CI. |
 | Cloud Provider Admin with the built-in `cloud-provider-admin` role and no separate tenant or project assignment | Create returns an adoption request ID. The request reaches operator inspection. |
 
-Denied Create requests disclose no source or destination details and do not reach inspection. Get returns status to the requester and any other caller with the built-in `cloud-provider-admin` role. Callers without that role receive no request details, even if they submitted the request. Neither operation is available on public gRPC or REST.
+Denied Create requests disclose no source or destination details and do not reach inspection. List returns the matching request and Get returns its status only for callers with the built-in `cloud-provider-admin` role. Other callers receive no request details.
 
 #### TC-AUTH-02: Operator reads and writes without requester OpenShift access (parameterized)
 
@@ -172,7 +171,7 @@ Denied Create requests disclose no source or destination details and do not reac
 
 - Status reports `RECOVERY_REQUIRED` and blocked restoration with a readable reason. No automatic restart, no public CI or Volume, and no move to another Subnet or removal of the existing VM/disk. A second request is refused until repair and claim release.
 
-#### TC-SAFE-04: Retry reuses the boot Volume and ComputeInstance
+#### TC-SAFE-04: Adoption resumes with the same boot Volume and ComputeInstance
 
 | Interface Change | Priority | Automation |
 |---|---|---|
@@ -181,12 +180,12 @@ Denied Create requests disclose no source or destination details and do not reac
 ##### Steps
 
 1. Adopt a running VM with a matching `InstanceType` and a boot disk not yet managed by OSAC. Pause after Fulfillment saves the boot `Volume` but before it links it to the `ComputeInstance`. Check the request status and record the Volume ID, ComputeInstance ID, and hub UID. As a tenant with normal project access, try Get, List, Update, a power change, Delete, and console access.
-2. Restart Fulfillment and the operator, then replay Create with the same request ID. Drop the first response that reports completed handoff and replay again. Compare the saved IDs, VM UID, PVC/PV, and CSI handle.
+2. Restart Fulfillment and the operator. Let adoption resume without another Create. Use private Get with the adoption ID to check progress and the final result. Compare the saved IDs, VM UID, PVC/PV, and CSI handle.
 
 ##### Expected Results
 
 - Before handoff, Get returns `NOT_FOUND`, List omits the instance from results and totals, and normal operations and console access are refused. No billing or disk reclaim starts. After handoff, the same ComputeInstance is visible and links to the same boot Volume at the selected tier.
-- Replay does not create a duplicate attachment, repeat or undo adoption changes, or provision a VM or disk. It reports current progress or the saved result without fabricating job history or marking later user changes applied. Console remains unavailable until OSAC verifies the saved links and observes the original VM running.
+- Resuming adoption does not create a duplicate attachment, repeat or undo adoption changes, or provision a VM or disk. Get reports current progress or the saved result without fabricating job history or marking later user changes applied. Console remains unavailable until OSAC verifies the saved links and observes the original VM running.
 
 #### TC-SAFE-05: Apply or undo a required resize on the original VM (parameterized)
 
@@ -206,7 +205,7 @@ Denied Create requests disclose no source or destination details and do not reac
 |---|---|
 | Allow verified restart and commit | The owned VMI runs at the selected size before commit. One ComputeInstance reports the selected type. VM UID and boot disk are unchanged; the original VM is connected to the target OSAC network. No AAP VM provisioning job runs. |
 | Fail before commit after the size patch but before restart, with safe recovery still possible | OSAC restores original sizing, network configuration and power on the original VM. The boot disk is unchanged. No public ComputeInstance or provisioning job. Claim releases only after verified cleanup. |
-| Source was already stopped; network policy is prepared | The original VM stays stopped with the selected size and network settings. The handed-off ComputeInstance points to that VM and Volume and reports `NetworkReady=False`. No VMI starts and no compute usage is emitted. On first start, the VM reports its new IP and reaches `NetworkReady=True`. Denied probes do not reach the guest once probing starts. Allowed probes reach the guest once the network is ready. If no probe ran before `NetworkReady=True`, record post-readiness coverage only. |
+| Source was already stopped; network policy is prepared | The original VM stays stopped with the selected size and network settings. The handed-off ComputeInstance points to that VM and Volume and reports `NetworkReady=False`. No VMI starts and no compute usage is emitted. On first start, the VM reports its new IP and reaches `NetworkReady=True`. Denied probes do not reach the guest once probing starts. Allowed probes reach the guest once the network is ready. This test does not verify traffic before the VMI reports its IP. If no probe ran before `NetworkReady=True`, record post-readiness coverage only. |
 | Source was already stopped; network policy could not be prepared | Report why adoption cannot proceed. Do not start the VM or publish a ComputeInstance. |
 
 ### COMPAT: Existing disk, network and profile eligibility
@@ -349,7 +348,7 @@ Denied Create requests disclose no source or destination details and do not reac
 ##### Steps
 
 1. Enable native quota with `global.quota.enabled=true`. Set the tenant and project quotas below the VM's compute usage and boot disk capacity. Record `QuotaUsage` and submit adoption. Fail setup before handoff and check usage after cleanup.
-2. Retry with a new request ID without raising the quota. Check `QuotaUsage` after handoff. Submit an otherwise valid create that would increase usage in the over-quota scope.
+2. After cleanup, submit adoption again without raising the quota. Check `QuotaUsage` after handoff. Submit an otherwise valid create that would increase usage in the over-quota scope.
 
 ##### Expected Results
 
@@ -363,12 +362,12 @@ Denied Create requests disclose no source or destination details and do not reac
 
 ##### Steps
 
-1. Capture tenant billing output before adoption; the source is not yet counted as an OSAC Volume. Submit adoption requiring a supported resize and hold the operation before the new size is observed, through an observed native billing round. Allow verification and handoff, replay the response, and observe the next complete rounds. Stop and delete via normal CI methods.
+1. Capture tenant billing output before adoption; the source is not yet counted as an OSAC Volume. Submit adoption requiring a supported resize and hold the operation before the new size is observed, through an observed native billing round. Allow verification and handoff. Resend the same handoff feedback and observe the next complete billing rounds. Stop and delete via normal CI methods.
 2. Compare event/resource attribution and intervals against the native workload over the same meter revision; observe cessation after stop/delete.
 
 ##### Expected Results
 
-- No compute usage before handoff. Observed Running at the selected size after handoff starts one compute stream with the selected type and no duplicate interval on replay. One Volume stream begins at handoff for the verified existing backend disk, without duplicate intervals on replay. Native stop/delete terminates intervals according to the configured meter; check the next two complete rounds, not wall-clock sleep alone.
+- No compute usage before handoff. Observed Running at the selected size after handoff starts one compute stream with the selected type and no duplicate interval after repeated feedback. One Volume stream begins at handoff for the verified existing backend disk, without duplicate intervals after repeated feedback. Native stop/delete terminates intervals according to the configured meter; check the next two complete rounds, not wall-clock sleep alone.
 
 ### PILOT: Qualify one candidate combination against the PRD
 
@@ -393,10 +392,10 @@ All paths and commands below are from the repository root unless the row says ot
 
 | Owner / tier | Behavior and cases | Harness / executable path | Real dependencies; doubles or omitted |
 |---|---|---|---|
-| Fulfillment DEV / Component integration | Private adoption API and request policy, durable claim, replay/conflict, automatic progression and eligibility: REF/IC-1, AUTH/IC-1, SAFE/IC-2, COMPAT/IC-1; TC-REF-01/02, TC-AUTH-01, TC-SAFE-01, TC-COMPAT-01 | Extend `fulfillment-service/it/` with adoption specs; existing `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment`. | Real Fulfillment, PostgreSQL and CLI/auth policy, Kind. Source identity/eligibility and operator fault responses are fixtures; no live KubeVirt, fabric, CSI, or vendor. |
+| Fulfillment DEV / Component integration | Private adoption API and request policy, durable claim, duplicate prevention, lost-response recovery, automatic progression and eligibility: REF/IC-1, AUTH/IC-1, SAFE/IC-2, COMPAT/IC-1; TC-REF-01/02, TC-AUTH-01, TC-SAFE-01, TC-COMPAT-01 | Extend `fulfillment-service/it/` with adoption specs; existing `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment`. | Real Fulfillment, PostgreSQL and CLI/auth policy, Kind. Source identity/eligibility and operator fault responses are fixtures; no live KubeVirt, fabric, CSI, or vendor. |
 | Fulfillment + Operator DEV / Contract | Read-only inspection, recheck before apply and guarded writes through the operator's installed identity: AUTH/IC-3; TC-AUTH-02 | Proposed adoption contract suite; no executable harness or named target yet. | Requires real Fulfillment, operator, workload OpenShift RBAC, and actual VM/PVC/PV reads and guarded writes. Fixtures do not establish installed permissions. |
 | Operator DEV / Envtest | Guarded pre-commit mutation and recovery, actual UID/resourceVersion conflict behavior and effect replay: SAFE/IC-3 and IC-2; TC-SAFE-02/03/05 | Extend `osac-operator/internal/controller/` existing Envtest suite via `make -C osac-operator test`. | Real Kubernetes API/etcd and CRD writes, controlled VM/VMI state, Fulfillment commit and AAP/provider responses as doubles. Does not establish real guest power/restore. |
-| Fulfillment + Operator DEV / Component integration | Adoption request feedback, no API visibility or normal VM management before handoff, and safe replay with one bound hub ComputeInstance: SAFE/IC-3; TC-SAFE-04 | Extend existing `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=compute-storage`. | Real Fulfillment/PostgreSQL and installed operator/CRDs; recording AAP, Volume controller off, networking disabled, no real guest/backend. Not evidence of isolation, power or live console. |
+| Fulfillment + Operator DEV / Component integration | Adoption request feedback, no API visibility or normal VM management before handoff, and resume after restart with one bound hub ComputeInstance: SAFE/IC-3; TC-SAFE-04 | Extend existing `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=compute-storage`. | Real Fulfillment/PostgreSQL and installed operator/CRDs; recording AAP, Volume controller off, networking disabled, no real guest/backend. Not evidence of isolation, power or live console. |
 | Operator and AAP DEV / Contract | Native network job inputs, matching the attachment to the verified VM, and safe setup and rollback before handoff: COMPAT/IC-3; TC-COMPAT-02 contract slice and TC-COMPAT-01 manager namespace result | Planned operator/AAP job-input assertions in compute-storage harness (requires enabled network fixtures); existing `make -C osac-aap test` component suite is a separate task-role baseline. Real AAP job/API exact runner unresolved ([OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843)). | Recording AAP covers only caller-to-job request assertions; role fixture invokes Ansible, not real AAP or Netris. Full contract requires production AAP and real Kubernetes/KubeVirt objects on the intended profile; don't substitute these fixtures for the provider boundary. |
 | Fulfillment DEV / Component integration | Over-quota adoption, counted-once usage at handoff, and normal quota refusal afterward: LIMITS/IC-3; TC-LIMITS-01 | Extend `fulfillment-service/it/`, same Fulfillment installer target. It enables `global.quota.enabled=true`. | Real Fulfillment/PostgreSQL and native quota evaluator; source checks and operator effects use fixtures. |
 | Operator + AAP DEV / Contract | Same VM update tasks with verified bindings and no initial provisioning fallback: DAY2/IC-4; TC-DAY2-04 | Proposed operator/AAP contract suite; no executable target yet. | Real operator, AAP jobs, and workload OpenShift/KubeVirt API with actual VM and boot disk objects. Recording AAP can show what was dispatched, not whether the job preserved the VM and disk. |

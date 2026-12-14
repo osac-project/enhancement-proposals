@@ -59,7 +59,7 @@ The Cloud Provider Admin creates a `ComputeInstanceAdoption` and checks its prog
 4. Traffic on the selected OSAC network follows the selected `SecurityGroup`s during setup and on first start.
 5. Fulfillment links the boot `Volume` before making the `ComputeInstance` visible.
 6. Normal management and billing start after handoff.
-7. Retries reuse the same `ComputeInstance`, `Volume`, and `NetworkAttachment`.
+7. Resumed work reuses the same `ComputeInstance`, `Volume`, and `NetworkAttachment`.
 8. Adoption never provisions a VM or disk, even after an interrupted request.
 9. OSAC never forces a stop during adoption or recovery.
 10. Recovery before handoff undoes only this request's changes, never deleting the original VM or disk.
@@ -69,8 +69,9 @@ The Cloud Provider Admin creates a `ComputeInstanceAdoption` and checks its prog
 
 | ID | Interface | Change | Permissions |
 |---|---|---|---|
-| IC-1 | `ComputeInstanceAdoptions.Create` | Add private gRPC and REST support and `osac create computeinstanceadoption`. | Only callers with the built-in `cloud-provider-admin` role may submit. |
-| IC-1 | `ComputeInstanceAdoptions.Get` | Add private gRPC and REST support and `osac get computeinstanceadoption <id>`. Report progress and required changes. Report failures and recovery. Return the resulting instance ID to callers who can see it. | Only callers with the built-in `cloud-provider-admin` role may read status. |
+| IC-1 | `ComputeInstanceAdoptions.Create` | Add private gRPC and REST support and `osac create computeinstanceadoption`. Return an OSAC-assigned adoption ID. | Only callers with the built-in `cloud-provider-admin` role may submit. |
+| IC-1 | `ComputeInstanceAdoptions.Get` | Add private gRPC and REST support and `osac get computeinstanceadoption <id>`. Use the adoption ID. Report progress, required changes, failures, and recovery. Return the resulting instance ID to callers who can see it. | Only callers with the built-in `cloud-provider-admin` role may read status. |
+| IC-1 | `ComputeInstanceAdoptions.List` | Add private gRPC and REST support and `osac get computeinstanceadoptions`. List adoption requests and filter by source VM UID. | Only callers with the built-in `cloud-provider-admin` role may list requests. |
 | IC-2 | Hub `ComputeInstanceAdoption.spec` | Store fixed inputs and the decision to proceed. | Fulfillment writes. The operator reads. |
 | IC-3 | Hub `ComputeInstanceAdoption.status` | Report current findings and setup results. | The operator writes. Fulfillment reads. |
 | IC-3 | Hub `ComputeInstance` | Track handoff separately from `Ready` and user labels. | Fulfillment sets handoff. |
@@ -108,7 +109,7 @@ The provider enables existing [quota enforcement](https://github.com/osac-projec
 ## Implementation
 
 - **New:** A Fulfillment request record and matching hub `ComputeInstanceAdoption`. The hub `ComputeInstanceAdoption` carries the `osac.openshift.io/tenant` annotation for the selected tenant. It does not own the VM or boot disk. Store the inputs, verified identities, and changes needed for restart and recovery. Accept feedback only for the current UID, generation, and revision.
-- **Fulfillment:** Make request IDs unique per requester and tenant. Use the VM's cluster and UID to detect duplicate adoption. Require a verifiable backend disk ID. Reject adoption if OSAC cannot prevent two requests from adopting the same disk. Recheck both identities before handoff and keep them until recovery or normal teardown finishes.
+- **Fulfillment:** Use the VM's cluster and UID to detect duplicate adoption. Require a verifiable backend disk ID. Reject adoption if OSAC cannot prevent two requests from adopting the same disk. Recheck both identities before handoff and keep them until recovery or normal teardown finishes.
 - **ComputeInstance:** Reuse `spec.network_attachments` and the normal database-to-hub flow. Keep private links to the verified VM and disk.
 - **Volume:** Set the existing immutable `ComputeInstance` owner on the boot `Volume`. Reuse the disk reference in `status.volumes` and native quota attribution. Manage the existing disk without calling `CreateVolume`. For the proposed deployment, Kubernetes and its Container Storage Interface (CSI) driver handle reclaim.
 - **Operator and AAP:** Recheck access and source facts before changes. Stop and recover if they change during setup. Reuse normal lifecycle tasks on the verified VM and disk.
@@ -125,8 +126,9 @@ The provider enables existing [quota enforcement](https://github.com/osac-projec
 
 | Failure | What happens | Recovery | What the user sees |
 |---|---|---|---|
-| Access denied, target cannot be verified, or eligibility check fails | No change to the VM or disk. | Fix the reported issue before retrying. | Normal access error, or a reason such as `WORKLOAD_ACCESS_DENIED` or `STORAGE_CLASS_MISMATCH`. For a duplicate, use `ALREADY_EXISTS` only if the caller can see the instance. Otherwise use `ADOPTION_UNAVAILABLE`. |
-| Request ID reused or work interrupted | Read saved state before acting. A timeout does not show whether handoff happened. | Resume with the same records. Do not repeat changes or undo a completed handoff. | Same inputs return progress or result. Changed inputs with the same ID return `INVALID_ARGUMENT`. |
+| Access denied, target cannot be verified, or eligibility check fails | No change to the VM or disk. | Fix the reported issue before retrying. | Normal access error, or a reason such as `WORKLOAD_ACCESS_DENIED` or `STORAGE_CLASS_MISMATCH`. For an already-managed VM or disk, use `ALREADY_EXISTS` only if the caller can see the instance. Otherwise use `ADOPTION_UNAVAILABLE`. |
+| The VM already has an unfinished adoption request | Refuse the new Create. Do not start another adoption. | Use List to find the existing request. | `ALREADY_EXISTS`: An adoption request for this VM already exists. |
+| Work interrupted | Resume from saved state. Reuse the same records. | Do not repeat changes or undo a completed handoff. | Get reports progress or the saved result. |
 | Network or other final failure before handoff | Stop setup. Clean up only the unfinished `ComputeInstance`, `Volume`, and `NetworkAttachment` created by this request. Do not run normal VM or Volume deletion. Keep the request and verified identities until recovery finishes. | Verify the original target and network before restoring settings and power. Leave the VM stopped if restart would be unsafe. | Reason for failure, or `RECOVERY_REQUIRED` with what remains changed. The prior owner and Cloud Provider Admin coordinate repair. |
 
 ### Gotchas
@@ -167,4 +169,4 @@ Final: respond @ design 0.17.0 - 88d2544, workspace slintes/OSAC-4661 @ 641925b9
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":21,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":21,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
