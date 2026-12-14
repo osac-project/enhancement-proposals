@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature** OSAC-8917 — Support multiple SSH public keys at provisioning
-- **Total test cases** 40 planned variants
+- **Total test cases** 18
 - **Requirements with cases** 4 of 5 published PRD stories. FR-4 covers the supported single-key layout. See Requirement Coverage Gaps for pre-feature Secrets.
 - **Interface changes covered** 15 of 15 in the plan
 - **Execution status** Design-phase plan. Execution paths and gaps are listed below.
@@ -11,6 +11,8 @@
 FR-1 through FR-5 follow the order of the published PRD's Tenant User stories. Interface IDs refer to [API and Access Changes](design.md#api-and-access-changes). [Published PRD](prd.md)
 
 ## Test Case Index
+
+Each test case ID counts once in the totals. Parameter variations are documented within each case.
 
 | ID | Scenario | IC | Priority |
 | --- | --- | --- | --- |
@@ -259,9 +261,15 @@ For guest cases, generate independent test identities and register only their pu
 | --- | --- | --- |
 | IC-1 | medium | manual |
 
-**Steps** Use the existing console form to enter one key in `public_key` and another under a tenant-chosen name via **Add key**, then submit.
+##### Steps
 
-**Expected** The Secret appears in the tenant Secret list and is selectable in the existing provisioning flow.
+1. Use the existing console form to enter one key in `public_key` and another under a tenant-chosen name via **Add key**, then submit.
+2. Read the saved Secret by ID through the public `Secrets.Get` with an authorized tenant identity.
+
+##### Expected Results
+
+- Get returns `public_key` and the tenant-named entry. Both values match their submitted bytes.
+- The Secret appears in the tenant Secret list and is selectable in the existing provisioning flow.
 
 ### FR-3 — Reject malformed new Secret data without disclosing values
 
@@ -386,12 +394,12 @@ All 15 interface changes have planned cases. The BMaaS OpenStack adapter recorde
 
 | Metric | Count |
 | --- | --- |
-| Total test cases | 40 |
-| Critical | 21 |
-| High | 16 |
+| Total test cases | 18 |
+| Critical | 7 |
+| High | 8 |
 | Medium | 3 |
 | Low | 0 |
-| Automated | 39 |
+| Automated | 17 |
 | Manual | 1 |
 | Requirements with test cases | 4 / 5 |
 | Interface changes with test cases | 15 / 15 |
