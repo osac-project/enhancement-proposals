@@ -67,29 +67,29 @@ API against that review before implementing the VMaaS extension.
 2. One credential reconciler on the selected OSAC Hub reads the candidate
    via private `Secrets.Get` on initial reconciliation and every five
    minutes. Verify it over HTTPS with certificate validation. Accept embedded
-   credentials and trust data. Reject exec and auth-provider plugins and
-   file references. Run the checks for each enabled type declared on the
-   registration that uses this credential.
+   credentials and trust data. Reject exec and auth-provider plugins and file
+   references. For VMaaS, read the `kube-system` UID and compare it with any
+   pinned UID. Report `ClusterIdentityMismatch` before opening candidate watches
+   or saving a mismatched credential. Check each enabled type that uses it.
 
-   - **VMaaS.** Check the `kube-system` namespace UID, discover KubeVirt and
-     CDI, and verify permissions for VM/VMI, console, namespace and storage
-     operations. Sync the VM watches. A dedicated target with provider
-     networking enabled reports `PrerequisitesMissing`.
+   - **VMaaS.** Discover KubeVirt and CDI. Verify VM/VMI, console, namespace
+     and storage permissions. Sync the VM watches. A dedicated target with
+     provider networking enabled reports `PrerequisitesMissing`.
    - **MaaS Hub.** Verify ACM `ManagedCluster` get, list and watch access,
      plus patch access for label reconciliation where used. Open and sync
      the watch. Hold candidate events until approval. Refresh the spoke
      snapshot before reporting the replacement watch available.
 
-3. Promote a candidate only after every applicable check passes. Re-read
-   the source revision and applicable types before promotion. Retry on a
-   change. Atomically save the kubeconfig and source revision in one named
-   Kubernetes Secret in the WorkloadCluster CR's namespace. Include the
-   VMaaS cluster UID and verification time when applicable. Set the CR owner
-   reference and tenant annotation. Use `resourceVersion` for updates and
-   re-read after an uncertain write. Both services switch after the save.
-   A failed check preserves the approved revision and healthy watches.
-   On VMaaS cancellation, keep the Secret for a remaining MaaS Hub and
-   remove it for a remaining spoke-only record.
+3. After all applicable checks pass, get or create the named Hub Secret in the
+   CR namespace. Create it empty with a CR owner reference and tenant annotation.
+   Read its `resourceVersion`, then re-read the source revision and check the
+   live CR's identity, deletion state and types. Update that Secret version
+   with the kubeconfig, revision and applicable VMaaS UID and verification time.
+   Retry from fresh reads on change, conflict or uncertainty. Keep the approved
+   revision and healthy watches until the update succeeds.
+   On cancellation, delete the VMaaS-only Secret and watch for late empty creates.
+   For a remaining MaaS Hub, use a versioned update to record the CR generation
+   and clear the VMaaS fields while retaining the approved MaaS credential.
 4. On first activation, the Hub saves the credential before committing the
    pinned UID through Fulfillment feedback. Fulfillment commits only while
    the registration declares VMaaS and remains eligible for activation.
@@ -97,11 +97,11 @@ API against that review before implementing the VMaaS extension.
    canonical Hub from `NetworkClass.status.hub` in either networking mode.
    Hold the NetworkClass row lock through the activation commit.
    Retry activation while the canonical assignment is unavailable.
-   On mismatch, the registration remains cancellable. The operator reports
-   `VMaaSAvailable=False` with `PrerequisitesMissing` and the Hub to select.
+   A mismatch leaves the registration cancellable. Report `VMaaSAvailable=False`
+   with `PrerequisitesMissing` and the Hub to select.
    The Hub records the committed UID in CR status before enabling VM operations.
-   If a restart interrupts this handoff, read the registration to recover the
-   committed UID. Validate the current candidate for an uncommitted registration.
+   After a restart, read the registration to recover the committed UID or
+   validate the current candidate for pending activation.
 5. At startup or re-enable, restore each type from the Hub Secret after
    its checks and watch sync pass. Require the pinned UID for VMaaS after
    activation. If the saved credential is missing or unusable for a type,
@@ -208,4 +208,4 @@ Final: respond @ design 0.17.0 - 88d2544, workspace main @ 161e425c8
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
