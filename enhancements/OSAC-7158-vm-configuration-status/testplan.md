@@ -287,6 +287,8 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 **Preconditions:** A ready VM with provider networking enabled, an allocated unattached IP, and a valid different InstanceType. Use real AAP, provider networking, and KubeVirt. The test needs a repeatable way to hold and release both jobs; that control is not yet verified. QE and the VMaaS maintainers will work out and verify the setup when implementing this test.
 
+**Possible setup, not yet verified:** In a disposable Netris lab, first compare the AAP start and finish times to see whether resize and attach overlap without any test controls. If the overlap is too brief to observe reliably, use test-only AAP templates that start each job and wait for a separate release signal in a test-owned ConfigMap before running the existing playbook. Release one job at a time and check the VM API after each release. QE and the VMaaS maintainers will verify the setup and choose time limits before treating the test as ready to run.
+
 **Steps:** Start a manual attach, then resize the same VM before the attach completes. Observe both running attempts through List/Get. Release one and read the VM again before releasing the other.
 
 **Expected:** Both entries are `IN_PROGRESS` with distinct IDs and their own verified start times. On completion of one operation, its timer clears, its finished result remains, and the other operation keeps its original start and active state. Read both retained results after completion. Do not substitute injected status for two real jobs.
