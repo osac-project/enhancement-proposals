@@ -31,7 +31,7 @@ The 0.7 rollout ships VMaaS Start and Stop as the first supported actions. Sched
 
   - Authorized tenants can list, create, edit, and delete schedules through the UI, CLI, and API. Deleting a schedule stops future runs and preserves the target resource. [Clarify: R1.Q1] [Clarify: R1.Q2]
   - A schedule uses minute-resolution cron and an IANA time zone. OSAC rejects invalid schedules, missing targets at creation, and unsupported target and action combinations.
-  - OSAC enforces tenant isolation when users manage schedules and when schedules run. It checks the owner's permission to perform the action on the target before each run. Cross-tenant access is denied. If the owner's permission is revoked or the target is deleted, no power action occurs and the outcome includes a reason. Creating a schedule grants no additional permissions on the target.
+  - OSAC enforces tenant isolation when users manage schedules and when schedules run. It checks the owner's permission to perform the action on the target before each run. Cross-tenant access is denied. If the owner's permission is revoked or the target is deleted, the scheduled action does not run and the outcome includes a reason. Creating a schedule grants no additional permissions on the target. To edit a schedule, the editor needs permission to edit it and permission to perform the resulting action on its target. The target is fixed at creation.
 
 - As a Tenant User or Tenant Admin, I want to see the latest run on a schedule so that I can tell whether the scheduled action completed.
 
@@ -52,8 +52,9 @@ The 0.7 rollout ships VMaaS Start and Stop as the first supported actions. Sched
 - As a Tenant User or Tenant Admin, I want to schedule recurring Start or Stop for an existing VM so that I can automate routine power changes.
 
   - The existing VM UI provides schedule management and latest-run status for that VM. The CLI and API support the same VM scheduling workflow. Tenant admins also have a tenant-wide schedule list. [Clarify: R1.Q1] [Clarify: R1.Q2]
-  - A scheduled Start or Stop reports `SUCCESS` only after the VM reaches the requested power state. For example, an accepted Start request followed by a VM that is still stopped has yet to meet the success condition. [Clarify: R1.Q4]
-  - Manual Start and Stop remain available. For example, if a scheduled Stop is delayed and the tenant subsequently starts the VM, the older Stop cannot override that newer change. The same rule applies to a newer scheduled power change. When opposite actions are due for the same VM in the same UTC minute, all conflicting occurrences are marked `MISSED`. For example, if two Starts and one Stop are due, all three are marked `MISSED`.
+  - A scheduled Start or Stop reports `SUCCESS` only after the VM reaches the requested power state. For example, an accepted Start request followed by a VM that is still stopped has yet to meet the success condition. If the completion timeout expires before the VM reaches the requested state, the run reports `FAILED` and identifies the expected state in the reason. [Clarify: R1.Q4]
+  - Manual Start and Stop remain available. For example, if a scheduled Stop is delayed and the tenant subsequently starts the VM, the older Stop cannot override that newer change. The same rule applies to a newer accepted scheduled power change. When a newer accepted power change prevents the older occurrence from starting, the older occurrence reports `MISSED`. If the newer change supersedes an already-started run before OSAC observes the requested state, the older run reports `FAILED`. The latest-run view, when showing that run, and the OSAC event both report that a newer power change superseded it.
+  - When opposite actions are due for the same VM in the same UTC minute, all conflicting occurrences are marked `MISSED`. For example, if two Starts and one Stop are due, all three are marked `MISSED`.
 
 ## Dependencies
 
@@ -65,7 +66,7 @@ The 0.7 rollout ships VMaaS Start and Stop as the first supported actions. Sched
 
 ## Provenance
 
-Authored: draft @ prd 0.13.0 - 88d2544, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, draft, draft
+Authored: respond @ prd 0.13.0 - 88d2544, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
+Phases: draft, draft, draft, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","draft","draft"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","draft","draft","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
