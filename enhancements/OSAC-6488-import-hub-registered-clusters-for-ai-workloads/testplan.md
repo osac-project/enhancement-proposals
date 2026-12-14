@@ -185,7 +185,7 @@ in A5.
 | # | Scenario | Requirement | Expected Behavior |
 |---|---|---|---|
 | C1 | Register hub-only, spoke-only, and dual-type records with the corresponding role configurations. Supply a kubeconfig Secret for records that include the MaaS Hub type. | FR-1 | Each configuration persists its declared `cluster_types`; a spoke-only record succeeds without a Secret. |
-| C2 | Register with defined but unsupported `CLUSTER_TYPE_VMAAS` or `CLUSTER_TYPE_CLAAS` | FR-1 | Both requests return `InvalidArgument` |
+| C2 | Request `CLUSTER_TYPE_CLAAS`. On builds that lack runtime VMaaS registration, also request `CLUSTER_TYPE_VMAAS`. | FR-1 | Each applicable request returns `InvalidArgument`. |
 | C3 | List by MaaS Hub `maas-east`, spoke type, and inference or combined role | FR-5 | Excludes hub-only records, ingress-only spokes, unlinked spokes, and spokes on `maas-west` |
 | C4 | Placement filters by Available=True | FR-5 | Unavailable clusters excluded |
 
