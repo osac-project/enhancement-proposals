@@ -1086,12 +1086,15 @@ project and a unique VM name.
 **Priority:** High
 **Automation / status:** Proposed Playwright; blocked by [OSAC-6931](https://redhat.atlassian.net/browse/OSAC-6931)
 
-**Prerequisite:** Tenant A's non-admin user can access projects A and B. Create
-an SSH key in A and record its ID. Use a distinct VM name in B.
+**Prerequisite:** Tenant A's non-admin user can access projects A and B but not
+project C. An authorized fixture user creates a uniquely named SSH key in C;
+create a different key in A. Record each Secret ID, name, and distinct public
+key value for in-memory comparisons. Verify project membership has converged,
+then log in again as the non-admin user. Use a distinct VM name in B.
 
 | Step | Action | Expected result |
 |---|---|---|
-| 1 | Launch the VM wizard as that user and choose project B. Open **SSH public key**. | The key in A is offered even though the VM is in B. If it is missing because of the current project filter, record the case as blocked by OSAC-6931, not passed. |
+| 1 | Launch the VM wizard as that user and choose project B. Open **SSH public key**. Capture the successful browser `osac.public.v1.Secrets/List` response in memory; inspect its items for the A and C fixtures without logging the response or fixture values. | The key in A is offered even though the VM is in B; C's key is not offered and its ID, name, and public key are absent from the response. If A is missing because of the current project filter, record the case as blocked by OSAC-6931, not passed. |
 | 2 | After the filter fix, select A's key, review and create the VM, then wait for Running. Read the VM as the tenant user with `osac --project "$PROJECT_B" get computeinstance "$VM" -o yaml`. | The review shows the chosen name and the persisted reference contains A's recorded Secret ID, name, and project; the VM belongs to B. |
 | 3 | Repeat with a key in the default project and a VM in A. | The default-project key is offered and the persisted reference identifies that key with an empty key project. |
 
@@ -1102,14 +1105,24 @@ an SSH key in A and record its ID. Use a distinct VM name in B.
 **Priority:** High
 **Automation / status:** Proposed Playwright; not run; blocked if a second tenant identity is unavailable
 
-**Prerequisite:** Separate users and projects in tenants A and B; create a
-uniquely named SSH key as A and record its ID. Neither user has access to the
-other tenant. Tenant B has an accessible VM CatalogItem.
+**Prerequisite:** Separate users and projects in tenants A and B; neither user
+has access to the other tenant. Each user creates a uniquely named SSH key in
+their own project, using distinct generated public keys. Record their IDs,
+names, and public key values for in-memory comparisons. Tenant B has an
+accessible VM CatalogItem.
+
+For steps 1–2, inspect the actual successful browser
+`osac.public.v1.Secrets/List` responses, not mocked responses. Check the
+returned items' IDs, names, and any `public_key` data against A's fixture; decode
+bytes if necessary. Do comparisons in memory and report only a generic
+pass/fail: do not print response bodies, key values, credentials, or assertion
+diffs. Disable trace, video, and screenshots for these checks. A missing response,
+failed request, or missing B positive control is inconclusive, not a pass.
 
 | Step | Action | Expected result |
 |---|---|---|
-| 1 | Log out as A and log in as B. Open Secrets and search for A's unique key name. | A's row and key data are not visible. |
-| 2 | Start B's VM wizard and open **SSH public key**. | A's key is not offered; no A key metadata is disclosed. Cancel without creating a VM. |
+| 1 | Log out as A and log in as B. Open the unfiltered Secrets list, inspect its response, then search for A's unique key name and inspect the search response. | B's key is visible and present in the unfiltered response. A's row is not visible, and neither response contains A's ID, name, or public key. |
+| 2 | Start B's VM wizard in B's key project and open **SSH public key**. Inspect the selector's list response; use a fresh browser session if needed to trigger a request. | B's key is offered and present in the response. A's key is not offered, and its ID, name, and public key are absent from the response. Cancel without creating a VM. |
 | 3 | Log back in as A and find the key. | The original key is still visible to its authorized tenant user and unchanged. |
 
 ## Nonfunctional checks
