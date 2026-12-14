@@ -8,13 +8,13 @@
 
 ## Problem Statement
 
-Tenants perform OSAC resource actions manually and check their outcomes afterward. Recurring operations require tenants to repeat both steps. Tenants need one scheduling workflow for explicitly supported actions across OSAC services.
+Tenants can perform OSAC resource actions manually and check their outcomes afterward. Today, OSAC has no built-in workflow for recurring actions. For VM power changes, a missed manual Start can leave a VM unavailable when needed, and a missed Stop can leave it running longer than intended. Tenants need one scheduling workflow for explicitly supported actions across OSAC services.
 
 ## In Scope
 
 OSAC introduces one tenant-facing `ScheduledOperation` resource for recurring actions across services. Each schedule targets one existing resource and one explicitly supported action. Schedule management, authorization, and run reporting follow the same model across integrations.
 
-The 0.7 rollout ships VMaaS Start and Stop as the first supported actions. Scheduling has no separate charge. Normal resource metering and billing continue.
+The first end-to-end workflow in 0.7 lets a tenant schedule recurring Start or Stop on an existing VM and see the outcome. The UI, CLI, and API expose this same workflow. Tenant-wide discovery lets admins oversee schedules, and existing OSAC events provide earlier outcomes. Scheduling has no separate charge. Normal resource metering and billing continue.
 
 ## Out of Scope
 
@@ -52,7 +52,7 @@ The 0.7 rollout ships VMaaS Start and Stop as the first supported actions. Sched
 - As a Tenant User or Tenant Admin, I want to schedule recurring Start or Stop for an existing VM so that I can automate routine power changes.
 
   - The existing VM UI provides schedule management and latest-run status for that VM. The CLI and API support the same VM scheduling workflow. Tenant admins also have a tenant-wide schedule list. [Clarify: R1.Q1] [Clarify: R1.Q2]
-  - A scheduled Start or Stop reports `SUCCESS` only after the VM reaches the requested power state. For example, an accepted Start request followed by a VM that is still stopped has yet to meet the success condition. If the completion timeout expires before the VM reaches the requested state, the run reports `FAILED` and identifies the expected state in the reason. [Clarify: R1.Q4]
+  - A scheduled Start or Stop reports `SUCCESS` only after the VM reaches the requested power state. For example, an accepted Start request followed by a VM that is still stopped has yet to meet the success condition. If the completion timeout expires before the VM reaches the requested state, the run reports `FAILED` and identifies the expected state in the reason. The timeout duration is TBD in the technical design. [Clarify: R1.Q4] [OSAC-4337](https://redhat.atlassian.net/browse/OSAC-4337)
   - Manual Start and Stop remain available. For example, if a scheduled Stop is delayed and the tenant subsequently starts the VM, the older Stop cannot override that newer change. The same rule applies to a newer accepted scheduled power change. When a newer accepted power change prevents the older occurrence from starting, the older occurrence reports `MISSED`. If the newer change supersedes an already-started run before OSAC observes the requested state, the older run reports `FAILED`. The latest-run view, when showing that run, and the OSAC event both report that a newer power change superseded it.
   - Only occurrences authorized at run time count toward same-minute conflicts. If the Stop owner's permission has been revoked, the Stop reports `FAILED` with a permission reason and an authorized Start remains eligible. When authorized opposite actions are due for the same VM in the same UTC minute, all conflicting occurrences report `MISSED`. For example, if two authorized Starts and one authorized Stop are due, all three report `MISSED`.
 
@@ -67,6 +67,6 @@ The 0.7 rollout ships VMaaS Start and Stop as the first supported actions. Sched
 ## Provenance
 
 Authored: respond @ prd 0.13.0 - 88d2544, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, draft, draft, respond, respond
+Phases: draft, draft, draft, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","draft","draft","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","draft","draft","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
