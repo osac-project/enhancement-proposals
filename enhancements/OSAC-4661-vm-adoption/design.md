@@ -3,7 +3,7 @@ title: vm-adoption
 authors:
   - msluiter@redhat.com
 creation-date: 2026-12-07
-last-updated: 2026-12-09
+last-updated: 2026-12-14
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-4661
 prd: "prd.md"
@@ -42,7 +42,7 @@ The Cloud Provider Admin creates a `ComputeInstanceAdoption` and checks its prog
 - An existing `Subnet` and one or more `SecurityGroup`s.
 - An `InstanceType` and boot `StorageTier`.
 
-1. Fulfillment checks access and OSAC records on submission, then uses tenant placement to select the VM’s cluster.
+1. Fulfillment checks access and OSAC records. The source VM must already exist in the selected `Subnet`’s namespace on the hub cluster.
 2. The operator verifies the VM and disk. Fulfillment checks eligibility.
 3. Fulfillment saves the `ComputeInstance` before creating its hub object. The operator saves the original settings, applies any required resize, and sets up the `NetworkAttachment`.
 4. Fulfillment creates the boot `Volume` first. It then links the `Volume` to the same `ComputeInstance` and records handoff.
@@ -69,8 +69,8 @@ The Cloud Provider Admin creates a `ComputeInstanceAdoption` and checks its prog
 
 | ID | Interface | Change | Permissions |
 |---|---|---|---|
-| IC-1 | `ComputeInstanceAdoptions.Create` | Add gRPC and REST support and `osac create computeinstanceadoption`. | Cloud Provider Admins authorized for the target tenant and project submit. |
-| IC-1 | `ComputeInstanceAdoptions.Get` | Add gRPC and REST support and `osac get computeinstanceadoption <id>`. Report progress and required changes. Report failures and recovery. Return the resulting instance ID to callers who can see it. | The requester reads status. |
+| IC-1 | `ComputeInstanceAdoptions.Create` | Add private gRPC and REST support and `osac create computeinstanceadoption`. | Only callers with the built-in `cloud-provider-admin` role may submit. |
+| IC-1 | `ComputeInstanceAdoptions.Get` | Add private gRPC and REST support and `osac get computeinstanceadoption <id>`. Report progress and required changes. Report failures and recovery. Return the resulting instance ID to callers who can see it. | Only the requester may read status, and they must still have the built-in `cloud-provider-admin` role. |
 | IC-2 | Hub `ComputeInstanceAdoption.spec` | Store fixed inputs and the decision to proceed. | Fulfillment writes. The operator reads. |
 | IC-3 | Hub `ComputeInstanceAdoption.status` | Report current findings and setup results. | The operator writes. Fulfillment reads. |
 | IC-3 | Hub `ComputeInstance` | Track handoff separately from `Ready` and user labels. | Fulfillment sets handoff. |
@@ -87,7 +87,7 @@ Include the adoption request ID in existing operator and Ansible Automation Plat
 
 The operator uses its installed OpenShift access. Add only the permissions adoption needs. The requester supplies no credential or cluster endpoint and needs no OpenShift permissions.
 
-Use [Fulfillment authorization](https://github.com/osac-project/osac/blob/main/fulfillment-service/docs/AUTH.md) to check the target tenant and project. Use `osac.openshift.io/tenant` and the applicable `osac.openshift.io/owner-reference` annotation on tenant resources.
+Use [Fulfillment authorization](https://github.com/osac-project/osac/blob/main/fulfillment-service/docs/AUTH.md) to check the role. Require an existing tenant and a project in that tenant. No separate tenant or project assignment is required. Use `osac.openshift.io/tenant` and the applicable `osac.openshift.io/owner-reference` annotation on tenant resources.
 
 Verify the VM's cluster and namespace. Check both its name and UID. Block adoption if a matching OSAC record leaves ownership unclear. Use UID and `resourceVersion` checks for Kubernetes writes. Refuse actions or console sessions that cannot verify the original target.
 
@@ -107,7 +107,7 @@ The provider enables existing [quota enforcement](https://github.com/osac-projec
 
 ## Implementation
 
-- **New:** A Fulfillment request record and matching hub `ComputeInstanceAdoption`. Store the inputs, verified identities, and changes needed for restart and recovery. Accept feedback only for the current UID, generation, and revision.
+- **New:** A Fulfillment request record and matching hub `ComputeInstanceAdoption`. The hub `ComputeInstanceAdoption` carries the `osac.openshift.io/tenant` annotation for the selected tenant. It does not own the VM or boot disk. Store the inputs, verified identities, and changes needed for restart and recovery. Accept feedback only for the current UID, generation, and revision.
 - **Fulfillment:** Make request IDs unique per requester and tenant. Use the VM's cluster and UID to detect duplicate adoption. Require a verifiable backend disk ID. Reject adoption if OSAC cannot prevent two requests from adopting the same disk. Recheck both identities before handoff and keep them until recovery or normal teardown finishes.
 - **ComputeInstance:** Reuse `spec.network_attachments` and the normal database-to-hub flow. Keep private links to the verified VM and disk.
 - **Volume:** Set the existing immutable `ComputeInstance` owner on the boot `Volume`. Reuse the disk reference in `status.volumes` and native quota attribution. Manage the existing disk without calling `CreateVolume`. For the proposed deployment, Kubernetes and its Container Storage Interface (CSI) driver handle reclaim.
@@ -127,14 +127,14 @@ The provider enables existing [quota enforcement](https://github.com/osac-projec
 |---|---|---|---|
 | Access denied, target cannot be verified, or eligibility check fails | No change to the VM or disk. | Fix the reported issue before retrying. | Normal access error, or a reason such as `WORKLOAD_ACCESS_DENIED` or `STORAGE_CLASS_MISMATCH`. For a duplicate, use `ALREADY_EXISTS` only if the caller can see the instance. Otherwise use `ADOPTION_UNAVAILABLE`. |
 | Request ID reused or work interrupted | Read saved state before acting. A timeout does not show whether handoff happened. | Resume with the same records. Do not repeat changes or undo a completed handoff. | Same inputs return progress or result. Changed inputs with the same ID return `INVALID_ARGUMENT`. |
-| Network or other final failure before handoff | Stop setup and remove unfinished OSAC records through adoption cleanup. | Verify the original target and network before restoring settings and power. Leave the VM stopped if restart would be unsafe. | Reason for failure, or `RECOVERY_REQUIRED` with what remains changed. The prior owner and Cloud Provider Admin coordinate repair. |
+| Network or other final failure before handoff | Stop setup. Clean up only the unfinished `ComputeInstance`, `Volume`, and `NetworkAttachment` created by this request. Do not run normal VM or Volume deletion. Keep the request and verified identities until recovery finishes. | Verify the original target and network before restoring settings and power. Leave the VM stopped if restart would be unsafe. | Reason for failure, or `RECOVERY_REQUIRED` with what remains changed. The prior owner and Cloud Provider Admin coordinate repair. |
 
 ### Gotchas
 
 - Use [normal VMaaS networking](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-1435-vmaas-networking/design.md#create) for the selected `Subnet` and `SecurityGroup`s. Check that the manager returns the VM's current namespace. Save the original network settings for recovery.
 - If the network settings need to change, stop the VM gracefully if it is running. Apply the new settings and restart it only after network policy is in place. For a running VM, finish normal network setup before handoff. A VM that was already stopped stays stopped with `NetworkReady=False` and finishes setup on its first normal start.
 - A matching `StorageClass` or inventory entry does not qualify a disk. Check its binding and backend identity. Verify its capacity, access mode, and topology. Require the original boot disk to follow the same lifecycle and reclaim policy as an OSAC-created boot disk for the selected `StorageTier`. Reject shared disks and disks that OSAC already records. Reject disks being deleted or migrated.
-- A missing VM or provisioning job record does not trigger provisioning. Adoption does not select or apply a `DiskImage`.
+- An adopted `ComputeInstance` has no `DiskImage` reference. The hub must accept it without image data. Update AAP so power and resize change the existing VM without image data or guest OS information. AAP delete must check resource ownership instead of using the guest OS to pick what to clean up. The operator must allow deletion without a prior AAP provisioning job. If the VM is missing, OSAC must not create a replacement.
 - Do not allow normal operations to reclaim the boot disk before handoff. The Volume controller must not run a second backend delete afterward.
 
 ## Validation Strategy
@@ -167,4 +167,4 @@ Final: respond @ design 0.17.0 - 88d2544, workspace slintes/OSAC-4661 @ 641925b9
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":21,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":21,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
