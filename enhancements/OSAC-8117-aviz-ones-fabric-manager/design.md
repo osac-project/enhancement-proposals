@@ -4,7 +4,7 @@ authors:
   - chid.perumal@aviznetworks.com
   - sutharsan@aviznetworks.com
 creation-date: 2026-11-24
-last-updated: 2026-12-08
+last-updated: 2026-12-14
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-8117
 prd:
@@ -173,8 +173,9 @@ pull request.
 #### Tenant network lifecycle
 
 1. A VirtualNetwork create runs `create_virtual_network`: the role creates the
-   ONES tenant `osac<first 8 hex digits of the ID>` in `ONES_FABRIC`, with
-   the owner marker `osac-vn:<id>` in its description, and waits until ONES
+   ONES tenant `osac<8 base32 characters>` ([Object
+   naming](#object-naming)) in `ONES_FABRIC`, with the owner marker
+   `osac-vn:<id>` in its description, and waits until ONES
    reports the ONES tenant's configuration as applied (`config_status` PASS).
    ONES keeps the ONES tenant on the Aviz Gateway from creation to deletion
    (O7), with its own routing table there. The task returns `backend_id`, the
@@ -316,7 +317,7 @@ aviz/ones/plugins/filter/ones_contract.py].
 
 | OSAC resource | ONES object | Name |
 |---|---|---|
-| VirtualNetwork | ONES tenant (VRF, VLAN segment, VNIs, routing table on the Aviz Gateway) | `osac<first 8 hex digits of the ID>`; description holds `osac-vn:<id>` and the OSAC Tenant |
+| VirtualNetwork | ONES tenant (VRF, VLAN segment, VNIs, routing table on the Aviz Gateway) | `osac` + 8 base32 characters of SHA-256 of the ID (the first free or owned of four candidates, below); description holds `osac-vn:<id>` and the OSAC Tenant |
 | Subnet | The address plan of the VirtualNetwork's ONES tenant | `osac-subnet:<id>` in the ONES tenant's description |
 | NetworkAttachment (physical) | Server membership in the ONES tenant | the ONES server name, `target.host_name` |
 | ExternalIPPool | ONES external IP pool | `osac-<pool ID>` |
@@ -324,9 +325,31 @@ aviz/ones/plugins/filter/ones_contract.py].
 | ExternalIP attachment | Elastic IP of the ONES tenant | its external address |
 | NATGateway | Internet access of the ONES tenant | the ONES tenant's name |
 
-ONES limits an ONES tenant name to 12 characters, so the name carries the
-first 8 hex digits of the VirtualNetwork ID and the full ID is in the owner
-marker.
+ONES names the switch VRF of an ONES tenant `VRF` followed by the tenant
+name, on Cumulus and SONiC alike, and Linux device names stop at 15
+characters, so an ONES tenant name has at most 12. The 32-hex-digit
+VirtualNetwork ID cannot fit, and its leading digits cannot stand for it:
+OSAC IDs are UUIDv7, whose first 48 bits are a millisecond timestamp, so IDs
+created within about 65 seconds share their first 8 hex digits. The name is
+therefore:
+
+- `osac` followed by the first 8 characters, in lowercase, of the base32
+  encoding of SHA-256 of the full VirtualNetwork ID: 40 bits of the whole ID,
+  in one case and without symbols, so the name is valid as a VRF name even
+  if ONES or the NOS changes its case.
+- Four candidate names per VirtualNetwork: candidate 0 hashes the ID,
+  candidate *k* (1–3) hashes `<id>/<k>`. A task reads the candidates and uses
+  the first one whose description holds the VirtualNetwork's owner marker; a
+  create with none takes the first candidate that does not exist. Reading
+  every candidate means an earlier candidate freed later (its VirtualNetwork
+  deleted) never hides the ONES tenant
+  [Codebase: aviz/ones/plugins/modules/ones_tenant_name.py].
+- The full ID stays in the owner marker, which decides ownership.
+
+Two live VirtualNetworks share a candidate with probability about n²/2⁴¹
+(about 1 in 2 million at 1,000 VirtualNetworks, 1 in 22,000 at 10,000), and
+the next candidate absorbs it. All four taken by other owners is a final
+error ([Ownership](#ownership)).
 
 #### Ownership
 
@@ -334,10 +357,11 @@ All ONES tenants live in one ONES fabric (`ONES_FABRIC`). Before it writes, a
 task proves that an ONES tenant with its name is OSAC's: the description holds
 the owner marker `osac-vn:<id>` of the VirtualNetwork.
 
-- On a create or apply, an ONES tenant with the name but without the marker
-  (a provider ONES tenant, or another VirtualNetwork whose ID starts with the
-  same 8 hex digits) is a final error and is never changed.
-- On a delete, such an ONES tenant means OSAC's state is absent (contract
+- A candidate name held without the marker (a provider ONES tenant, or
+  another VirtualNetwork whose hash matched) is skipped and never changed.
+  On a create or apply, all four candidates held without the marker is a
+  final error.
+- On a delete, such ONES tenants mean OSAC's state is absent (contract
   §4.7): the delete succeeds and never touches it. This applies to every
   delete of the manager: `delete_virtual_network`, `delete_subnet`,
   `delete_network_attachment`, `delete_nat_gateway` and `detach_external_ip`.
@@ -522,7 +546,7 @@ retryable and names the capability.
 The provider prepares, before the first install:
 
 - A fabric created in ONES for OSAC, and an ONES user for it. The provider
-  creates no ONES tenant named `osac` followed by 8 hex digits in that fabric.
+  creates no ONES tenant whose name starts with `osac` in that fabric.
 - The ONES API and ONES FM reachable from the OSAC job pods over HTTPS.
 - Every GPU server OSAC sells as bare metal in the ONES fabric topology, under
   the host name its BareMetalInstance uses, cabled with one tenant-facing port
@@ -638,7 +662,7 @@ None. The role creates no Kubernetes objects; it uses only the ONES API.
 | Until O7–O9 land in a released ONES FM, ExternalIPs and a NATGateway on a VirtualNetwork with no server stay retrying, so default networking waits. | O7–O9 gate Tech Preview; the tasks are retryable and complete once the ONES FM has the routes. |
 | Until O10, BMaaS can show an address the host has not taken yet. | Documented deviation; O10 gates Tech Preview; TC-R5-08. |
 | Adding a server takes minutes, and physical attachment tasks run one at a time per Fabric Manager, so ordering many servers is slow. | Measured in the ONES lab; ONES work to shorten server configuration; `ONES_WAIT_TIMEOUT` sized for the fabric. |
-| Two VirtualNetwork IDs share their first 8 hex digits. | The second create fails as final on the owner marker and its delete succeeds without touching the first ONES tenant; the Tenant recreates the VirtualNetwork. ONES support for longer names removes the limit. |
+| The 12-character ONES tenant name (`VRF` + name within Linux's 15-character device names) cannot hold the full VirtualNetwork ID, so two VirtualNetworks can hash to the same name. | The name uses 40 bits of SHA-256 of the full ID, not the UUIDv7 timestamp, so IDs created together do not collide; a collision (about 1 in 2 million at 1,000 VirtualNetworks) takes the next of four candidates; all four foreign is final and needs no new ID ([Support Procedures](#support-procedures)). TC-R6-03. |
 | The provider's upstream drops /32 announcements. | Installation prerequisite; the provider can route each pool's block to the Aviz Gateway statically. |
 | The vendored collection and the ONES release drift apart. | The collection pins the ONES API version it calls; a new ONES version is supported when the live suite and the conformance suite pass against it. |
 | A provider changes an OSAC ONES tenant by hand in the ONES console. | The rerun restores the address plan and internet access; ownership refusals stop creates on a removed marker. |
@@ -746,13 +770,12 @@ missing capability, and a delete of an object that cannot exist succeeds.
   is fixed in the Helm values and a rollout; OSAC retries.
 - A "role or task file not found" message means the image lacks the vendored
   collection or the registration names another role.
-- An ownership refusal on a create means an ONES tenant with the OSAC name
-  exists outside this VirtualNetwork. Read its owner marker: if it names
-  another VirtualNetwork (its full ID is in the marker), leave that ONES
-  tenant alone and recreate the failed VirtualNetwork, which gets a new ID; if
-  it is the provider's, rename it in ONES and recreate the VirtualNetwork.
-  Deleting the failed VirtualNetwork succeeds without touching the other ONES
-  tenant.
+- An ownership refusal on a create means all four candidate names of the
+  VirtualNetwork are held by ONES tenants outside it. Read their owner
+  markers: one without an `osac-vn:` marker is the provider's, against the
+  installation prerequisites; rename or remove it in ONES, then recreate
+  the failed VirtualNetwork, which takes the freed name. Deleting the failed
+  VirtualNetwork succeeds without touching the other ONES tenants.
 - A server refusal is final: release the server from the other ONES tenant
   (in ONES, or by deleting its OSAC order), then recreate the failed
   BareMetalInstance order; OSAC does not retry it.

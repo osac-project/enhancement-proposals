@@ -97,7 +97,7 @@
 | TC-R5-11 | `interface.name` does not change what moves | Unit (playbook) | medium | Gap |
 | TC-R6-01 | ONES tenants and servers that are not OSAC's are refused on create and apply | per row | critical | Written |
 | TC-R6-02 | Deletes leave a foreign ONES tenant alone and succeed | Unit (playbook) | critical | Gap |
-| TC-R6-03 | Deleting a VirtualNetwork whose name collides | per row | critical | Gap |
+| TC-R6-03 | VirtualNetworks created together or with colliding names get separate ONES tenants | per row | critical | Gap |
 | TC-R7-01 | VirtualNetwork delete with an attached server retries and completes | Unit (playbook) | high | Written |
 | TC-R7-02 | Error classification and sanitized messages | per row | high | Written |
 | TC-R7-03 | A job killed midway is completed by its rerun | Live | high | Lab |
@@ -163,7 +163,7 @@ Gap: the scheme check and opt-in are a role follow-up.
 
 | Case | Expected Result | Tier |
 |---|---|---|
-| Without network type (phase 1) | ONES tenant `osac<8 hex>` with marker `osac-vn:<id>`, no servers; result has `backend_id` (string) only | Unit (playbook) |
+| Without network type (phase 1) | ONES tenant `osac<8 base32>` (candidate 0 of the ID) with marker `osac-vn:<id>`, no servers; result has `backend_id` (string) only | Unit (playbook) |
 | Rerun | same result, no write | Unit (playbook) |
 | With `network_type: evpn` (phase 2 path) | result also has `l3_vni` = the ONES tenant's `nsVniId` (integer) | Unit (playbook) |
 | On a real ONES | the ONES tenant reaches `config_status` PASS | Live |
@@ -344,7 +344,7 @@ Gap: the check is a role follow-up.
 
 | Object | Expected Result | Existing |
 |---|---|---|
-| ONES tenant with an OSAC name and no marker, on `create_virtual_network` | final; no write | `test_create_virtual_network_refuses_a_foreign_tenant_with_the_name`; live MT-08 |
+| All four candidate names held without the marker, on `create_virtual_network` | final; no write | `test_create_virtual_network_refuses_when_every_candidate_name_is_foreign`; live MT-08 (one name) |
 | The same, on `create_subnet`, physical apply, `create_nat_gateway`, `attach_external_ip` | final; no write | `test_tenant_tasks_refuse_a_foreign_tenant` |
 | Server in another ONES tenant | final; no write | `test_physical_attachment_refuses_a_host_of_another_tenant`; live MT-03 |
 
@@ -356,10 +356,19 @@ Gap: the check is a role follow-up.
 | `delete_virtual_network` | success; foreign ONES tenant kept | Gap (`test_delete_virtual_network_never_deletes_a_foreign_tenant` expects final today) |
 | `delete_subnet`, `delete_network_attachment` | success; no write | Gap |
 
-#### TC-R6-03: Deleting a VirtualNetwork whose name collides (parameterized)
+#### TC-R6-03: VirtualNetworks created together or with colliding names get separate ONES tenants (parameterized)
 
-**Steps:** 1. Create VirtualNetwork A → 2. Create VirtualNetwork B whose ID shares A's first 8 hex digits → 3. Delete B → 4. Read A's ONES tenant.
-**Expected:** Step 2 is final; step 3 succeeds with no write; step 4 shows A's ONES tenant unchanged, with its servers. Tiers: Unit (playbook), Live (SC-04 covers steps 1–2). Gap for step 3.
+ONES tenant names are at most 12 characters (`VRF` + name within Linux's 15),
+built from SHA-256 of the full ID, with four candidates per VirtualNetwork
+([design: Object naming](design.md#object-naming)).
+
+| Case | Expected Result | Tier | Existing |
+|---|---|---|---|
+| 200 UUIDv7 IDs from the same millisecond | 200 different names; every candidate matches `osac[a-z2-7]{8}` and `VRF` + name is at most 15 characters | Unit (contract) | `test_ids_made_in_the_same_millisecond_get_different_names`, `test_names_fit_the_vrf_limit_and_keep_the_full_id_as_marker` |
+| Candidate 0 held by another VirtualNetwork | create takes candidate 1; `create_subnet` and the delete find it; the other ONES tenant is never changed | Unit (playbook) | `test_create_virtual_network_takes_the_next_name_when_the_first_is_foreign` |
+| Candidate 0 freed after our create | rerun finds our ONES tenant on candidate 1; no write, no second ONES tenant | Unit (playbook) | `test_a_freed_first_name_does_not_hide_our_tenant` |
+| All four candidates held by others | create final; no write | Unit (playbook) | `test_create_virtual_network_refuses_when_every_candidate_name_is_foreign` |
+| Two VirtualNetworks created in the same second on a real ONES | two ONES tenants, both `config_status` PASS, with VRFs `VRFosac…` on Cumulus and SONiC leaves | Live | Gap (also confirms ONES and the NOS accept base32 names) |
 
 ### R7: Failure visibility and recovery
 
