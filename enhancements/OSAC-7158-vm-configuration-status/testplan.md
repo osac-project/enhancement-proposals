@@ -58,13 +58,20 @@ Retired ID `TC-FR1-02` covered the older-VM fallback, which is out of scope for 
 
 ## Test Cases
 
+Case tables list one row per tier and owner. Interface changes, priority, and automation describe the whole case. Extra rows do not add test cases.
+
 ### FR-1: Configuration is separate from VM lifecycle, with a positive applied indication
 
 #### TC-FR1-01: Applied configuration and lifecycle are separate (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-2, IC-4 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-4 | Component integration | [DEV] Fulfillment | high | automated |
+| IC-1, IC-2, IC-4 | Unit | [DEV] Fulfillment | high | automated |
+| IC-1, IC-2, IC-4 | Unit | [DEV] VMaaS UI | high | automated |
+| IC-1, IC-2, IC-4 | E2E | [QE] VMaaS | high | automated |
+
+**Coverage split:** DEV checks the API and renders the supplied lifecycle states in the CLI and UI. QE checks the applied result during the deployed resize flow.
 
 **Preconditions:** A VM's `status.configuration.operations` list contains a `COMPLETED` resize with a known transition time. No operations are current.
 
@@ -82,9 +89,16 @@ Retired ID `TC-FR1-02` covered the older-VM fallback, which is out of scope for 
 
 #### TC-FR2-01: Compute states and OSAC-6008 retry facts stay distinct (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-2, IC-3, IC-4, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Unit | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Component integration | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Contract | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Unit | [DEV] VMaaS UI | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | E2E | [QE] VMaaS | critical | automated |
+
+**Coverage split:** QE checks successful application during a real resize. DEV checks the gates, queued attempts, retries, final failures, and rendering from supplied data.
 
 **Preconditions:** Use the compute operation for the matching desired target. Drive the provision task and gates through the suite except where the row explicitly calls for a presentation fixture.
 
@@ -107,9 +121,10 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR2-02: Missing evidence does not invent status or hide known entries (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-2, IC-3, IC-4 | medium | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-3, IC-4 | Unit | [DEV] Fulfillment | medium | automated |
+| IC-1, IC-2, IC-3, IC-4 | Unit | [DEV] VMaaS UI | medium | automated |
 
 **Steps:** Read and render `{input}` and advance the UI clock. For rows two and three, use a supplied response with a known resize record alongside the unknown entry. This checks rendering only.
 
@@ -123,9 +138,13 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR2-04: External IP status follows the attachment attempt (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
+| IC-1, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
+| IC-1, IC-5 | E2E | [QE] VMaaS | critical | automated |
+
+**Coverage split:** QE checks successful attachment on the deployed stack. DEV covers the controlled attempt states, including queued, retry, and failure.
 
 **Preconditions:** Accept a manual attach of an allocated address to a ready VM. Save its operation ID and any compute operation and provisioning retry fields.
 
@@ -145,9 +164,13 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR2-05: Automatic External IP keeps one ID from allocation through attachment (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
+| IC-1, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
+| IC-1, IC-5 | E2E | [QE] VMaaS | critical | automated |
+
+**Coverage split:** QE checks successful automatic setup on the deployed stack. DEV covers the controlled allocation and attachment reports, including the final allocation failure and replay of a late report.
 
 **Preconditions:** Create a VM requesting automatic external access with room in the pool. Read the two accepted entries and save both IDs. Drive the existing allocation and compute sources independently.
 
@@ -162,9 +185,12 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR3-01: Non-configuration changes preserve finished results (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-3 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-3 | Unit | [DEV] VMaaS UI | high | automated |
+| IC-1, IC-3 | E2E | [QE] VMaaS | high | automated |
+
+**Coverage split:** DEV checks how Details renders the retained result from a supplied response. QE checks the result through the deployed API in the resize suite.
 
 **Preconditions:** One stored `COMPLETED` resize result. Record its ID, kind, safe text and times.
 
@@ -181,9 +207,10 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR3-02: Superseded compute feedback cannot change a newer resize (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-3, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-3, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
+| IC-1, IC-3, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
 
 **Preconditions:** Compute attempt A is running. Fulfillment accepts a newer resize B before it receives A's outcome. This is a case of superseded work, not parallel execution.
 
@@ -198,9 +225,12 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR3-03: Equal-resource InstanceTypes retain distinct identity
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-3, IC-5 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-3, IC-5 | Component integration | [DEV] Fulfillment | high | automated |
+| IC-1, IC-3, IC-5 | E2E | [QE] VMaaS | high | automated |
+
+**Coverage split:** DEV checks the accepted ID and that tracking alone does not change the configuration hash or start a job. QE checks the visible result in the deployed resize suite.
 
 **Preconditions:** Two distinct canonical InstanceTypes resolve to the same resources. One is already applied.
 
@@ -210,9 +240,11 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR3-04: Controlled records retain finished results for both kinds (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-2, IC-3, IC-4, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Unit | [DEV] Fulfillment | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Unit | [DEV] VMaaS UI | critical | automated |
 
 **Preconditions:** Supply current resize record A and External IP attach record B with distinct IDs, start times, and `requested_at` times. A will report `COMPLETED` and B will report `FAILED`. The fixture supplies both records directly. It does not launch two real changes.
 
@@ -229,9 +261,9 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR3-06: A new request replaces only its own kind's finished result (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
 
 **Preconditions:** A VM's `operations` list has a resize A with `{finished_state}` and a finished operation B of a different kind. Save both entries, including their times and safe explanations. Hold new job feedback until the first public read after acceptance.
 
@@ -246,9 +278,10 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR3-07: A power-triggered rerun only reopens a matching failed result (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
+| IC-1, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
 
 **Preconditions:** Retain a `FAILED` resize result with a known target, operation ID, and request time. Save an unrelated External IP result.
 
@@ -264,9 +297,13 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR3-08: Detach retires the matching attach and finishes after cleanup (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
+| IC-1, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
+| IC-1, IC-5 | E2E | [QE] VMaaS | critical | automated |
+
+**Coverage split:** QE checks completed detach after real cleanup. DEV covers the controlled branches, including stale updates, repeated Delete, and detach with no provider work.
 
 **Steps:** Delete the manual attachment at `{attach_stage}`. Repeat Delete. If the attachment is not archived immediately, read the VM before cleanup, then deliver the controller's verified completion and replay any old attach feedback.
 
@@ -281,9 +318,9 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR3-09: Deployed resize and External IP attach report independent progress
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-2, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-5 | E2E | [QE] VMaaS | critical | automated |
 
 **Preconditions:** A ready VM with provider networking enabled, an allocated unattached IP, and a valid different InstanceType. Use real AAP, provider networking, and KubeVirt. The test needs a repeatable way to hold and release both jobs; that control is not yet verified. QE and the VMaaS maintainers will work out and verify the setup when implementing this test.
 
@@ -295,9 +332,9 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR3-10: Same-kind operations keep the most recent finished result (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
 
 **Preconditions:** Give a VM a current External IP detach A and a newer attach B for a different address. Supply controlled feedback for both. This does not launch two provider jobs.
 
@@ -316,9 +353,12 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR4-01: Tenant personas see the same complete VM status in List/Get (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1 | Component integration | [DEV] Fulfillment | critical | automated |
+| IC-1 | E2E | [QE] VMaaS | critical | automated |
+
+**Coverage split:** DEV compares the full response for both tenant personas using supplied status. QE checks the public response during a real resize.
 
 **Preconditions:** Supply one visible VM whose `operations` list has both current entries and a finished result. Include a linked provisioning retry with its retained failure and existing interface, external address, volume, and running-type values. Freeze observations while reading. This fixture tests public responses, not real overlap.
 
@@ -331,9 +371,10 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR4-02: Table, describe, JSON, and YAML preserve distinct status facts (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-4 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-4 | Component integration | [DEV] Fulfillment | high | automated |
+| IC-4 | Unit | [DEV] Fulfillment | high | automated |
 
 **Preconditions:** Supply three public snapshots, each with current entries and finished results in `operations`. In one, a recognized compute entry represents the provisioning retry. In another, an External IP entry is retrying but no current entry represents the compute retry. In the third, a resize is `WAITING / ProviderQueued` and represents the active `Provisioned` retry (`represents_provisioning_retry=true`). Include safe failure, timestamp, and interface values.
 
@@ -348,9 +389,9 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR4-03: Public callers cannot overwrite configuration status (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1 | Component integration | [DEV] Fulfillment | critical | automated |
 
 **Steps:** Send a forged configuration in `{request}`. Read the stored VM using its authorized public identity.
 
@@ -364,9 +405,9 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR4-04: Status does not widen VM visibility (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
 
 **Steps:** Use the public API with an authenticated test identity. List VMs and try to read a known VM outside the caller's `{boundary}`. In the server test, send compute and External IP observations bound to the other VM as feedback for the visible VM.
 
@@ -379,9 +420,9 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR4-05: Request acceptance and waiting entry commit together
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
 
 **Preconditions:** An eligible VM has a finished resize, another kind's finished result, and unrelated volume-registration, address/interface, and metering status. Hold operator feedback until the first read after commit.
 
@@ -391,9 +432,9 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR4-06: Live browser reads and presents the public resize result
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-2, IC-3 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-2, IC-3 | E2E | [QE] VMaaS | high | automated |
 
 **Preconditions:** A deployed matching UI and API, real VMaaS resize prerequisites, and a tenant test identity. Use the committed `vmaas-resize` Playwright flow. This case does not depend on a real provider holding transient states for the browser.
 
@@ -403,9 +444,10 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR4-07: Old and new readers preserve established field meanings (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-4 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-4 | Component integration | [DEV] Fulfillment | high | automated |
+| IC-1, IC-4 | Unit | [DEV] Fulfillment | high | automated |
 
 **Steps:** Decode the appropriate response fixture on `{consumer_path}` using a compatible schema. Check decoded values, not just field names.
 
@@ -416,9 +458,9 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR4-08: VM Create commits automatic External IP status with the request (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
 
 **Steps:** Request a new VM with automatic external access under `{create_condition}`. Pause controller feedback and check the rows stored by Fulfillment, pool accounting, and the first authorized List/Get where a VM was created.
 
@@ -433,9 +475,14 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR5-01: Provider details do not enter configuration explanations
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-2, IC-3, IC-4, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Unit | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Component integration | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Unit | [DEV] Fulfillment | critical | automated |
+| IC-1, IC-2, IC-3, IC-4, IC-5 | Unit | [DEV] VMaaS UI | critical | automated |
 
 **Preconditions:** Controlled compute and networking observations contain unique test-only raw-error, credential-like, infrastructure-name, and provider-job-ID strings.
 
@@ -445,9 +492,9 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 #### TC-FR5-02: Progress has no percentage, ETA, or retry control (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-2, IC-3 | medium | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-2, IC-3 | Unit | [DEV] VMaaS UI | medium | automated |
 
 **Steps:** Render `{state}` in list and Details. Check the status a user can read without requiring a particular label or indicator in either view.
 
@@ -469,9 +516,9 @@ Times are UTC. Feed the controller a specific source operation and attempt. Use 
 
 #### TC-FR6-01: An applying clock survives remount and reconnect
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-2, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-5 | Unit | [DEV] VMaaS UI | critical | automated |
 
 **Steps:** Start applying at 10:00:00, render the VM list at fake time 10:02:00, remount and refetch the same record on reconnect, then advance one second.
 
@@ -479,9 +526,13 @@ Times are UTC. Feed the controller a specific source operation and attempt. Use 
 
 #### TC-FR6-02: Each retry uses a fresh applying interval
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-2, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-5 | Unit | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-5 | Component integration | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-5 | Contract | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-5 | Unit | [DEV] VMaaS UI | critical | automated |
 
 **Steps:** Start attempt 1 at 10:00:00. Observe retry scheduled at 10:00:30, then a queued attempt 2, then running attempt 2 with Started=10:03:00. Read at 10:03:20. Repeat without a client read between attempt 1 running and attempt 2 running.
 
@@ -489,9 +540,17 @@ Times are UTC. Feed the controller a specific source operation and attempt. Use 
 
 #### TC-FR6-03: Delayed feedback preserves terminal source times (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-2, IC-4, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-4, IC-5 | Unit | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-4, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-4, IC-5 | Component integration | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-4, IC-5 | Contract | [DEV] VMaaS | critical | automated |
+| IC-1, IC-2, IC-4, IC-5 | Unit | [DEV] Fulfillment | critical | automated |
+| IC-1, IC-2, IC-4, IC-5 | Unit | [DEV] VMaaS UI | critical | automated |
+| IC-1, IC-2, IC-4, IC-5 | E2E | [QE] VMaaS | critical | automated |
+
+**Coverage split:** QE checks the successful resize result and its time on the deployed stack. DEV checks delayed and repeated reports, final failures, and the fallback when the provider supplies no finish time.
 
 **Steps:** Cause `{outcome}` at source time `2026-12-03T10:03:00Z`. Hold feedback until 10:10:00. Repeat the unchanged observation, then read public status, the VM list, and describe at 10:20:00.
 
@@ -505,9 +564,9 @@ Times are UTC. Feed the controller a specific source operation and attempt. Use 
 
 #### TC-FR6-04: Controller recovery preserves the applying start
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-5 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-5 | Envtest | [DEV] VMaaS | high | automated |
 
 **Steps:** Save a valid applying observation for the current compute attempt. Recreate the controller and engine against the same Kubernetes API/etcd. Process the same attempt and read the resulting status.
 
@@ -515,9 +574,11 @@ Times are UTC. Feed the controller a specific source operation and attempt. Use 
 
 #### TC-FR6-05: Missing provider timing never starts a client-local clock
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-2 | medium | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2 | Unit | [DEV] VMaaS | medium | automated |
+| IC-1, IC-2 | Envtest | [DEV] VMaaS | medium | automated |
+| IC-1, IC-2 | Unit | [DEV] VMaaS UI | medium | automated |
 
 **Steps:** Feed a known running observation with an absent or invalid Started value. Render and remount the VM list while advancing fake time.
 
@@ -525,9 +586,10 @@ Times are UTC. Feed the controller a specific source operation and attempt. Use 
 
 #### TC-FR6-06: Controlled records keep independent applying timers
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1, IC-2, IC-5 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
+| IC-1, IC-2, IC-5 | Unit | [DEV] VMaaS UI | critical | automated |
 
 **Preconditions:** Supply current resize record A, External IP attach record B, and a fake clock; do not launch real changes for this case.
 
