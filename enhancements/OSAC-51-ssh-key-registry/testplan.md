@@ -974,7 +974,7 @@ product decision.
 
 ## Console test cases — OSAC-8562
 
-These cases add the console workflows in [OSAC-8562](https://redhat.atlassian.net/browse/OSAC-8562): a Tenant User manages named public keys and selects a saved key when creating a VM. Bare-metal UI is outside this feature's scope. The [UI design](ui-design.md#test-plan) also identifies unit tests; those do not replace the deployed browser journeys below.
+These cases add the console workflows in [OSAC-8562](https://redhat.atlassian.net/browse/OSAC-8562): a Tenant User manages named public keys and selects a saved key when creating a VM. Key selection in the BareMetalInstance wizard is outside this plan. The [UI design](ui-design.md#test-plan) also identifies unit tests; those do not replace the deployed browser journeys below.
 
 **Shared prerequisites:** Use an authorized disposable deployment with a trusted
 UI/OIDC certificate, a non-admin Tenant User in tenant A, and permission to
@@ -1095,7 +1095,7 @@ then log in again as the non-admin user. Use a distinct VM name in B.
 | Step | Action | Expected result |
 |---|---|---|
 | 1 | Launch the VM wizard as that user and choose project B. Open **SSH public key**. Capture the successful browser `osac.public.v1.Secrets/List` response in memory; inspect its items for the A and C fixtures without logging the response or fixture values. | The key in A is offered even though the VM is in B; C's key is not offered and its ID, name, and public key are absent from the response. If A is missing because of the current project filter, record the case as blocked by OSAC-6931, not passed. |
-| 2 | After the filter fix, select A's key, review and create the VM, then wait for Running. Read the VM as the tenant user with `osac --project "$PROJECT_B" get computeinstance "$VM" -o yaml`. | The review shows the chosen name and the persisted reference contains A's recorded Secret ID, name, and project; the VM belongs to B. |
+| 2 | After the filter fix, select A's key, review and create the VM, then wait for Running. Read the VM as the tenant user with `osac --project "$PROJECT_B" get computeinstance "$VM" -o yaml`, substituting the chosen VM name. | The review shows the chosen name and the persisted reference contains A's recorded Secret ID, name, and project; the VM belongs to B. |
 | 3 | Repeat with a key in the default project and a VM in A. | The default-project key is offered and the persisted reference identifies that key with an empty key project. |
 
 ### TC-UI-06 — Keep another tenant's key out of the console
