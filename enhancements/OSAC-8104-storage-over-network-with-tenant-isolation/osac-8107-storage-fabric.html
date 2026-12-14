@@ -112,7 +112,7 @@
 <body>
 <main>
   <header>
-    <p class="kicker">OSAC-8107 · Connectivity &amp; Fabric · VAST / Netris example</p>
+    <p class="kicker">OSAC-8107 · Connectivity &amp; Fabric · Netris example</p>
     <h1>Tenant-isolated storage on a two-leaf fabric</h1>
     <p class="subtle">One fabric gateway, two leaves, a bare-metal CaaS cluster, a separate bare-metal server,
       and one VM on the OSAC-managed OpenShift hub. Tenant A and Tenant B reuse the same workload CIDR.
@@ -147,7 +147,7 @@
           <title id="fabric-title">Physical wiring of the OSAC storage fabric</title>
           <desc id="fabric-desc">One edge gateway connects to leaf-1 and leaf-2, which have a routed
             inter-leaf link. The OSAC OpenShift hub and CaaS worker bm-a1 connect to leaf-1. CaaS worker
-            bm-a2, Tenant B's standalone server, and the VAST management and data ports connect to leaf-2.
+            bm-a2, Tenant B's standalone server, and the storage array's management and data ports connect to leaf-2.
             The hub hosts VM A and uses separate logical paths for guest traffic, host disk I/O and management.
             Tenant A and B have identical workload CIDRs but separate fabric routing tables.</desc>
 
@@ -294,7 +294,7 @@
               <text x="1360" y="437" text-anchor="middle" class="socket-label">CNode 2</text>
               <text x="1095" y="750" class="small">CNode data trunks · no workload DHCP</text>
             </g>
-            <text x="1095" y="475" class="title">VAST storage array</text>
+            <text x="1095" y="475" class="title">Storage array</text>
             <text x="1095" y="495" class="small">One array · separate management and data ports</text>
             <g id="vms-endpoint" data-flows="mgmt">
               <rect x="1095" y="511" width="305" height="47" rx="6" class="mgmt-box"/>
@@ -326,7 +326,7 @@
   </section>
 
   <footer class="subtle">
-    Adapted from the original VAST/Netris wiring sketch (internal working document).
+    Adapted from an internal wiring sketch.
     The major change is the worker disk path: it no longer uses a shared management-to-storage route.
     Scope: <a href="https://redhat.atlassian.net/browse/OSAC-8107">OSAC-8107</a> /
     <a href="https://github.com/osac-project/enhancement-proposals/pull/592">OSAC-8104 requirements</a>.

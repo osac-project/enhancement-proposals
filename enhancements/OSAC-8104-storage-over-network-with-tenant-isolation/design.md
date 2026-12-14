@@ -33,11 +33,9 @@ tenant SecurityGroups. Because tenant CIDRs may overlap, both directions are key
 VirtualNetwork's routing domain, never on the client address. A tenant may have several endpoint
 sets from one or more backends; each `StorageAccess` covers only its own set.
 
-Two interactive diagrams accompany this design: the
-[backend-agnostic view](osac-8107-storage-networking.html) uses only OSAC concepts, and the
-[VAST/Netris worked example](osac-8107-storage-fabric.html) shows one concrete fabric. Both offer
-the same views: All links, BMaaS, CaaS, VMaaS, Management API. They show who opens each connection
-and where isolation is enforced; they do not select a mechanism.
+One interactive diagram, the [Netris worked example](osac-8107-storage-fabric.html), shows one
+concrete fabric with the views All links, BMaaS, CaaS, VMaaS and Management API. It shows who
+opens each connection and where isolation is enforced, and it selects no mechanism.
 
 ### Definitions
 
@@ -56,11 +54,12 @@ and where isolation is enforced; they do not select a mechanism.
   the tenant's behalf. The worker's CSI node plugin opens the data connection through the worker's
   tenant VirtualNetwork; a pod mounting an existing NFS share directly needs no management call.
   CSP-managed native CSI and OSAC CSI both start at the worker. [Locked: D4, D9]
-- **VMaaS.** A guest NFS mount uses the VM's existing vNIC and VirtualNetwork. VMaaS creates the
-  disk's DataVolume, and the deployment uses native CSI or OSAC CSI; in both, the shared worker's
-  initiator opens the connection and KubeVirt presents a virtual disk. That session runs in the
-  attachment's storage context, so it reaches only the requesting tenant's endpoints even when
-  another tenant's VM shares the worker. [Locked: D1, D4]
+- **VMaaS, guest filesystem.** A guest NFS mount uses the VM's existing vNIC and VirtualNetwork,
+  in the tenant's routing domain. [Locked: D1, D4]
+- **VMaaS, virtual disk.** VMaaS creates the disk's DataVolume; with native CSI or OSAC CSI, the
+  shared worker's initiator opens the connection and KubeVirt presents a virtual disk. That
+  session runs in the attachment's storage context, so it reaches only the requesting tenant's
+  endpoints even when another tenant's VM shares the worker. [Locked: D1, D4]
 - **Management API.** Authorized OSAC automation and storage controllers reach the API over a
   provider-only network and act within the requesting tenant's scope. A shared management endpoint
   is allowed; tenant reachability is not. [Locked: D4, D9]
@@ -70,16 +69,16 @@ and where isolation is enforced; they do not select a mechanism.
 - **Cloud Infrastructure Admin** reserves the storage address space in provider IPAM, lists it in
   `global.networking.excludedIpv4Cidrs`, and provides management reachability only to authorized
   provider components.
-- **Cloud Provider Admin** registers the storage backend and tiers through the existing workflow.
-- **OSAC Storage team** prepares the endpoints and supplies each tenant/backend association, the
-  allowed endpoint set, and an identity stable across retries and cleanup.
+- **Cloud Provider Admin** registers the storage backend and tiers through the existing workflow
+  and prepares each tenant's endpoints on it; that array-side work is outside this feature.
+- **OSAC Storage team** supplies each tenant/backend association, the allowed endpoint set, and an
+  identity stable across retries and cleanup, preparing no endpoints itself.
 - **OSAC Networking team** owns the network handoff and the `StorageAccess` contract; its
   controller automates provisioning, readiness, and revocation through the Fabric Manager.
 - **Tenant Admin** uses ordinary VirtualNetworks and Subnets and configures no storage routes.
 
-OSAC reports storage-network readiness separately from storage setup, and only operations that need
-the affected path wait. Deletion revokes access without disturbing other consumers, and cleanup
-finishes before addresses or segments are reused.
+Storage-network readiness is reported separately from storage setup, and only affected operations
+wait. Deletion revokes access without disturbing others; cleanup precedes segment and address reuse.
 
 ### Guard Rails
 
@@ -100,6 +99,38 @@ finishes before addresses or segments are reused.
 | IC-3 · `excludedIpv4Cidrs` validation for `StorageAccess` creates | Changed; an endpoint CIDR outside every configured range is `INVALID_ARGUMENT`. | Operator-controlled installation setting. |
 | IC-4 · Tenant `StorageNetworkReady` condition and storage-dependent create gate | Added, distinct from `StorageReady`; a ComputeInstance whose disk uses an affected tier and a `Volume` create fail `FAILED_PRECONDITION` while that set is not ready, so a CaaS PVC stays Pending. | Same readers as existing storage readiness; no new tenant-wide view. |
 | IC-5 · Data-session binding for managed disks | Changed; networking provides the tenant storage context and the active CSI node path uses it for the actual session. | Internal; `osac.backend`/`osac.protocol` routing unchanged. |
+
+```yaml
+# Illustrative StorageAccess (IC-2): one per tenant VirtualNetwork and
+# assigned endpoint set. Spec is immutable; changing the set is delete
+# and recreate.
+apiVersion: osac.openshift.io/v1alpha1
+kind: StorageAccess
+metadata:
+  name: tenant-a-vnet-prod-vast-set-1
+  annotations:
+    osac.openshift.io/tenant: tenant-a
+spec:
+  # VirtualNetwork API ID; revoking access never replaces it, its
+  # Subnets, or a workload NIC.
+  virtualNetwork: vn-2f7c9a
+  # Identity and endpoints come from the Storage assignment (IC-1);
+  # CIDRs are canonical and inside excludedIpv4Cidrs (IC-3).
+  endpointSet:
+    backend: vast
+    id: tenant-a-vast-set-1
+    endpoints:
+      - cidr: 10.24.8.0/24
+        ports:
+          - protocol: tcp
+            port: 2049
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: Ready
+      message: Reachability established for the assigned endpoint set
+```
 
 ## Observability
 
@@ -126,10 +157,10 @@ workload. [Locked: D7]
 
 ## Upgrade and Compatibility
 
-This adds one networking resource and one manager capability; no existing field changes meaning.
-Deployments with provider networking enabled must upgrade the Fabric Manager to one declaring
-`storageIsolation` before creating storage-dependent workloads; without it those creates fail
-`FAILED_PRECONDITION`. Other workloads are unaffected, and there is no phase-1 migration. [Locked: D8]
+This adds one networking resource; no existing field changes meaning. Provider-networking
+deployments must upgrade to a Fabric Manager declaring the new `storageIsolation` capability
+([Implementation](#implementation)), or storage-dependent creates fail `FAILED_PRECONDITION`.
+Other workloads are unaffected, and there is no phase-1 migration. [Locked: D8]
 
 ## Deployment
 
@@ -177,8 +208,9 @@ readiness gating. [PRD: R1, R2, R4, R5] Cases are in [testplan.md](testplan.md).
 
 ## Alternatives
 
-- **Phase-1 NAT path.** Needs no new API, but every tenant shares one NAT address per
-  VirtualNetwork, so it cannot isolate tenants. Rejected. [PRD: R2]
+- **Phase-1 NAT path.** No new API, but a shared NAT address per VirtualNetwork cannot isolate
+  tenants at the network level; software NAT caps throughput and flows (64k per address, 424 NFS
+  from privileged ports), and forbids jumbo frames, RDMA and pre-4.1 NFS. Rejected. [PRD: R2]
 - **Peer tenant VirtualNetworks to a shared storage VPC.** Overlapping CIDRs would merge into one
   reachable set. Rejected.
 - **Per-tenant second NIC or storage VLAN.** BMaaS multi-NIC is out of scope and VMs would need a
@@ -216,7 +248,9 @@ bundle proves a per-tenant data address exists; no committed multi-vendor contra
 
 ## Provenance
 
-Authored: revise @ design 0.14.0 - 70405a6, workspace main @ 0f8cf13cd
-Phases: draft, revise
+Authored: draft @ design 0.14.0 - 70405a6, workspace main @ 0f8cf13cd
+Final: revise @ design 0.14.0 - 70405a6, workspace main @ b582e7f57
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.14.0","ai_workflows":"70405a6","source_repo":"0f8cf13cd","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":150,"main_ref":"main","phases":["draft","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+> Context changed between draft and revise.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.14.0","ai_workflows":"70405a6","source_repo":"b582e7f57","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":172,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
