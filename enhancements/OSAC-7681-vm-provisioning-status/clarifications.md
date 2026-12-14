@@ -2,7 +2,7 @@
 
 ## Status
 
-- Rounds completed: 2
+- Rounds completed: 3
 - Open gaps: 0
 - Exit criteria met: Yes
 
@@ -100,6 +100,26 @@ Automatic retries remain part of the current provisioning operation. Keep the la
 
 ---
 
+## Round 3 — Timing of provisioning progress
+
+### R3.Q1: Step and retry timestamps
+
+The Jira Definition of Done asks for when work started, when details last changed, and elapsed time for active work. Should the PRD require a timestamp for every step, identify when a retry moves from scheduled to running, or leave the timing detail open for design?
+
+#### Answer
+
+Track when each step starts. The UI may calculate elapsed time from that timestamp; UX/design decides whether and how to display it. For retries, show when the latest failure was observed; do not require a separate timestamp for the transition from scheduled to running.
+
+#### Impact
+
+The PRD specifies the user-visible timing facts without prescribing how the API or backend stores or supplies them. Design will determine how to provide the per-step start time and latest failure observation time. Whether elapsed time is displayed and how it is presented are left to UX/design; a distinct retry-start time is not required by the PRD.
+
+#### Decision (D6)
+
+Show when each provisioning step began and, during a scheduled or active retry, when the latest failure was observed. The UI may calculate elapsed time from the step start; UX/design decides whether and how to display it. Do not require a separate timestamp for the retry's transition from scheduled to running. Replace the shown failure time if a later attempt fails.
+
+---
+
 ## Remaining Gaps
 
-None for the PRD. UX/design must confirm observable progress milestones and decide refresh behavior.
+None for the PRD. UX/design must confirm observable progress milestones, decide refresh behavior, and determine how to provide the timing data.

@@ -42,7 +42,7 @@ Today, VMaaS users can see an overall VM state, but it does not show which provi
 
 - As a Tenant User, I want a safe, plain-language explanation when provisioning fails, with a useful next step when one is known, so I can decide how to proceed without inspecting provider diagnostics. The status uses an OSAC-approved reason code. It names a specific cause only when evidence confirms that cause and it is safe to disclose; otherwise it identifies only the confirmed step or the overall provisioning failure. During a scheduled or active retry, the latest failure remains visible alongside the retry status. The API, CLI, and VM Details agree on the approved failure reason and plain-language message. Sensitive values and raw provider details are not shown.
 
-- As a Tenant User, I want to see when provisioning started, when its details last changed, and how long active work has been running, so I can judge whether it is still progressing. Missing timing or progress information is not invented.
+- As a Tenant User, I want to see when each provisioning step began and, during a scheduled or active retry, when the latest failure was observed, so I can judge how long the step has been underway and how recently a failure was reported. If a later attempt fails, show the observation time for that failure instead. The UI may calculate elapsed time from the step start; UX/design decides whether and how to display it. Missing timing or progress information is not invented. [Clarify: R3.Q1]
 
 - As a Tenant User, I want the latest final provisioning result to remain available while the VM exists until a separate provisioning operation starts, so I can review what happened later. An automatic retry does not clear the previous failure; when the retry succeeds, show the successful result only and no longer show the earlier failure. [Clarify: R1.Q4, R2.Q1]
 
@@ -55,6 +55,7 @@ Today, VMaaS users can see an overall VM state, but it does not show which provi
 
 ## Provenance
 
-Authored: draft @ prd 0.13.0 - 88d2544, workspace OSAC-7681-vm-provisioning-status @ 1585ed92c
+Authored: revise @ prd 0.13.0 - 88d2544, workspace OSAC-7681-vm-provisioning-status @ 1585ed92c
+Phases: draft, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"1585ed92c","source_repo_branch":"OSAC-7681-vm-provisioning-status","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"1585ed92c","source_repo_branch":"OSAC-7681-vm-provisioning-status","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
