@@ -33,12 +33,11 @@ tenant SecurityGroups. Because tenant CIDRs may overlap, both directions are key
 VirtualNetwork's routing domain, never on the client address. A tenant may have several endpoint
 sets from one or more backends; each `StorageAccess` covers only its own set.
 
-![Backend-agnostic view: provider-only management and the three tenant storage paths](osac-8107-storage-networking.png)
-
-![VAST/Netris worked example on one fabric](osac-8107-storage-fabric.png)
-
-Both diagrams show who opens each connection and where isolation is enforced. Interactive versions:
-[networking](osac-8107-storage-networking.html) and [fabric](osac-8107-storage-fabric.html).
+Two interactive diagrams accompany this design: the
+[backend-agnostic view](osac-8107-storage-networking.html) uses only OSAC concepts, and the
+[VAST/Netris worked example](osac-8107-storage-fabric.html) shows one concrete fabric. Both offer
+the same views: All links, BMaaS, CaaS, VMaaS, Management API. They show who opens each connection
+and where isolation is enforced; they do not select a mechanism.
 
 ### Definitions
 
@@ -217,9 +216,7 @@ bundle proves a per-tenant data address exists; no committed multi-vendor contra
 
 ## Provenance
 
-Authored: draft @ design 0.14.0 - 70405a6, workspace main @ 0f8cf13cd
-Final: revise @ design 0.14.0 - 70405a6, workspace main @ b582e7f57
+Authored: revise @ design 0.14.0 - 70405a6, workspace main @ 0f8cf13cd
+Phases: draft, revise
 
-> Context changed between draft and revise.
-
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.14.0","ai_workflows":"70405a6","source_repo":"b582e7f57","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":172,"main_ref":"main","phases":["draft","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.14.0","ai_workflows":"70405a6","source_repo":"0f8cf13cd","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":150,"main_ref":"main","phases":["draft","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
