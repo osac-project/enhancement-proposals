@@ -45,8 +45,8 @@ API against that review before implementing the VMaaS extension.
 - Capabilities share the name, `shared` tenant, and `spec.source_hub`.
   Extend API, CRD, and CLI validation to require `spec.secret` for VMaaS or
   MaaS Hub. It references a typed kubeconfig Secret in the provider `system`
-  scope. VMaaS and MaaS Hub on one record read the same source Secret.
-  A MaaS spoke observes ACM through its selected MaaS Hub's credential.
+  scope. A MaaS spoke uses its selected MaaS Hub's approved credential
+  for Advanced Cluster Management (ACM) observation.
   Cancellation clears `spec.secret` from a combined spoke record and retains
   it on a combined Hub record. Rotate the Secret data in place.
 - `global.services.vmaas.enabled` and `global.services.maas.enabled` each
@@ -64,23 +64,32 @@ API against that review before implementing the VMaaS extension.
    that Hub's configured namespace. Use the service object ID as the
    stable key and annotate tenant and owner. The CR spec carries the
    OSAC Secret ID resolved from `spec.secret`.
-2. The Hub operator uses its private `Secrets.Get` client to fetch
-   the referenced kubeconfig on initial reconciliation, at startup,
-   and every five minutes. Verify each new credential in memory over
-   HTTPS with certificate validation. Accept embedded credentials and
-   trust data and reject exec and auth-provider plugins and file
-   references. Check the `kube-system` namespace UID, discover KubeVirt
-   and CDI, and check required permissions for VM/VMI, console,
-   namespace and storage operations. A dedicated target with provider
-   networking enabled reports `PrerequisitesMissing`.
-3. Sync the candidate's watches and re-read the source Secret. Retry if
-   the source revision changed. The operator atomically saves the kubeconfig,
-   source revision, cluster UID, and verification time in a named Kubernetes
-   Secret in the WorkloadCluster CR's namespace. Set the CR owner reference
-   and tenant annotation. Remove the Secret if VMaaS is removed from a
-   combined record. Failed validation or watch sync preserves the approved
-   revision. Use `resourceVersion` for updates and re-read the Secret if
-   the write outcome is uncertain.
+2. One credential reconciler on the selected OSAC Hub reads the candidate
+   via private `Secrets.Get` on initial reconciliation and every five
+   minutes. Verify it over HTTPS with certificate validation. Accept embedded
+   credentials and trust data. Reject exec and auth-provider plugins and
+   file references. Run the checks for each enabled type declared on the
+   registration that uses this credential.
+
+   - **VMaaS.** Check the `kube-system` namespace UID, discover KubeVirt and
+     CDI, and verify permissions for VM/VMI, console, namespace and storage
+     operations. Sync the VM watches. A dedicated target with provider
+     networking enabled reports `PrerequisitesMissing`.
+   - **MaaS Hub.** Verify ACM `ManagedCluster` get, list and watch access,
+     plus patch access for label reconciliation where used. Open and sync
+     the watch. Hold candidate events until approval. Refresh the spoke
+     snapshot before reporting the replacement watch available.
+
+3. Promote a candidate only after every applicable check passes. Re-read
+   the source revision and applicable types before promotion. Retry on a
+   change. Atomically save the kubeconfig and source revision in one named
+   Kubernetes Secret in the WorkloadCluster CR's namespace. Include the
+   VMaaS cluster UID and verification time when applicable. Set the CR owner
+   reference and tenant annotation. Use `resourceVersion` for updates and
+   re-read after an uncertain write. Both services switch after the save.
+   A failed check preserves the approved revision and healthy watches.
+   On VMaaS cancellation, keep the Secret for a remaining MaaS Hub and
+   remove it for a remaining spoke-only record.
 4. On first activation, the Hub saves the credential before committing the
    pinned UID through Fulfillment feedback. Fulfillment commits only while
    the registration declares VMaaS and remains eligible for activation.
@@ -93,30 +102,28 @@ API against that review before implementing the VMaaS extension.
    The Hub records the committed UID in CR status before enabling VM operations.
    If a restart interrupts this handoff, read the registration to recover the
    committed UID. Validate the current candidate for an uncommitted registration.
-5. On startup, revalidate the saved credential against the pinned UID and sync
-   its watches to restore service. If the saved credential is missing or unusable,
-   verify the current Fulfillment candidate. Require each candidate to match
-   the pinned UID after first activation.
-   Refresh the saved verification time after a successful active check.
+5. At startup or re-enable, restore each type from the Hub Secret after
+   its checks and watch sync pass. Require the pinned UID for VMaaS after
+   activation. If the saved credential is missing or unusable for a type,
+   keep that type unavailable and try the current Fulfillment candidate
+   through shared approval. A failed source read preserves healthy watches.
+   Refresh the VMaaS verification time after a successful active VMaaS check.
 6. The operator owns the CR's `VMaaSAvailable` and
    `VMaaSCredentialsReady` conditions. `VMaaSAvailable` describes the
    active target and becomes true after first activation and watch sync.
-   `VMaaSCredentialsReady` reports the fetched revision's result. A
-   failed initial verification also sets `VMaaSAvailable=False`. Use corrective
+   `VMaaSCredentialsReady` reports the shared approval result, including
+   a failed MaaS check on a combined registration. A failed initial
+   verification also sets `VMaaSAvailable=False`. Use corrective
    reasons such as `InvalidKubeconfig`, `ClusterUnreachable`,
    `InsufficientAccess`, `ClusterIdentityMismatch`, and
    `TargetConnectionUnavailable`. If fetching the source fails, report
    `CredentialUnavailable` and keep checking the saved credential.
    A failed active check withdraws the target and retains the pinned UID.
 
-On a combined Hub record, the source kubeconfig must grant access for both
-services. On rotation, MaaS reports availability after its replacement ACM
-watch opens and the observer refreshes its spoke snapshot. VMaaS
-keeps its approved credential until the VMaaS checks pass.
-
 MaaS owns `Available`, `Unreachable`, `CapabilityMissing`, and spoke
-`LabelsReconciled`. VMaaS readers use `VMaaSAvailable` and
-`VMaaSCredentialsReady`. Both controllers merge by condition type in the Hub
+`LabelsReconciled`. MaaS availability describes the approved watch.
+Report rejected candidates with a sanitized failed check in operator logs.
+Both controllers merge by condition type in the Hub
 CR. Extend the feedback controller to preserve both sets in
 `status.conditions` and carry the pinned UID and revisions in `status.vmaas`.
 Write with `metadata.version`. On conflict, re-read and discard superseded
@@ -149,7 +156,7 @@ callers receive `PermissionDenied`.
   Start the Hub manager with an empty workload provider. The operator
   uses multicluster-runtime's `Engage` hook to attach the approved client
   and watches under a fixed target key. On rotation, keep the active
-  connection until the replacement watches sync and the Secret write succeeds.
+  connection until the shared approval step succeeds.
   Ignore candidate watch events before promotion. Then switch connections
   in process, cancel the old watches, and requeue affected Hub resources.
   A sync timeout sets `VMaaSCredentialsReady=False` with
@@ -188,16 +195,17 @@ callers receive `PermissionDenied`.
 Exercise registration on an OpenShift Virtualization cluster without ACM
 and on a WorkloadCluster that also declares the MaaS Hub capability.
 Verify pre-activation cancellation, CR placement, and status feedback.
-Verify that rejected rotations preserve the approved revision across a Hub
-operator restart and that all VM consumers switch after approval.
+Verify that a candidate with VMaaS access but a rejected ACM watch leaves
+both services using the approved revision, including across Hub operator
+restart. Verify that all consumers switch after approval.
 
 ---
 
 ## Provenance
 
 Authored: draft @ design 0.15.0 - 760cf64, workspace main @ 161e425c8
-Final: revise @ design 0.17.0 - 88d2544, workspace main @ 161e425c8
+Final: respond @ design 0.17.0 - 88d2544, workspace main @ 161e425c8
 
-> Context changed between draft and revise.
+> Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
