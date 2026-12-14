@@ -3,7 +3,7 @@ title: register-an-existing-vmaas-workload-cluster-at-runtime
 authors:
   - Ygal Blum
 creation-date: 2026-11-30
-last-updated: 2026-12-02
+last-updated: 2026-12-14
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7828
 prd:
@@ -12,37 +12,43 @@ prd:
 
 # Register an existing VMaaS workload cluster at runtime
 
-For new OSAC 0.6 installations, extend the private `WorkloadClusters`
-service from OSAC-6488 with `CLUSTER_TYPE_VMAAS`. For a record declaring VMaaS,
-Fulfillment projects the service object to a `WorkloadCluster` CR on the Hub
-selected by `spec.source_hub`. That Hub's operator verifies the target and
-owns VMaaS registration status.
+For new OSAC 0.6 installations, enable runtime VMaaS registration on the
+private `WorkloadClusters` service proposed in OSAC-6488. PR #2839 already
+defines `CLUSTER_TYPE_VMAAS`, the Hub projection, and a feedback controller.
+OSAC-7828 adds VMaaS verification and activation to that path. The operator
+on the Hub selected by `spec.source_hub` owns VMaaS status.
 [PRD](https://github.com/osac-project/enhancement-proposals/pull/571) ·
-[OSAC-6488 design](https://github.com/osac-project/enhancement-proposals/blob/0703816/enhancements/OSAC-6488-import-hub-registered-clusters-for-ai-workloads/design.md)
+[OSAC-6488 implementation PR](https://github.com/osac-project/osac/pull/2839)
+
+The API names below follow the unmerged PR at `008b2a08`. The linked review
+raises configuration shape (`oneof`), reference scope and naming, provider
+tenancy (`shared` or `system`), and type and role naming. Confirm the final
+API against that review before implementing the VMaaS extension.
+[API review](https://github.com/osac-project/osac/pull/2839#pullrequestreview-6329273507)
 
 ## Registration
 
-- `spec.cluster_types` can include VMaaS, MaaS Hub, and MaaS spoke
-  capabilities on the same `WorkloadCluster`. Reserve one VMaaS slot per
-  installation for any record that declares VMaaS, including pending or
-  failed registrations. An additional Create that declares VMaaS returns
-  `AlreadyExists`, including under concurrent requests. Admins can correct
-  credentials in place or cancel VMaaS before its first activation. Delete
-  a VMaaS-only record to cancel it. To cancel VMaaS on a combined record,
-  remove only `CLUSTER_TYPE_VMAAS` from `spec.cluster_types`. The other
-  capabilities keep their registration and the admin can retry VMaaS on
-  the correct Hub.
+- `spec.cluster_types` can declare VMaaS alone or with one MaaS role. At
+  creation a MaaS spoke binds to an existing MaaS Hub with the same
+  `spec.source_hub`. A self-managed `local-cluster` uses a separate spoke
+  registration. The binding is immutable.
+- Reserve one VMaaS slot per installation, including pending or failed
+  registrations. Another VMaaS Create returns `AlreadyExists`, even under
+  concurrent requests. Before first activation, admins can delete a VMaaS-only
+  record or remove `CLUSTER_TYPE_VMAAS` from a combined record.
 - Fulfillment serializes cancellation and first activation using
   `metadata.version`. The same write that cancels VMaaS releases the slot
   and blocks activation of the canceled attempt. On a combined record,
   cancellation clears only VMaaS status. The Fulfillment controller removes
   VMaaS from the Hub CR or deletes a VMaaS-only CR. A replacement Create
   uses a new registration ID.
-- All capabilities share the registration name, `shared` tenant, and
-  `spec.source_hub`. VMaaS and MaaS Hub use the same `spec.secret` field
-  for a typed kubeconfig Secret in the provider `system` scope. On a
-  combined record, both read candidates from that Secret. Rotate its
-  kubeconfig data and keep the reference immutable.
+- Capabilities share the name, `shared` tenant, and `spec.source_hub`.
+  Extend API, CRD, and CLI validation to require `spec.secret` for VMaaS or
+  MaaS Hub. It references a typed kubeconfig Secret in the provider `system`
+  scope. VMaaS and MaaS Hub on one record read the same source Secret.
+  A MaaS spoke observes ACM through its selected MaaS Hub's credential.
+  Cancellation clears `spec.secret` from a combined spoke record and retains
+  it on a combined Hub record. Rotate the Secret data in place.
 - `global.services.vmaas.enabled` and `global.services.maas.enabled` each
   control their own capabilities. Create requires all requested capabilities
   to be enabled. On an existing record, a capability-specific Update
@@ -103,21 +109,21 @@ owns VMaaS registration status.
    `CredentialUnavailable` and keep checking the saved credential.
    A failed active check withdraws the target and retains the pinned UID.
 
-On a combined record, MaaS Hub observation rechecks the same source Secret
-through the OSAC-6488 rotation flow and reconnects its watch in place.
-A shared kubeconfig must grant the access required for both capabilities.
+On a combined Hub record, the source kubeconfig must grant access for both
+services. On rotation, MaaS reports availability after its replacement ACM
+watch opens and the observer refreshes its spoke snapshot. VMaaS
+keeps its approved credential until the VMaaS checks pass.
 
-The Hub feedback controller merges `VMaaSAvailable` and
-`VMaaSCredentialsReady` into the service object's `status.conditions`
-array. MaaS owns `HubReachable` and `Available` in the same array. Both
-writers merge by condition type using `metadata.version`. On conflict,
-re-read the object and discard superseded observations. The service
-accepts VMaaS feedback from the selected Hub's controller identity while
-the record declares VMaaS and has no deletion timestamp.
-`status.vmaas` carries the pinned UID and credential revisions. Get and
-List return the shared conditions with their observation times.
-`VMaaSAvailable` starts at `Unknown`.
-The Hub keeps verifying the active target while feedback is interrupted.
+MaaS owns `Available`, `Unreachable`, `CapabilityMissing`, and spoke
+`LabelsReconciled`. VMaaS readers use `VMaaSAvailable` and
+`VMaaSCredentialsReady`. Both controllers merge by condition type in the Hub
+CR. Extend the feedback controller to preserve both sets in
+`status.conditions` and carry the pinned UID and revisions in `status.vmaas`.
+Write with `metadata.version`. On conflict, re-read and discard superseded
+observations. Accept VMaaS feedback from the selected Hub's controller
+identity while the record declares VMaaS and has no deletion timestamp.
+Get and List return condition observation times. `VMaaSAvailable` starts at
+`Unknown`. The Hub keeps verifying the target during a feedback interruption.
 Runtime consumers use the Hub state.
 [OSAC control loops](https://github.com/osac-project/osac/blob/161e425c8/docs/ARCHITECTURE.md#data-flow)
 
@@ -130,9 +136,9 @@ callers receive `PermissionDenied`.
 
 | Interface | VMaaS behavior |
 |---|---|
-| IC-1 · Create, Get, List | To declare VMaaS, add `CLUSTER_TYPE_VMAAS` to `spec.cluster_types` and set `spec.source_hub` and `spec.secret`. Get and List return the shared Secret reference, pinned UID under `status.vmaas`, and both services' condition entries under `status.conditions`. |
-| IC-2 · Credential rotation, Update, Delete | Use private `Secrets.Update` to replace `data.kubeconfig` in the same Secret. Use the Secret's current `metadata.version` with locking. A stale write returns `Aborted`. The Hub reports the result of its asynchronous check through `VMaaSCredentialsReady`. The only permitted change to `spec.cluster_types` is the pre-activation removal described in Registration. Edits to the Secret reference, name, source Hub, or pinned UID return `InvalidArgument`. Delete is allowed only for a VMaaS-only record before its first activation. Other Delete requests return `PermissionDenied`. |
-| IC-3 · CLI and admin UI | Extend the private-mode WorkloadCluster CLI and admin Workload Clusters view with the VMaaS type, pre-activation cancellation, shared credential entry and rotation, and status per capability. Store credentials through the provider Secret API. Service identities read credential payloads. The UI, registration responses, and logs use the Secret reference and sanitized messages. |
+| IC-1 · Create, Get, List | To declare VMaaS, add `CLUSTER_TYPE_VMAAS` to `spec.cluster_types` and set `spec.source_hub` and `spec.secret`. Get and List return the Secret reference, pinned UID under `status.vmaas`, and conditions for the declared capabilities under `status.conditions`. |
+| IC-2 · Credential rotation, Update, Delete | Use private `Secrets.Update` to replace `data.kubeconfig` in the same Secret. Lock on the current `metadata.version`. A stale write returns `Aborted`. Watch `VMaaSCredentialsReady` for the result. Update permits the pre-activation cancellation in Registration. Other edits to types, Secret reference, name, source Hub, or pinned UID return `InvalidArgument`. Delete permits pre-activation cancellation for VMaaS-only records. Other Delete requests return `PermissionDenied`. |
+| IC-3 · CLI and admin UI | Extend private `create workloadcluster` to accept `--secret` with `--types vmaas`. Add VMaaS status to `describe workloadcluster`. Support pre-activation cancellation and rotation in the CLI and admin Workload Clusters view. Store credentials through the provider Secret API. Service identities read payloads. The UI, registration responses, and logs use references and sanitized messages. |
 
 ## VM operations and installation
 
@@ -189,7 +195,9 @@ operator restart and that all VM consumers switch after approval.
 
 ## Provenance
 
-Authored: respond @ design 0.15.0 - 760cf64, workspace main @ 161e425c8
-Phases: draft, revise, revise, revise, revise, revise, revise, revise, revise, revise, revise, respond, respond, respond
+Authored: draft @ design 0.15.0 - 760cf64, workspace main @ 161e425c8
+Final: revise @ design 0.17.0 - 88d2544, workspace main @ 161e425c8
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.15.0","ai_workflows":"760cf64","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+> Context changed between draft and revise.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
