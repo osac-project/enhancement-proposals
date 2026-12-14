@@ -91,7 +91,7 @@
 | Tenant User | `PERMISSION_DENIED`; no adoption request ID or CI. |
 | Cloud Provider Admin with the built-in `cloud-provider-admin` role and no separate tenant or project assignment | Create returns an adoption request ID. The request reaches operator inspection. |
 
-Denied Create requests disclose no source or destination details and do not reach inspection. Get returns status only to the requester with the built-in role. Other callers receive no request details. Neither operation is available on public gRPC or REST.
+Denied Create requests disclose no source or destination details and do not reach inspection. Get returns status to the requester and any other caller with the built-in `cloud-provider-admin` role. Callers without that role receive no request details, even if they submitted the request. Neither operation is available on public gRPC or REST.
 
 #### TC-AUTH-02: Operator reads and writes without requester OpenShift access (parameterized)
 
@@ -198,7 +198,7 @@ Denied Create requests disclose no source or destination details and do not reac
 
 1. Record VM UID, VMI ownership if running, boot disk and network identities, and the original effective and configured size. Select a supported different type and submit the request.
 2. Let the required stop (if any) and size change take effect. Apply `{handoff outcome}`, then read operation status, VM/VMI and public ComputeInstances.
-3. After successful handoff of the stopped VM, start it through OSAC. Once the new IP is known, probe the same guest service from an allowed source and a denied source. Repeat after `NetworkReady=True`.
+3. After handoff, start the VM through OSAC. As soon as the VMI reports its IP, probe the guest from an allowed source and a denied source. Repeat after `NetworkReady=True`.
 
 ##### Expected Results
 
@@ -206,7 +206,7 @@ Denied Create requests disclose no source or destination details and do not reac
 |---|---|
 | Allow verified restart and commit | The owned VMI runs at the selected size before commit. One ComputeInstance reports the selected type. VM UID and boot disk are unchanged; the original VM is connected to the target OSAC network. No AAP VM provisioning job runs. |
 | Fail before commit after the size patch but before restart, with safe recovery still possible | OSAC restores original sizing, network configuration and power on the original VM. The boot disk is unchanged. No public ComputeInstance or provisioning job. Claim releases only after verified cleanup. |
-| Source was already stopped; network policy is prepared | The original VM stays stopped with the selected size and network settings. The handed-off ComputeInstance points to that VM and Volume and reports `NetworkReady=False`. No VMI starts and no compute usage is emitted. On first start, the VM reports its new IP and reaches `NetworkReady=True`. Denied traffic does not reach the guest during or after setup. Allowed traffic reaches the guest once the network is ready. |
+| Source was already stopped; network policy is prepared | The original VM stays stopped with the selected size and network settings. The handed-off ComputeInstance points to that VM and Volume and reports `NetworkReady=False`. No VMI starts and no compute usage is emitted. On first start, the VM reports its new IP and reaches `NetworkReady=True`. Denied probes do not reach the guest once probing starts. Allowed probes reach the guest once the network is ready. If no probe ran before `NetworkReady=True`, record post-readiness coverage only. |
 | Source was already stopped; network policy could not be prepared | Report why adoption cannot proceed. Do not start the VM or publish a ComputeInstance. |
 
 ### COMPAT: Existing disk, network and profile eligibility
@@ -290,6 +290,10 @@ Denied Create requests disclose no source or destination details and do not reac
 | Interface Change | Priority | Automation |
 |---|---|---|
 | IC-4 | critical | automated |
+
+##### Additional Preconditions
+
+- Use an OSAC-created control with the same boot `StorageTier` as the adopted VM. Record that tier’s native reclaim policy before deletion.
 
 ##### Steps
 

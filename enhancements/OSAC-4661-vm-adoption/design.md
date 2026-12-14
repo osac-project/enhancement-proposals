@@ -70,7 +70,7 @@ The Cloud Provider Admin creates a `ComputeInstanceAdoption` and checks its prog
 | ID | Interface | Change | Permissions |
 |---|---|---|---|
 | IC-1 | `ComputeInstanceAdoptions.Create` | Add private gRPC and REST support and `osac create computeinstanceadoption`. | Only callers with the built-in `cloud-provider-admin` role may submit. |
-| IC-1 | `ComputeInstanceAdoptions.Get` | Add private gRPC and REST support and `osac get computeinstanceadoption <id>`. Report progress and required changes. Report failures and recovery. Return the resulting instance ID to callers who can see it. | Only the requester may read status, and they must still have the built-in `cloud-provider-admin` role. |
+| IC-1 | `ComputeInstanceAdoptions.Get` | Add private gRPC and REST support and `osac get computeinstanceadoption <id>`. Report progress and required changes. Report failures and recovery. Return the resulting instance ID to callers who can see it. | Only callers with the built-in `cloud-provider-admin` role may read status. |
 | IC-2 | Hub `ComputeInstanceAdoption.spec` | Store fixed inputs and the decision to proceed. | Fulfillment writes. The operator reads. |
 | IC-3 | Hub `ComputeInstanceAdoption.status` | Report current findings and setup results. | The operator writes. Fulfillment reads. |
 | IC-3 | Hub `ComputeInstance` | Track handoff separately from `Ready` and user labels. | Fulfillment sets handoff. |
@@ -167,4 +167,4 @@ Final: respond @ design 0.17.0 - 88d2544, workspace slintes/OSAC-4661 @ 641925b9
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":21,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"641925b97","source_repo_branch":"slintes/OSAC-4661","commits_behind_main":21,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
