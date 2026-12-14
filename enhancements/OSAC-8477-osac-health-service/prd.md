@@ -47,8 +47,11 @@ the CaaS, VMaaS and BMaaS e2e lanes and the Enclave installs, for the last 90
 days. For the diagnosis time we take the last 15 to 20 failed or retried
 installs (CI lanes, Enclave runs, support threads) and record what failed, how
 it was found, how long that took, and whether a before-install or
-after-install check would have caught it. Targets get set once both baselines
-are attached here.
+after-install check would have caught it. The sample is the most recent
+failures, not a random one, so it shows what fails today and doesn't claim to
+represent every install. After release the same record notes whether the check
+report was used, so a drop in diagnosis time is credited to the check only for
+those installs. Targets get set once both baselines are attached here.
 
 ## In Scope
 
@@ -89,11 +92,10 @@ are attached here.
 ### Before installation
 
 - As a Cloud Infrastructure Admin, I want to check an environment against the
-  prerequisites of the services I plan to enable without installing anything,
-  so that I find and fix an unsupported OpenShift version, a missing operator
-  or CRD, or a missing Secret before I start an install.
-- As a Cloud Infrastructure Admin, I want the check to cover only the services
-  I enable, so that requirements of services I don't use don't block me.
+  prerequisites of the services I plan to enable, and only those, without
+  installing anything, so that I find and fix an unsupported OpenShift version,
+  a missing operator or CRD, or a missing Secret before I start an install, and
+  requirements of services I don't use don't block me.
 - As a Cloud Infrastructure Admin, I want the check to confirm that the
   external services OSAC will use (PostgreSQL, Kafka, Vault, the identity
   provider, and the image registry or mirror) can be reached, that their
@@ -122,7 +124,9 @@ are attached here.
     and the result names the component;
   - **degraded** otherwise: nothing required fails, but some check warns, can't
     be determined, or fails without blocking. A component that is still rolling
-    out is degraded until its rollout time runs out, then not ready.
+    out is degraded for up to 10 minutes after its rollout started (the limit
+    applies to each component on its own and the admin can change it), then not
+    ready.
 
 ### Both situations
 

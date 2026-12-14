@@ -34,8 +34,8 @@ flowchart LR
   H[Helm engine _engine.tpl] -->|reads| D
 ```
 
-The code lives in `osac-installer` as its own Go module (library `pkg/check`,
-binary `cmd/osac-install`), built as a static binary and a container image.
+The code is its own Go module in `osac-installer` (library `pkg/check`, binary
+`cmd/osac-install`), built as a static binary and a container image.
 `check --phase pre-install|post-install` takes the chart (`--chart`: an OCI
 reference, a `.tgz` or a directory), values (`-f`, `--set`, merged as Helm
 merges them), `--namespace` and `--release`. The output is a text summary,
@@ -44,16 +44,15 @@ global `-o json` flag, or `--json`, prints the report instead, and errors become
 JSON too. The catalog gets two optional fields: `phase` (default `[pre-install]`)
 and `runs` (default `[helm, cli]`). The Helm engine skips entries whose `runs`
 lacks `helm`; existing entries don't change. Shell completion uses Cobra, as the
-`osac` CLI does: fixed values for flags like `--phase` and `-o`, check ids for
-`--skip` from the `--chart` typed so far, and namespaces from the kubeconfig.
+`osac` CLI does, including check ids for `--skip` from the `--chart` typed so far.
 
 ### Definitions
 
 - The **install preflight** (OSAC-6561) runs in `helm install`; the **install
   check** runs the same catalog on demand. Both write the same report.
-- **Verdict**: `ready` (every result passes), `degraded` (no blocking result,
-  but a warning, an `unknown` or a non-blocking failure), `not-ready` (at least
-  one blocking result). Exit `0` covers `ready` and `degraded`.
+- **Verdict**: `ready` (every result passes), `degraded` (no blocking result, but
+  a warning, an `unknown` or a non-blocking failure), `not-ready` (a blocking
+  result). Exit `0` covers `ready` and `degraded`.
 
 ### Guard Rails
 
@@ -76,14 +75,22 @@ lacks `helm`; existing entries don't change. Shell completion uses Cobra, as the
 | Interface | Change | Permissions |
 |---|---|---|
 | `catalog.yaml` | Added optional `phase`, `runs`; new `kinds` below | Chart-internal |
-| Report schema, `osac.preflight.owned` | `tier` gains `external`, optional top-level `verdict`; the template is new, extracted from the preflight context | Public read, chart-internal |
+| Report schema, `osac.preflight.owned`, `.workloads` | `tier` gains `external`, optional top-level `verdict`; the templates are new (`owned` is extracted from the preflight context) | Public read, chart-internal |
 | Kubernetes API | `get`/`list` on the kinds the checks read; Job, pod and pod log access only with `--probe-from cluster` | Caller's kubeconfig |
 | `osac-install` CLI | New: `check`, `probe` (Job entrypoint), `version`, `completion`; global `-o`/`--json`, `--color` | Local user |
 
 Exit codes: `0` no blocking result, `1` at least one blocking result, `2` the
-run could not complete. New kinds are `endpoint-reachable`, `workload-ready` (a
-Deployment or StatefulSet of the release is available) and `job-complete` (chart
-hooks, AAP bootstrap). The existing `condition-true` covers certificates.
+run could not complete (interrupted, or no check could run). A single check that
+can't run is an `unknown` result, not exit `2`. New kinds are `endpoint-reachable`,
+`workload-ready` and `job-complete` (chart hooks, AAP bootstrap). The existing
+`condition-true` covers certificates.
+
+`workload-ready` passes when its Deployments or StatefulSets are available. An
+entry lists them in `names`, rendered by the chart (`osac.preflight.workloads`,
+beside `osac.preflight.owned`), and carries the `requiredFor` of the owning
+service, so only workloads of enabled services are checked. A missing or
+zero-replica workload is `fail`; one rolling out is `warn` for 10 minutes by
+default, per workload (`--rollout-grace`), then `fail`.
 
 ### `endpoint-reachable`
 
@@ -117,8 +124,9 @@ It tests the network path to an external service. It never sends credentials.
 ### Probe Job
 
 `--probe-from cluster` runs the probes in a pod, as the workloads see them. Each
-run creates one Job named with a run id, in the namespace given by
-`--probe-namespace`. It uses the `default` ServiceAccount with no token mounted
+run creates one Job named with a run id, in `--probe-namespace` (default
+`--namespace`), from `--probe-image` (default: the `osac-install` image of the
+binary's version; a disconnected site sets its mirror). It uses the `default` ServiceAccount with no token mounted
 and runs `osac-install probe`, which takes the targets as arguments and prints
 one JSON document that the CLI reads from the pod log.
 
@@ -128,37 +136,34 @@ one JSON document that the CLI reads from the pod log.
 | CLI killed or crashed | The Job stops at `activeDeadlineSeconds` (the run timeout) and is removed `ttlSecondsAfterFinished` (300 s) later |
 | Stale Jobs from earlier runs | A run deletes only labeled (`app.kubernetes.io/managed-by=osac-install`) Jobs whose `expires-at` annotation, set to creation plus deadline plus TTL, has passed. A Job of a run still going, here or elsewhere, is never touched |
 
-An orphan lasts at most the run timeout plus 300 s. The CLI needs `create`,
-`get` and `delete` on Jobs, `list` on pods and `get` on `pods/log` there.
+An orphan lasts at most the run timeout plus 300 s. The CLI needs `create`, `get`
+and `delete` on Jobs, `list` on pods and `get` on `pods/log` there.
 
 ## Observability
 
 N/A: the first step only produces a report. Metrics export is deferred (Tech
-debt); OSAC-6986 isn't blocked, because the JSON report is machine-readable.
+debt); the JSON report is machine-readable, so OSAC-6986 isn't blocked.
 
 ## Security
 
 - Reads use the caller's kubeconfig; no credentials are stored. The minimum RBAC
-  (`get`/`list` on the kinds the catalog reads, `get` on named Secrets) is in the
-  install guide, and CI checks it against the catalog.
-- Endpoint probes send no credentials, and hostnames in the report aren't secrets.
-- Tenant isolation: N/A. The tool runs for the provider.
+  is in the install guide, and CI checks it against the catalog.
+- Endpoint probes send no credentials. Tenant isolation: N/A, the tool runs for
+  the provider.
 
 ## Scale
 
-19 existing entries plus the new ones: tens of API reads and at most 8
-concurrent probes. A run takes 5 min at most; flags override the limits.
+19 existing entries plus the new ones: tens of API reads, at most 8 concurrent
+probes, 5 min per run; flags override the limits.
 
 ## Upgrade and Compatibility
 
 - Charts from 0.0.64 on carry the catalog; with an older one `check` exits `2`
-  and says why. The new catalog fields are optional and the Helm engine ships
-  with its catalog, so an engine always understands it. Without
-  `osac.preflight.owned`, checks that need it report `unknown`.
-- Only the chart's tests and the install guide parse the report today (Enclave
-  doesn't). While it is `v1alpha1`, adding optional top-level fields or enum
-  values is allowed and consumers must tolerate them; removing or renaming a
-  field needs `v1alpha2` and a release note.
+  and says why. The new catalog fields are optional, and the Helm engine ships
+  with its catalog. Without `osac.preflight.owned`, checks needing it are `unknown`.
+- Only the chart's tests and the install guide parse the report today. While it
+  is `v1alpha1`, adding optional fields or enum values is allowed and consumers
+  must tolerate them; removing or renaming a field needs `v1alpha2` and a note.
 - The binary's version follows the chart's and warns on a newer minor chart.
 
 ## Deployment
@@ -178,8 +183,8 @@ disconnected site mirrors the image only for `--probe-from cluster`.
 - **Changed:** `catalog.yaml`; `_engine.tpl` (honor `runs`, extract
   `osac.preflight.owned`); `report.schema.json` (additive); the CI workflows (a
   `GOWORK=off` unit leg); the release workflow; the install guide.
-- **BMaaS:** its catalog entries use existing kinds, and BMC virtual media access
-  (OSAC-6796) will be an `endpoint-reachable` entry, so no BMaaS kind is added.
+- **BMaaS:** no new kind; BMC virtual media access (OSAC-6796) will be an
+  `endpoint-reachable` entry.
 
 ### Failure Handling and Recovery
 
@@ -187,33 +192,29 @@ disconnected site mirrors the image only for `--probe-from cluster`.
 |---|---|---|---|
 | No cluster access or forbidden read | The affected checks are `unknown`, with the RBAC rule needed | Grant the rule, rerun | Exit `2` if nothing could be read, otherwise a report |
 | Workload still rolling out | `warn` within grace, then `fail` | Wait and rerun | `degraded`, then `not-ready` |
-| Run interrupted | A partial report is printed, exit `2` | Rerun | Results marked incomplete |
+| Run interrupted | A partial report, exit `2` | Rerun | Results marked incomplete |
 
 ### Gotchas
 
 - `when` and `requiredFor` use Helm values, so a pre-install run needs the
   admin's values file or it checks only the chart defaults.
-- Helm's `lookup` returns nothing under `helm template` while the Go engine reads
-  live, and `osac.preflight.owned` must avoid `lookup` and `required` because
-  `osac-install` renders it with no cluster.
+- `osac.preflight.owned` and `.workloads` must avoid `lookup` and `required`,
+  because `osac-install` renders them with no cluster.
 
 ## Validation Strategy
 
-Each guard rail has a scenario in `testplan.md`: engines agree (rail 2, TC-03),
-no secret value in any output (rail 4, TC-09), a failed read is `unknown` (rail
-5, TC-01), a recovering workload is `warn` (rail 6, TC-07), one owned list (rail
-7, TC-16), Probe Job cleanup (TC-08). Lane wiring (OSAC-8938) and the
-disconnected lane (OSAC-8939) are not covered until those tickets land.
+Each guard rail has a case in `testplan.md`: rail 2 TC-03, rail 4 TC-09, rail 5
+TC-01, rail 6 TC-07, rail 7 TC-16; Probe Job cleanup is TC-08. Lane wiring
+(OSAC-8938) and the disconnected lane (OSAC-8939) are not covered until those
+tickets land.
 
 ## Alternatives
 
-- **Subcommand of `osac`** (closed PR #1216): that CLI is for tenants, and an
-  admin command would need a carve-out.
-- **A second catalog in Go**, or **copying helper-derived names into Go**: both
+- **Subcommand of `osac`** (closed PR #1216): that CLI is for tenants.
+- **A second catalog in Go**, or **helper-derived names copied into Go**: both
   drift from the chart.
-- **Add the module to `go.work`**, or **put the code in fulfillment-service**:
-  every image build would have to list the module, or its images would carry the
-  Helm SDK, for a tool they don't use.
+- **Module in `go.work`**, or **code in fulfillment-service**: every image build
+  would list the module or carry the Helm SDK for a tool it doesn't use.
 - **Service first**, **Prometheus blackbox probes** or **an in-cluster hook
   only**: none runs before the install, and the probes give no per-check fix.
 
@@ -227,5 +228,4 @@ disconnected lane (OSAC-8939) are not covered until those tickets land.
 
 ## Open questions
 
-None. Shared fixtures run on both engines only in the Kind suite; the offline
-render suite never sees live objects and stays as it is.
+None. Shared fixtures run on both engines only in the Kind suite.
