@@ -1016,8 +1016,12 @@ an API fixture. These tests do not prove the real browser/API boundary or the
 full list-filter journey. The UI design's type-selector interaction remains a
 unit-test follow-up; browser work is tracked by OSAC-9202.
 
-Clean up only resources whose IDs this run recorded, in reverse dependency
-order: delete created VMs and wait for removal, then delete this run's Secrets.
+Immediately after each successful creation, record the resource ID and its
+tenant and project in cleanup state, including fixtures created by another
+authorized user. Capture IDs from create responses or authorized reads using the
+unique name and project; do not log response bodies or key material. Clean up
+only run-owned resources whose IDs were recorded, in reverse dependency order:
+delete created VMs and wait for removal, then delete this run's Secrets.
 Leave shared fixtures and any object whose ownership cannot be verified alone;
 report retained resources. Run cleanup on failure as well as success, with
 separate authorization for live resource creation and deletion.
@@ -1031,24 +1035,30 @@ separate authorization for live resource creation and deletion.
 
 | Step | Action | Expected result |
 |---|---|---|
-| 1 | As tenant A's user, open Secrets, start creation, choose a unique name in an accessible project and select **SSH public key**. Enter the generated public key and create the Secret. | Creation succeeds and the list contains the named row with the selected project and **SSH public key** type. |
+| 1 | As tenant A's user, open Secrets, start creation, choose a unique name in an accessible project and select **SSH public key**. Enter the generated public key, create the Secret, and record its ID immediately. | Creation succeeds and the list contains the named row with the selected project and **SSH public key** type. |
 | 2 | Open the row's details and reveal its value. Compare the `public_key` value with the generated `.pub` file without recording it, ignoring the file's trailing newline. | Name, project, type, and public key match; the private key was never submitted. |
-| 3 | Create a second uniquely named SSH public key Secret using **Upload file** and the same `.pub` file. | The second Secret is listed with the SSH public key type and its stored value matches the file. |
-| 4 | Open Delete for the second Secret and cancel; then reopen and confirm deletion. Refresh the list. | Cancel leaves the row present; confirmation removes only that Secret, including after refresh. The first Secret remains. |
+| 3 | Create a second uniquely named SSH public key Secret using **Upload file** and the same `.pub` file; record its ID immediately. | The second Secret is listed with the SSH public key type and its stored value matches the file. |
+| 4 | Verify the second Secret's recorded ID identifies the run-owned target. Open Delete and cancel; then reopen and confirm deletion. Refresh the list. | Cancel leaves the row present; confirmation removes only that Secret, including after refresh. The first Secret remains. |
 
 ### TC-UI-02 — Reject invalid data and duplicate names
 
 **Category:** Negative validation
 **Test tier / owner:** E2E / QE
 **Priority:** High
-**Automation / status:** Proposed Playwright; not run
+**Automation / status:** Proposed Playwright; not run; step 4's title assertion is blocked by the UI/design mismatch below
+
+The expected title follows the [UI design](ui-design.md#failure-handling). On
+[OSAC main at `2827047f`](https://github.com/osac-project/osac/blob/2827047f3d9368f3bdf013869c1de27b9386c39b/osac-ui/libs/ui-components/src/components/Secret/CreatePage/SecretCreateWizard.tsx#L130-L140),
+the Secret wizard does not override the footer's [default create-error title](https://github.com/osac-project/osac/blob/2827047f3d9368f3bdf013869c1de27b9386c39b/osac-ui/libs/ui-components/src/components/Wizard/OSACWizardFooter.tsx#L118-L129),
+`Failed to create resource`. This is source evidence, not a browser result.
+The title assertion remains blocked until the UI matches the design.
 
 | Step | Action | Expected result |
 |---|---|---|
 | 1 | Start a new SSH public key Secret with a unique name. Try an empty value and attempt to advance or submit. | A required-value error appears; the wizard does not create a Secret. |
 | 2 | Enter `not-an-openssh-public-key` and attempt to advance or submit. | The inline valid-OpenSSH-key error appears; no Secret is created. |
-| 3 | Replace the invalid text with the generated `.pub` value and create the Secret. | Validation clears and the named SSH public key Secret is created. |
-| 4 | In the same tenant and project, attempt to create another Secret with the same name and a valid public key. Check the wizard footer, then return to the list, refresh it, and inspect the original. | The wizard footer shows an inline danger alert titled `Failed to create resource` with the error details. No second Secret appears and the original value is unchanged. |
+| 3 | Replace the invalid text with the generated `.pub` value, create the Secret, and record its ID immediately. | Validation clears and the named SSH public key Secret is created. |
+| 4 | In the same tenant and project, attempt to create another Secret with the same name and a valid public key. Check the wizard footer, then return to the list, refresh it, and inspect the original. | The wizard footer shows an inline danger alert titled `Failed to create secret` with the error details. No second Secret appears and the original value is unchanged. |
 
 ### TC-UI-03 — Filter Secrets by SSH public key type
 
@@ -1058,7 +1068,8 @@ separate authorization for live resource creation and deletion.
 **Automation / status:** Proposed Playwright; not run
 
 **Prerequisite:** Create a uniquely named SSH public key Secret and a uniquely
-named non-SSH Secret in tenant A and an accessible project. Record their IDs.
+named non-SSH Secret in tenant A and an accessible project. Record each ID
+immediately after creation.
 
 | Step | Action | Expected result |
 |---|---|---|
@@ -1073,8 +1084,9 @@ named non-SSH Secret in tenant A and an accessible project. Record their IDs.
 **Automation / status:** Proposed Playwright; not run; blocked by the name-only VM request described below
 
 **Prerequisite:** Create a uniquely named key through TC-UI-01's UI workflow in
-named project A; record its Secret ID. Prepare a non-SSH Secret in the same
-project and a unique VM name.
+named project A; record its Secret ID immediately. Create a uniquely named
+non-SSH Secret in the same project and record its ID immediately. Choose a
+unique VM name.
 
 On [OSAC main at `44256c6e`](https://github.com/osac-project/osac/blob/44256c6e73073ee6b643f1f2ce9baf712619f865/osac-ui/libs/ui-components/src/components/vm/CreateWizard/payload.ts#L73-L76),
 the wizard sends only the selected key name. The service resolves an empty key
@@ -1088,7 +1100,7 @@ been identified.
 |---|---|---|
 | 1 | As tenant A's user, launch a Linux VM from the published CatalogItem and select the key's project. Open the **SSH public key** selector on the access step. | The run-owned SSH key is selectable by name; the non-SSH Secret is not offered. |
 | 2 | Select that exact key, complete the required fields, and inspect the review step. | The selected key name appears on review, rather than pasted key material. |
-| 3 | Create the VM and wait for Running. As the same tenant user, read the VM using `osac --project "$PROJECT_A" get computeinstance "$VM" -o yaml`, substituting the selected project and VM name. | The VM reaches Running and `spec.ssh_key.id`, `.name`, and `.project` identify the recorded Secret, name, and project. This does not prove guest login. |
+| 3 | Create the VM, record its ID immediately, and wait for Running. As the same tenant user, read the VM using `osac --project "$PROJECT_A" get computeinstance "$VM" -o yaml`, substituting the selected project and VM name. | The VM reaches Running and `spec.ssh_key.id`, `.name`, and `.project` identify the recorded Secret, name, and project. This does not prove guest login. |
 
 ### TC-UI-05 — Select an accessible key from another project
 
@@ -1099,15 +1111,17 @@ been identified.
 
 **Prerequisite:** Tenant A's non-admin user can access projects A and B but not
 project C. An authorized fixture user creates a uniquely named SSH key in C;
-create a different key in A. Record each Secret ID, name, and distinct public
-key value for in-memory comparisons. Verify project membership has converged,
-then log in again as the non-admin user. Use a distinct VM name in B.
+create a different key in A. Record each Secret ID immediately after creation,
+and record the names and distinct public key values for in-memory comparisons.
+The fixture user must be authorized to clean up the run-owned key in C. Verify
+project membership has converged, then log in again as the non-admin user. Use
+a distinct VM name in B.
 
 | Step | Action | Expected result |
 |---|---|---|
 | 1 | Launch the VM wizard as that user and choose project B. Open **SSH public key**. Capture the successful browser `osac.public.v1.Secrets/List` response in memory; inspect its items for the A and C fixtures without logging the response or fixture values. | The key in A is offered even though the VM is in B; C's key is not offered and its ID, name, and public key are absent from the response. If A is missing because of the current project filter, record the case as blocked by OSAC-6931, not passed. |
-| 2 | After the filter and VM request fixes, select A's key, review and create the VM, then wait for Running. Read the VM as the tenant user with `osac --project "$PROJECT_B" get computeinstance "$VM" -o yaml`, substituting the chosen VM name. | The review shows the chosen name and the persisted reference contains A's recorded Secret ID, name, and project; the VM belongs to B. |
-| 3 | Repeat with a key in the default project and a VM in A. | The default-project key is offered and the persisted reference identifies that key with an empty key project. |
+| 2 | After the filter and VM request fixes, select A's key, review and create the VM, record its ID immediately, then wait for Running. Read the VM as the tenant user with `osac --project "$PROJECT_B" get computeinstance "$VM" -o yaml`, substituting the chosen VM name. | The review shows the chosen name and the persisted reference contains A's recorded Secret ID, name, and project; the VM belongs to B. |
+| 3 | Record the ID of an accessible default-project key (immediately if created for this run). Repeat with a distinct VM in A, recording its ID immediately before waiting for Running. | The default-project key is offered and the persisted reference contains its recorded Secret ID and name with an empty key project. |
 
 ### TC-UI-06 — Keep another tenant's key out of the console
 
@@ -1120,9 +1134,9 @@ then log in again as the non-admin user. Use a distinct VM name in B.
 the other tenant. Tenant A's user creates a uniquely named SSH key in the
 named project `$PROJECT_A`; tenant B's user creates a key with a different
 unique name in the named project `$TENANT_B_PROJECT`. Each user can access
-their own ACTIVE project. Use distinct generated public keys and record their
-IDs, names, and public key values for in-memory comparisons. Tenant B has an
-accessible VM CatalogItem.
+their own ACTIVE project. Record each ID immediately after creation. Use
+distinct generated public keys and record their names and public key values
+for in-memory comparisons. Tenant B has an accessible VM CatalogItem.
 
 For steps 1–2, inspect the actual successful browser
 `osac.public.v1.Secrets/List` responses, not mocked responses. Check the
@@ -1235,7 +1249,7 @@ These targets map functional cases to regression automation; they are not additi
 - In-use deletion, CatalogItem behavior, and updates match the final recorded policy.
 - Cleanup leaves no test resources.
 - Console acceptance requires the applicable TC-UI-01–06 results; a skipped or
-  blocked key-selection or second-tenant case is not a pass.
+  blocked case or assertion is not a pass.
 - Coverage spans unit, component integration, and deployed cross-component journeys without duplication or gaps.
 - OSAC-7284 records deployed Ansible results on `edge120` at upstream `c8d3165d6`, `failed=0`, in 2h 14m. TC-11's Ignition row is Not run and TC-13 is record-only; neither is a pass/fail acceptance result.
 - Mark future cases Executed only after recording target build SHA, environment, command, outcome, and evidence. External run results do not establish that the component-integration suite ran.
@@ -1252,7 +1266,7 @@ These targets map functional cases to regression automation; they are not additi
 | Planned component-integration coverage slices | 7 |
 | Existing SSH-key-specific component-integration files on `main` | 5 (Secret lifecycle, direct ComputeInstance selection, ComputeInstance CatalogItem behavior, CatalogItem CLI display, and shared-key creation); generic Secret authorization remains a separate concern |
 | Existing deployed VMaaS SSH-key sanity scenarios on `main` | 1 (CR key projection; no guest login) |
-| Planned console E2E cases | 6 (not run; TC-UI-04–05 blocked by the name-only request; TC-UI-05 also blocked by OSAC-6931) |
+| Planned console E2E cases | 6 (not run; TC-UI-02 step 4's title assertion blocked by the UI/design mismatch; TC-UI-04–05 blocked by the name-only request; TC-UI-05 also blocked by OSAC-6931) |
 | Local cleanup-helper tests in the sanity file | 2 (no VM deployment) |
 | Existing registered-key VMaaS regression-marked cases on `main` | 0 |
 | Regression targets mapped (not additional cases) | 5 |
