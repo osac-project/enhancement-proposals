@@ -19,7 +19,7 @@ the creator has access to both projects.
 
 **Interface areas covered:** 5 — Secret registration/lifecycle API and CLI; ComputeInstance key selection API and CLI; console key management and VM selection; provisioning handoff; guest SSH authentication.
 
-- **Supporting unit coverage:** 6 cases mapped to functional scenarios; not counted again above.
+- **Supporting unit coverage:** 6 Fulfillment assertion areas mapped to functional scenarios; not counted again above.
 - **Decisions still needed:** TC-06 (whether CatalogItem key policies are in
   OSAC-51 scope), TC-10 step 4 (whether deleting a key used by a VM is
   intended), and TC-13 (whether saved key data may be updated). Deployed
@@ -974,7 +974,7 @@ product decision.
 
 ## Console test cases — OSAC-8562
 
-These cases add the console workflows in [OSAC-8562](https://redhat.atlassian.net/browse/OSAC-8562): a Tenant User manages named public keys and selects a saved key when creating a VM. Key selection in the BareMetalInstance wizard is outside this plan. The [UI design](ui-design.md#test-plan) also identifies unit tests; those do not replace the deployed browser journeys below.
+These cases add the VMaaS console workflows in [OSAC-8562](https://redhat.atlassian.net/browse/OSAC-8562): a Tenant User manages named public keys and selects a saved key when creating a VM. The broader [UI design](ui-design.md#summary) also covers key selection in the BareMetalInstance wizard, but that workflow is outside this test plan. The [UI design's unit tests](ui-design.md#test-plan) do not replace the deployed browser journeys below.
 
 **Shared prerequisites:** Use an authorized disposable deployment with a trusted
 UI/OIDC certificate, a non-admin Tenant User in tenant A, and permission to
@@ -988,7 +988,10 @@ storage, capacity, and permissions to create and delete a VM. TC-UI-05 needs
 two accessible projects; TC-UI-06 needs an independent tenant B and Tenant User.
 Do not use provider-admin visibility as proof of tenant isolation.
 
-**Ownership and execution:** All six cases are QE-owned **E2E** journeys
+**Ownership and execution:** Automation paths below are relative to the
+`osac-project/osac` repository root, not the standalone `osac-ui` repository.
+TC-UI-01–06 are tracked by [OSAC-9202](https://redhat.atlassian.net/browse/OSAC-9202),
+assigned to Francisco Javier Moreno on the OSAC-VMaaS team. All six cases are **E2E** journeys
 through a real browser, deployed UI, OIDC, UI proxy, Fulfillment API, and its
 deployed persistence. No API responses are mocked; the VM cases additionally
 exercise the deployed controller and provider. The Secret-only cases do not
@@ -1001,8 +1004,8 @@ the needed projects in `osac-ui/apps/playwright/playwright.config.ts`. The
 existing `create.vm.spec.ts` selects an available key, checks its name on
 review, and waits for Running; it neither creates that key in the UI nor
 asserts the saved SSH reference. No command for the proposed cases exists yet.
-No dedicated QE implementation task has been identified. UI E2E is not run in
-CI; pipeline work is tracked by [OSAC-4847](https://redhat.atlassian.net/browse/OSAC-4847).
+UI E2E is not run in CI; pipeline work is tracked separately by
+[OSAC-4847](https://redhat.atlassian.net/browse/OSAC-4847).
 
 **Supporting UI unit coverage:** Under `osac-ui/libs/ui-components/src/`,
 `components/Secret/CreatePage/validation.test.ts` checks valid and invalid SSH
@@ -1011,7 +1014,7 @@ values, `payload.test.ts` checks the `public_key` payload, and
 `components/Form/SshPublicKeySecretField.test.tsx` checks selecting a key using
 an API fixture. These tests do not prove the real browser/API boundary or the
 full list-filter journey. The UI design's type-selector interaction remains a
-unit-test follow-up; no dedicated QE task has been identified for browser work.
+unit-test follow-up; browser work is tracked by OSAC-9202.
 
 Clean up only resources whose IDs this run recorded, in reverse dependency
 order: delete created VMs and wait for removal, then delete this run's Secrets.
@@ -1045,7 +1048,7 @@ separate authorization for live resource creation and deletion.
 | 1 | Start a new SSH public key Secret with a unique name. Try an empty value and attempt to advance or submit. | A required-value error appears; the wizard does not create a Secret. |
 | 2 | Enter `not-an-openssh-public-key` and attempt to advance or submit. | The inline valid-OpenSSH-key error appears; no Secret is created. |
 | 3 | Replace the invalid text with the generated `.pub` value and create the Secret. | Validation clears and the named SSH public key Secret is created. |
-| 4 | In the same tenant and project, attempt to create another Secret with the same name and a valid public key. Refresh the list and inspect the original. | Creation is rejected with a visible error; no second Secret appears and the original value is unchanged. |
+| 4 | In the same tenant and project, attempt to create another Secret with the same name and a valid public key. Check the wizard footer, then return to the list, refresh it, and inspect the original. | The wizard footer shows an inline danger alert titled `Failed to create resource` with the error details. No second Secret appears and the original value is unchanged. |
 
 ### TC-UI-03 — Filter Secrets by SSH public key type
 
@@ -1067,11 +1070,19 @@ named non-SSH Secret in tenant A and an accessible project. Record their IDs.
 **Category:** Positive VM journey
 **Test tier / owner:** E2E / QE
 **Priority:** High
-**Automation / status:** Proposed Playwright; not run
+**Automation / status:** Proposed Playwright; not run; blocked by the name-only VM request described below
 
 **Prerequisite:** Create a uniquely named key through TC-UI-01's UI workflow in
 named project A; record its Secret ID. Prepare a non-SSH Secret in the same
 project and a unique VM name.
+
+On [OSAC main at `44256c6e`](https://github.com/osac-project/osac/blob/44256c6e73073ee6b643f1f2ce9baf712619f865/osac-ui/libs/ui-components/src/components/vm/CreateWizard/payload.ts#L73-L76),
+the wizard sends only the selected key name. The service resolves an empty key
+project in the default project, not the VM's project. A named-project key can
+therefore be rejected as missing or resolve to a different default-project key
+with the same name. This is source evidence, not a browser test result. Preserve
+the expected reference below; no dedicated follow-up for this request gap has
+been identified.
 
 | Step | Action | Expected result |
 |---|---|---|
@@ -1084,7 +1095,7 @@ project and a unique VM name.
 **Category:** Cross-project selection
 **Test tier / owner:** E2E / QE
 **Priority:** High
-**Automation / status:** Proposed Playwright; blocked by [OSAC-6931](https://redhat.atlassian.net/browse/OSAC-6931)
+**Automation / status:** Proposed Playwright; not run; blocked by [OSAC-6931](https://redhat.atlassian.net/browse/OSAC-6931) and the name-only VM request described in TC-UI-04
 
 **Prerequisite:** Tenant A's non-admin user can access projects A and B but not
 project C. An authorized fixture user creates a uniquely named SSH key in C;
@@ -1095,7 +1106,7 @@ then log in again as the non-admin user. Use a distinct VM name in B.
 | Step | Action | Expected result |
 |---|---|---|
 | 1 | Launch the VM wizard as that user and choose project B. Open **SSH public key**. Capture the successful browser `osac.public.v1.Secrets/List` response in memory; inspect its items for the A and C fixtures without logging the response or fixture values. | The key in A is offered even though the VM is in B; C's key is not offered and its ID, name, and public key are absent from the response. If A is missing because of the current project filter, record the case as blocked by OSAC-6931, not passed. |
-| 2 | After the filter fix, select A's key, review and create the VM, then wait for Running. Read the VM as the tenant user with `osac --project "$PROJECT_B" get computeinstance "$VM" -o yaml`, substituting the chosen VM name. | The review shows the chosen name and the persisted reference contains A's recorded Secret ID, name, and project; the VM belongs to B. |
+| 2 | After the filter and VM request fixes, select A's key, review and create the VM, then wait for Running. Read the VM as the tenant user with `osac --project "$PROJECT_B" get computeinstance "$VM" -o yaml`, substituting the chosen VM name. | The review shows the chosen name and the persisted reference contains A's recorded Secret ID, name, and project; the VM belongs to B. |
 | 3 | Repeat with a key in the default project and a VM in A. | The default-project key is offered and the persisted reference identifies that key with an empty key project. |
 
 ### TC-UI-06 — Keep another tenant's key out of the console
@@ -1105,10 +1116,12 @@ then log in again as the non-admin user. Use a distinct VM name in B.
 **Priority:** High
 **Automation / status:** Proposed Playwright; not run; blocked if a second tenant identity is unavailable
 
-**Prerequisite:** Separate users and projects in tenants A and B; neither user
-has access to the other tenant. Each user creates a uniquely named SSH key in
-their own project, using distinct generated public keys. Record their IDs,
-names, and public key values for in-memory comparisons. Tenant B has an
+**Prerequisite:** Separate users in tenants A and B; neither user has access to
+the other tenant. Tenant A's user creates a uniquely named SSH key in the
+named project `$PROJECT_A`; tenant B's user creates a key with a different
+unique name in the named project `$TENANT_B_PROJECT`. Each user can access
+their own ACTIVE project. Use distinct generated public keys and record their
+IDs, names, and public key values for in-memory comparisons. Tenant B has an
 accessible VM CatalogItem.
 
 For steps 1–2, inspect the actual successful browser
@@ -1121,8 +1134,8 @@ failed request, or missing B positive control is inconclusive, not a pass.
 
 | Step | Action | Expected result |
 |---|---|---|
-| 1 | Log out as A and log in as B. Open the unfiltered Secrets list, inspect its response, then search for A's unique key name and inspect the search response. | B's key is visible and present in the unfiltered response. A's row is not visible, and neither response contains A's ID, name, or public key. |
-| 2 | Start B's VM wizard in B's key project and open **SSH public key**. Inspect the selector's list response; use a fresh browser session if needed to trigger a request. | B's key is offered and present in the response. A's key is not offered, and its ID, name, and public key are absent from the response. Cancel without creating a VM. |
+| 1 | Log out as A and log in as B. Open Secrets, clear project, type, and search filters, and inspect the resulting unfiltered list response. Then search for A's unique key name and inspect the search response. | B's key is visible and present in the unfiltered response. A's row is not visible, and neither response contains A's ID, name, or public key. |
+| 2 | Start B's VM wizard in `$TENANT_B_PROJECT` and open **SSH public key**. Inspect the selector's list response; use a fresh browser session if needed to trigger a request. | B's key is offered and present in the response. A's key is not offered, and its ID, name, and public key are absent from the response. Cancel without creating a VM. |
 | 3 | Log back in as A and find the key. | The original key is still visible to its authorized tenant user and unchanged. |
 
 ## Nonfunctional checks
@@ -1207,8 +1220,9 @@ These targets map functional cases to regression automation; they are not additi
 | In-use SSH-key deletion | OSAC-7284 observed that deleting a Secret referenced by a VM is currently allowed; no SSH-key/ComputeInstance deletion assertion exists on `main`. | Decide whether a referenced key Secret must be protected. Add a specific unit/component-integration assertion if protection is required. |
 | Guest compatibility | Windows DiskImage key injection is rejected before provisioning with `InvalidArgument: SSH key injection is not supported for Windows instances`. `guest_os_family` only exposes `LINUX` and `WINDOWS`, so the Ignition row cannot be expressed and was Not run. | Keep the Ignition contract as an API/design gap until the request model can express it; do not claim an executable test. |
 | Real SSH in maintained CI | OSAC-7284 reports guest login and wrong-key rejection through its deployed Ansible suite. The OSAC sanity E2E only checks resource projection. | Add the SSH route and login assertions to maintained E2E if required; track under [OSAC-6526](https://redhat.atlassian.net/browse/OSAC-6526). |
-| Console coverage and automation | TC-UI-01–06 are planned, not executed. Existing VM UI coverage selects a key but does not create it through the UI or assert the saved reference. | Implement the proposed QE browser cases; no dedicated QE task has been identified. UI E2E CI integration is tracked by [OSAC-4847](https://redhat.atlassian.net/browse/OSAC-4847). |
-| Console cross-project key selection | The VM wizard currently filters SSH keys to the VM project, contrary to the cross-project decision. | [OSAC-6931](https://redhat.atlassian.net/browse/OSAC-6931) tracks removing that filter; TC-UI-05 is blocked until it is fixed. |
+| Console coverage and automation | TC-UI-01–06 are planned, not executed. Existing VM UI coverage selects a key but does not create it through the UI or assert the saved reference. | Implement the browser cases under [OSAC-9202](https://redhat.atlassian.net/browse/OSAC-9202), assigned to Francisco Javier Moreno, OSAC-VMaaS. UI E2E CI integration is tracked separately by [OSAC-4847](https://redhat.atlassian.net/browse/OSAC-4847). |
+| Console cross-project key selection | The VM wizard currently filters SSH keys to the VM project, contrary to the cross-project decision. | [OSAC-6931](https://redhat.atlassian.net/browse/OSAC-6931) tracks removing that filter; TC-UI-05 also needs the VM request fix below. |
+| Console SSH-key reference project | The wizard sends only the key name, so the service resolves it in the default project, not the selected key's named project. | Carry the selected key's project in the VM request; TC-UI-04 and TC-UI-05 remain blocked. No dedicated follow-up has been identified. |
 | Key-data update behavior | OSAC-7284 observed that updates are accepted before and while a VM uses the key. Existing guests keep the old key; new VMs receive the new key, leaving the existing VM reference pointing at changed Secret data. | Decide whether this is intended. Keep TC-13 record-only until the policy is approved. |
 | Integration execution | PR #1828's integration package was compile-only because host mappings were unavailable. OSAC-7284 is deployed E2E evidence, not a component-integration run. | Run the component-integration suite in a suitable environment before marking it executed. |
 
@@ -1221,7 +1235,7 @@ These targets map functional cases to regression automation; they are not additi
 - In-use deletion, CatalogItem behavior, and updates match the final recorded policy.
 - Cleanup leaves no test resources.
 - Console acceptance requires the applicable TC-UI-01–06 results; a skipped or
-  blocked cross-project or second-tenant case is not a pass.
+  blocked key-selection or second-tenant case is not a pass.
 - Coverage spans unit, component integration, and deployed cross-component journeys without duplication or gaps.
 - OSAC-7284 records deployed Ansible results on `edge120` at upstream `c8d3165d6`, `failed=0`, in 2h 14m. TC-11's Ignition row is Not run and TC-13 is record-only; neither is a pass/fail acceptance result.
 - Mark future cases Executed only after recording target build SHA, environment, command, outcome, and evidence. External run results do not establish that the component-integration suite ran.
@@ -1233,11 +1247,12 @@ These targets map functional cases to regression automation; they are not additi
 | Total scenario cases | 21 (13 functional, 6 UI, 2 nonfunctional) |
 | Priority | 5 critical, 15 high, 1 medium (TC-13 record-only pending policy decision) |
 | VMaaS PRD requirement areas mapped | 5 / 5; ComputeInstance behavior only |
-| Planned unit coverage slices | 6 |
+| Planned Fulfillment unit coverage slices | 6 (UT-SSH-01–06) |
+| Existing supporting UI unit test files | 4 |
 | Planned component-integration coverage slices | 7 |
 | Existing SSH-key-specific component-integration files on `main` | 5 (Secret lifecycle, direct ComputeInstance selection, ComputeInstance CatalogItem behavior, CatalogItem CLI display, and shared-key creation); generic Secret authorization remains a separate concern |
 | Existing deployed VMaaS SSH-key sanity scenarios on `main` | 1 (CR key projection; no guest login) |
-| Planned console E2E cases | 6 (not run; TC-UI-05 blocked by OSAC-6931) |
+| Planned console E2E cases | 6 (not run; TC-UI-04–05 blocked by the name-only request; TC-UI-05 also blocked by OSAC-6931) |
 | Local cleanup-helper tests in the sanity file | 2 (no VM deployment) |
 | Existing registered-key VMaaS regression-marked cases on `main` | 0 |
 | Regression targets mapped (not additional cases) | 5 |
