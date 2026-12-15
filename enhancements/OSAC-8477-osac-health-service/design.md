@@ -102,16 +102,18 @@ It tests the network path to an external service. It never sends credentials.
   hostPath: externalDatabase.host   # value paths; the port falls back to defaultPort
   portPath: externalDatabase.port
   defaultPort: 5432
-  protocol: tls                     # tcp | tls | http
-  caConfigMapPath: global.tls.caConfigMap   # extra CAs for tls and http (optional)
-  path: /healthz                    # http only: the GET path, default /
-  expect: "200-399,401,403"         # http only: accepted status codes (this is the default)
+  protocol: tls                     # tcp | tls | http | https
+  caConfigMapPath: global.tls.caConfigMap   # extra CAs for tls and https (optional)
+  path: /healthz                    # http, https: the GET path, default /
+  expect: "200-399,401,403"         # http, https: accepted status codes (this is the default)
 ```
 
 - `tcp` passes when a connection opens. `tls` also needs a handshake with a
   certificate that chains to the system roots or the ConfigMap CA, isn't expired
-  and matches the host name. `http` adds a `GET` to `tls` for `https`; 401 and
-  403 count as accepted, because no credentials are sent.
+  and matches the host name. `http` sends a `GET` over plain HTTP and `https` the
+  same over a verified TLS connection; the scheme is the protocol, never guessed.
+  A status outside `expect` is `unexpected-status`. 401 and 403 are accepted by
+  default, because no credentials are sent.
 - A probe gets 5 s per attempt and 3 attempts, and fails only if all fail. The
   result names the check id, `host:port` and the cause (`dns`, `refused`,
   `timeout`, `untrusted-certificate`, `hostname-mismatch`, `expired`,
@@ -141,15 +143,14 @@ and `delete` on Jobs, `list` on pods and `get` on `pods/log` there.
 
 ## Observability
 
-N/A: the first step only produces a report. Metrics export is deferred (Tech
-debt); the JSON report is machine-readable, so OSAC-6986 isn't blocked.
+N/A: the first step only produces a report; metrics export is deferred (Tech
+debt) and OSAC-6986 isn't blocked, because the JSON report is machine-readable.
 
 ## Security
 
 - Reads use the caller's kubeconfig; no credentials are stored. The minimum RBAC
-  is in the install guide, and CI checks it against the catalog.
-- Endpoint probes send no credentials. Tenant isolation: N/A, the tool runs for
-  the provider.
+  is in the install guide, and CI checks it against the catalog. Endpoint probes
+  send no credentials. Tenant isolation: N/A, the tool runs for the provider.
 
 ## Scale
 
@@ -168,12 +169,12 @@ probes, 5 min per run; flags override the limits.
 
 ## Deployment
 
-The module is outside `go.work`, which would otherwise change every Containerfile
-that copies the workspace `go.mod` files; CI tests it with `GOWORK=off`. A new
-job in `osac-build-and-publish.yaml` (behind `osac-release.yaml` and the nightly
-build) attaches the binary to the GitHub release and publishes the image, in
-release mode only. The chart doesn't install it; admins download it, and a
-disconnected site mirrors the image only for `--probe-from cluster`.
+The module is outside `go.work`, which would change every Containerfile that
+copies the workspace `go.mod` files; CI tests it with `GOWORK=off`. A new job in
+`osac-build-and-publish.yaml` attaches the binary to the GitHub release and
+publishes the image, in release mode only. The chart doesn't install it; admins
+download it, and a disconnected site mirrors the image only for `--probe-from
+cluster`.
 
 ## Implementation
 
@@ -211,10 +212,9 @@ tickets land.
 ## Alternatives
 
 - **Subcommand of `osac`** (closed PR #1216): that CLI is for tenants.
-- **A second catalog in Go**, or **helper-derived names copied into Go**: both
-  drift from the chart.
+- **A second catalog, or names copied into Go**: both drift from the chart.
 - **Module in `go.work`**, or **code in fulfillment-service**: every image build
-  would list the module or carry the Helm SDK for a tool it doesn't use.
+  lists the module or carries the Helm SDK for a tool it doesn't use.
 - **Service first**, **Prometheus blackbox probes** or **an in-cluster hook
   only**: none runs before the install, and the probes give no per-check fix.
 
