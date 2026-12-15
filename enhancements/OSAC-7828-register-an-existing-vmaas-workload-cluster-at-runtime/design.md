@@ -53,7 +53,7 @@ owns provider networking on dedicated VM clusters.
    Its controller, the jobs it launches and console requests use the same
    registration ID.
 4. The provider rotates the source Secret in place. New work uses the
-   replacement after Hub approval and watch synchronization.
+   replacement after the Hub activates it in the runtime Secret.
 
 ### API Extensions
 
@@ -64,7 +64,7 @@ before implementation. Registration uses private gRPC and
 
 | Interface | Change |
 |---|---|
-| IC-1 · WorkloadClusters Create, Get, List and projection | Accept VMaaS alone or with one MaaS role. Require `spec.source_hub` and `spec.secret` for VMaaS. Project the registration ID and resolved OSAC Secret ID. Report pinned identity and credential/target conditions in private status. |
+| IC-1 · WorkloadClusters Create, Get, List and projection | Accept VMaaS alone or with one MaaS role. Require `spec.source_hub` and `spec.secret` for VMaaS. Project the registration ID and resolved OSAC Secret ID. Report pinned identity, active revision and credential/target conditions in private status. |
 | IC-2 · Update, Delete and Hub feedback | Permit pre-activation cancellation and versioned in-place Secret rotation. A private Hub approval write checks the current source revision and records the approved staged credential. First approval also pins the UID. Reject stale writes with `Aborted`. Updates to protected fields return `InvalidArgument`. Delete outside the VMaaS-only pending case returns `PermissionDenied` for VMaaS records. |
 | IC-3 · Admin CLI and UI | Support create, describe/readiness, cancellation and rotation through the private service and Secret API. Retain `--types vmaas` and `--secret` as the proposed CLI inputs. |
 | IC-4 · VM runtime | Add the immutable `osac.openshift.io/vm-cluster` annotation to ComputeInstance CRs and propagate it to VM NetworkAttachments. Target-side AAP jobs receive the same ID as `osac_job_vars.cluster.id`. Tenant VM and console APIs keep their existing request shape. |
@@ -124,65 +124,91 @@ credential remains approved until a newer approval commits. A provider waits
 for readiness to report the new active generation before revoking the
 previous credential.
 
-**Apply the approval.** Read the committed approval after a conflict, ambiguous
-response or restart. Project its exact staged bytes, UID, source revision,
-monotonic approval generation and verification time into the named Hub Secret
-in one `resourceVersion`-guarded update. Require the current leadership
-token described below. Skip projection if the runtime Secret already holds
-the same or a later generation. Resume unapplied
-approvals from staging. Keep referenced
-staging Secrets until application succeeds or a newer approval replaces them.
-Clean up unreferenced stages after the transaction outcome is known, including
-late creates after cancellation. If the committed stage is missing, reverify a
-candidate for the pinned UID and approve it through the same transaction.
+**Runtime state.** The named Hub Secret is the execution record for one
+registration. It stores the leadership token, active approval generation,
+source revision, kubeconfig and pinned UID. Each capability has its own
+availability and last successful verification time. It can hold sanitized
+check results before any credential is active. The credential and its runtime
+availability change in the same Kubernetes object update.
 
-**Activate the applied connection.** For a registration with a committed
-approval, the elected operator reads the runtime Secret and verifies live
-Lease ownership. It claims the Secret with a fresh leadership token using
-that Secret's `resourceVersion`. Create a named
-Secret with the token if it is absent. Retry conflicts from both live reads.
-Takeover changes the token and clears the active connection record while
-retaining the applied credential.
+**Claim on startup or takeover.** The elected operator reads the Secret,
+then verifies live Lease ownership before claiming it. Create it without
+a credential if absent. Otherwise, write a fresh leadership token with
+the version read from the Secret and mark the connection unavailable in
+the same update. Keep the previous credential for recovery. Read both
+objects again on conflict. A former leader's delayed write conflicts
+after the claim. The successor verifies the saved credential and syncs
+its watches before restoring availability, even if the source Secret is
+unreadable. Resume any newer committed approval from its staged Secret.
 
-Prepare and sync each candidate client under its generation and leadership
-token. The final switch is one compare-and-swap on the runtime Secret.
-Read it directly from the Hub API, require both the candidate's generation
-and the leader's token to match, then set the active pair using that
-`resourceVersion`. A concurrent credential write or takeover makes the
-update conflict. Discard superseded candidates instead of retrying their
-switch. When admitting a new workload reconcile or handling a queued event,
-require the local client's pair to match both the applied and active pairs
-in the live Secret. Cancel retired watches and discard stale events. An
-operation admitted before takeover can finish using its existing connection.
+**Switch to the approved credential.** Prepare the target client and
+sync its watches for the approved generation under the current token.
+Keep the candidate passive while the previous connection serves work.
+Recheck the pinned UID on restore. Read the committed approval after
+a conflict, ambiguous response or restart. Use the exact staged revision
+for a new generation. If that stage is missing, reverify a candidate for
+the pinned UID and approve it through the same transaction.
 
-Restore the applied credential on takeover, recheck its pinned UID and
-sync watches before switching. Publish the active pair with readiness by
-versioned CR status write. Recheck the active pair before retrying that
-write, and ignore readiness tied to a different pair.
+Use one `resourceVersion`-guarded write to switch the active generation,
+credential, verification time and availability. Require the current
+leadership token and a generation newer than the stored generation.
+Restoring the stored generation is allowed under a new token after fresh
+verification and watch sync. A newer generation or token supersedes a
+delayed switch. Clear staged Secrets after activation or supersession,
+and clean up cancelled attempts. Retain the latest committed stage
+until it activates or a newer approval supersedes it.
 
-**Revalidate the applied credential.** Probe it every five minutes and on
-restart, independently of reading or verifying a replacement. Check the
-pinned target identity, required access and watch health. On success, refresh
-the applied revision's verification time with a guarded write to the same
-Secret. Discard the probe if the generation or leadership token changed or
-a newer probe already committed. A refresh leaves the credential and watches in place.
-An unsuccessful probe leaves the timestamp
-unchanged and marks the target unavailable. Report a rejected candidate
-separately through `VMaaSCredentialsReady`.
+**Use and maintain the active connection.** For new workload
+reconciles and queued watch events, read the live Secret. Use the client
+whose token and generation match the available connection. Drop stale
+events, retire superseded watches and requeue affected resources after
+switching. Work admitted before the switch can finish with its captured
+credential. New work waits during takeover or loss of target access.
 
-**Guard rails.** Cancellation and first activation compete on the same
-Fulfillment record version. Before activation, Delete a VMaaS-only record
+Probe the active credential every five minutes independently of the
+replacement check. Verify target identity, access and watch health.
+Restore and sync failed watches before marking the capability available.
+Update availability and the last successful verification time together
+with a versioned Secret write for the same token and generation.
+A failed probe clears the affected capability's availability and
+preserves the last successful time. Discard a result after a switch or
+a newer observation. Re-enabling a capability requires its own checks
+and watch sync before it becomes available. A rejected replacement
+updates the candidate diagnostic while the healthy active connection
+continues to serve. Serialize candidate checks per registration under
+the current leadership token and record the source revision observed.
+
+**Report readiness.** Derive `VMaaSAvailable` from the active snapshot's
+availability and freshness. Derive `VMaaSCredentialsReady` from the latest
+candidate check. Record that diagnostic separately from runtime availability,
+including during initial verification. Combined records report per-capability
+status from the shared connection. The check for each capability controls
+its own availability.
+
+For each Hub status write, read the CR's live `resourceVersion` first,
+then read the live runtime snapshot. Merge only the runtime-owned fields
+and conditions, and write using the captured version. For Fulfillment
+feedback, read its current `metadata.version` before reading the live
+Hub CR status and sending that observation. On conflict, repeat both
+reads. Never reuse a queued observation with a newer destination version.
+Requeue status on Secret changes and periodically resync both mirrors.
+A change after the source read can briefly leave an older observation.
+The next resync repairs it even if the original status write was lost.
+
+**Guard rails.** Cancellation and first approval compete on the same
+Fulfillment record version. Before approval, Delete a VMaaS-only record
 or remove VMaaS from a combined record. Cancellation releases the slot and
 discards staged VMaaS credentials. A surviving MaaS Hub keeps its last
 approved credential. A surviving spoke keeps its binding and clears the
-VMaaS Secret reference. After activation, the registration, named reference
+VMaaS Secret reference. After the pin commits, the registration, named reference
 and UID are immutable, including when the target has zero VMs. Cancelled
 attempts never acquire a pin. Rotation uses the current private Secret
 version. The selected Hub alone writes VMaaS feedback, merging it with MaaS
 status by condition type, with versioned retries on both APIs.
 
-**Bind and resolve.** Fulfillment waits for initial readiness before
-projecting new VM work. It writes the registration ID once on the CR and
+**Bind and resolve.** Fulfillment waits for the registration's committed pin
+before projecting new VM work. The Hub queues that work until the runtime
+connection is available. Fulfillment writes the registration ID once on the CR and
 retains the Hub assignment for updates and deletion. The Hub opens the
 workload client and watches under that ID after verifying the approved
 credential. It registers workload watches through multicluster-runtime
@@ -204,12 +230,11 @@ ComputeInstance or Tenant storage binding before fetching the approved kubeconfi
 VM-linked networking jobs check the NetworkAttachment's binding. AAP's Hub
 client still handles OSAC CRs and finalizers. The console resolves from the
 authorized ComputeInstance. Both require the named Secret's CR ownership,
-an available registration, and matching pinned UIDs in the credential record
-and target API. The applied generation and leadership token must match the
-active pair in the Secret and the ready pair in Hub CR status. Retry if
-cutover is still in progress. Apply the 15-minute
-verification limit to the credential read from the named Secret. Use one
-credential revision for each job or session. A queued job or retry resolves
+an available VMaaS connection in the live Secret, and a target API UID that
+matches the snapshot's pin. The Secret read returns the credential and its
+verification time together. Apply the 15-minute verification limit to that
+revision. A missing, unavailable or stale snapshot returns a retryable error.
+Use one credential revision for each job or session. A queued job or retry resolves
 the active revision at startup. Keep Kubernetes operations explicit in
 target roles, including the co-located Hub profile.
 
@@ -245,7 +270,7 @@ material inside the execution environment for the job's lifetime.
 | Candidate rejected or watch sync times out | Keep the approved client and credential if healthy. Report the failed check in `VMaaSCredentialsReady`. Retry on the same pinned target. |
 | Target rejects a running job's credential | Job status shows the sanitized target authentication or authorization failure and the next retry time. |
 | Target becomes unavailable | Set `VMaaSAvailable=False`. Retain last observed VM state, job identity and cleanup finalizers. Retry and requeue after recovery. No management-cluster fallback. |
-| Feedback or approval interrupted | Status delivery failures can delay displayed observations. Approval failures hold the candidate. The Hub continues revalidating the applied credential independently. |
+| Feedback or approval interrupted | Status delivery failures delay displayed observations. The operator continues to admit work from a healthy runtime snapshot and repairs the mirrors after recovery. Approval failures hold the candidate. |
 
 ### RBAC / Tenancy
 
@@ -274,8 +299,8 @@ revoked. Operator, AAP and Fulfillment owners review the credential boundary.
 
 ### Drawbacks
 
-VM provisioning waits for provider registration. Runtime credential approval
-adds Hub Secret and watch reconciliation to VM operation availability.
+VM provisioning waits for provider registration. VM operation admission requires a live Hub Secret read. Leadership takeover
+pauses new work while the operator restores watches.
 
 ## Alternatives (Not Implemented)
 
@@ -334,4 +359,4 @@ Final: revise @ design 0.17.0 - 88d2544, workspace main @ 161e425c8
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","revise","respond","respond","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","revise","respond","respond","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
