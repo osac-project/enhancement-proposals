@@ -41,8 +41,9 @@ on the first attempt (no retry caused by a prerequisite problem), and the time
 from a failed install to its identified cause. Neither has a baseline yet, and
 each needs its own data.
 
-For the first-attempt share we count all install attempts and the ones that
-succeeded first time, over the same period. The sources are the run history of
+For the first-attempt share we count each install once, including those that
+never succeed, and divide the ones that succeeded first time by that count, over
+the same period. The sources are the run history of
 the CaaS, VMaaS and BMaaS e2e lanes and the Enclave installs, for the last 90
 days. For the diagnosis time we take the last 15 to 20 failed or retried
 installs (CI lanes, Enclave runs, support threads) and record what failed, how
@@ -124,9 +125,10 @@ those installs. Targets get set once both baselines are attached here.
     and the result names the component;
   - **degraded** otherwise: nothing required fails, but some check warns, can't
     be determined, or fails without blocking. A component that is still rolling
-    out is degraded for up to 10 minutes after its rollout started (the limit
-    applies to each component on its own and the admin can change it), then not
-    ready.
+    out is degraded for up to 10 minutes after its rollout started, then not
+    ready. The 10 minutes is the Kubernetes default progress deadline for a
+    Deployment; the limit applies to each component on its own and the admin can
+    change it.
 
 ### Both situations
 
