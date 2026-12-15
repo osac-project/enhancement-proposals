@@ -118,19 +118,32 @@ leaves the slot cancellable. Later approvals require the same pinned UID.
 The approval commit orders rotation against a provider update. If the update
 wins, the superseded candidate cannot be applied. If approval wins, the
 credential remains approved until a newer approval commits. A provider waits
-for the new revision to be applied before revoking the previous credential.
+for readiness to report the new active generation before revoking the
+previous credential.
 
 **Apply the approval.** Read the committed approval after a conflict, ambiguous
 response or restart. Project its exact staged bytes, UID, source revision,
 monotonic approval generation and verification time into the named Hub Secret
 in one `resourceVersion`-guarded update. Skip projection if the runtime
-Secret already holds the same or a later generation. Publish readiness for
-a replacement after applying it and syncing its watches. Resume unapplied
+Secret already holds the same or a later generation. Resume unapplied
 approvals from staging. Keep referenced
 staging Secrets until application succeeds or a newer approval replaces them.
 Clean up unreferenced stages after the transaction outcome is known, including
 late creates after cancellation. If the committed stage is missing, reverify a
 candidate for the pinned UID and approve it through the same transaction.
+
+**Activate the applied connection.** Run Secret publication and watch cutover
+under the Hub operator's leader election. Tag candidate clients and events
+with the approval generation. Sync watches outside the cutover lock. Take
+the same per-registration lock as Secret publication for the final switch.
+Read the runtime Secret directly from the Hub API under that lock.
+The candidate must match the current Secret generation to switch.
+It must also advance the active generation if the process has an active
+client. Cancel superseded candidates and drop events from inactive
+generations. On leadership loss, cancel local watches and stop starting VM
+work. Restore from the current runtime Secret on takeover. Publish the
+matching active generation with readiness after the switch. Check the same
+generation on each versioned CR status write or retry.
 
 **Revalidate the applied credential.** Probe it every five minutes and on
 restart, independently of reading or verifying a replacement. Check the
@@ -160,9 +173,9 @@ workload client and watches under that ID after verifying the approved
 credential. It registers workload watches through multicluster-runtime
 engagement. CR watches, feedback and job bookkeeping stay on the Hub.
 Use the existing ComputeInstance provisioning condition for target unavailability.
-Activation and rotation requeue affected resources and retire old watches.
-After a restart, restore from the approved Secret and check the pinned UID
-before declaring the target available. Apply the following boundaries.
+Cutover requeues affected resources and retires old watches. Recheck the
+pinned UID before declaring the restored connection available. Apply the
+following boundaries.
 
 | Consumer | Hub | Registered target |
 |---|---|---|
@@ -177,11 +190,21 @@ VM-linked networking jobs check the NetworkAttachment's binding. AAP's Hub
 client still handles OSAC CRs and finalizers. The console resolves from the
 authorized ComputeInstance. Both require the named Secret's CR ownership,
 an available registration, and matching pinned UIDs in the credential record
-and target API. Apply the 15-minute verification limit to the credential
-read from the named Secret. Use one credential revision for each job or
-session. A queued job or retry resolves the latest
-approved revision at startup. Keep Kubernetes operations explicit in target
-roles, including the co-located Hub profile.
+and target API. The Secret generation must match the active generation in
+Hub CR status. Retry if cutover is still in progress. Apply the 15-minute
+verification limit to the credential read from the named Secret. Use one
+credential revision for each job or session. A queued job or retry resolves
+the active revision at startup. Keep Kubernetes operations explicit in
+target roles, including the co-located Hub profile.
+
+**Credential rejection during an AAP job.** A target API `401 Unauthorized`
+or `403 Forbidden` for a required operation is retryable even after the job
+has read and verified the kubeconfig. This includes a credential revoked
+after the job starts. End the attempt with a sanitized AAP `osac_error` and
+`retryable: true`. The operator records the failure and schedules a new
+attempt with the existing job backoff. The new attempt fetches the active
+credential and reconciles any partial changes under the same resource
+identity. Cleanup keeps its finalizers until target deletion is confirmed.
 
 **Install.** Remove `operator.remoteClusterKubeconfig*` and
 `aap.configAsCode.remoteClusterKubeconfigSecret*`, operator and console target
@@ -204,6 +227,7 @@ material inside the execution environment for the job's lifetime.
 |---|---|
 | Missing registration or first check fails | New ComputeInstances report target unavailable and wait. No VM jobs launch. Correct the prerequisite, rotate the source credential or cancel before activation. |
 | Candidate rejected or watch sync times out | Keep the approved client and credential if healthy. Report the failed check in `VMaaSCredentialsReady`. Retry on the same pinned target. |
+| Target rejects a running job's credential | Job status shows the sanitized target authentication or authorization failure and the next retry time. |
 | Target becomes unavailable | Set `VMaaSAvailable=False`. Retain last observed VM state, job identity and cleanup finalizers. Retry and requeue after recovery. No management-cluster fallback. |
 | Feedback or approval interrupted | Status delivery failures can delay displayed observations. Approval failures hold the candidate. The Hub continues revalidating the applied credential independently. |
 
@@ -294,4 +318,4 @@ Final: revise @ design 0.17.0 - 88d2544, workspace main @ 161e425c8
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","revise","respond","respond","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","revise","respond","respond","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
