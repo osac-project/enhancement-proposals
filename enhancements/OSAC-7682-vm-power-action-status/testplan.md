@@ -3,11 +3,11 @@
 ## Overview
 
 - **Feature:** OSAC-7682, Show progress and failures for VM start, stop and restart.
-- **Total planned test cases:** 21, including parameterized rows.
-- **Requirements with planned cases:** 7 of 7 PRD requirement groups. Restart verification is **partially covered**, not delivered by this design.
+- **Total planned test cases:** 25, including parameterized rows.
+- **Requirements with planned cases:** 7 of 7 PRD requirement groups.
 - **Interface changes with planned cases:** 6 of 6. No cases have been run. See the execution matrix and gaps below.
 
-The PRD has no numbered requirements. R1 to R7 here group its scope and stories for tracing tests. IC identifiers refer to the `API and Access Changes` table in `03-design.md`.
+The PRD has no numbered requirements. R1 to R7 here group its scope and stories for tracing tests. IC identifiers refer to the `API and Access Changes` table in `design.md`.
 
 ## Test Case Index
 
@@ -23,7 +23,9 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 | TC-R3-02 | Refresh Details and measure age from acceptance | IC-6 | medium |
 | TC-R4-01 | Confirm the observed Start or Stop outcome | IC-6 | critical |
 | TC-R4-02 | Withhold completion when the target observation is missing | IC-2 | critical |
-| TC-R5-01 | Do not present a processed Restart as verified | IC-6 | critical |
+| TC-R5-01 | Bound the Restart snapshot lookup | IC-2 | critical |
+| TC-R5-02 | Verify a Restart with a running replacement | IC-6 | critical |
+| TC-R5-03 | Retain the last verified Restart time | IC-1 | critical |
 | TC-R6-01 | Keep report visibility within existing VM permissions | IC-1 | critical |
 | TC-R6-02 | Reject client writes to the report | IC-1 | critical |
 | TC-R7-01 | Keep execution and retry rules unchanged | — | critical |
@@ -44,12 +46,14 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 1. Use the existing API update to change an authorized VM from `Always` to `Halted`. Read the update response, then Get and List the VM.
 2. Supply matched `FAILED` feedback. Repeat the same Stop update and make a separate non-power edit. Get the VM again.
 3. Send an effective Start update. Get and List the VM again.
+4. Seed a separate VM with no stored `run_strategy` and a retained report. Update only `spec.run_strategy` to `Always`, then Get the VM.
 
 ##### Expected Results
 
 - The initial response and reads contain `STOP`, `WAITING`, and the same `accepted_at`, separate from power state.
 - The no-op and non-power edit retain `STOP`, `FAILED`, and its timestamps and explanation.
 - The new response contains `START`, `WAITING`, and its new `accepted_at`. The prior failure text and finish time are absent.
+- For the separate VM, Update and Get return `Always` and the previous report unchanged. No new Start report appears.
 
 #### TC-R1-02: Ignore late feedback for a replaced action
 
@@ -60,6 +64,9 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 **Steps:** 1. Read the VM for Stop feedback, then accept Start before sending that feedback. 2. Retry the old feedback after the version conflict and read the VM again.
 **Expected:** The stale write returns `Aborted`. The re-read causes the sender to discard the old observation and Get preserves `START`, `WAITING`.
 
+**Also check:** Start with a `STOP`, `RETRYING` report and `retry_stage` set. Accept an update that changes `run_strategy` and supplies a new restart timestamp. Read the report before the earlier Stop feedback reads the VM, then deliver that feedback. Repeat the combined update on separate VMs with a final report and with no report.
+**Expected:** Acceptance shows `STOP`, `UNVERIFIED`, no `retry_stage`, and “OSAC could not confirm this action after a newer power update.” The fresh read has the new VM version but no old action ID. The sender discards the old observation. Get returns the same report as it did immediately after acceptance. The final report stays unchanged, and the VM without a report still has none.
+
 #### TC-R1-03: Write the marker with the power change
 
 | Interface Change | Priority | Automation |
@@ -68,13 +75,13 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 ##### Steps
 
-1. Start with an existing hub VM CR and accept Stop in Fulfillment. Observe the resource sent to the Kubernetes API by the Fulfillment controller.
-2. Change the desired spec again without a new power action. Observe the next hub write and read the public report.
+1. Start with a running VM and accept Stop in Fulfillment. Change the instance type before the controller writes `Halted` to the hub.
+2. Observe the hub patch and the first operator reservation. Then supply matched job success and evidence that the VM stopped.
 
 ##### Expected Results
 
-- The write that changes `spec.runStrategy` to `Halted` includes the marker for that accepted Stop and the hash of that spec.
-- The unrelated spec change does not rebind the Stop to a new spec or replace its public report.
+- The hub patch includes `Halted`, the new size, and the accepted Stop ID and kind. The resize does not replace the waiting power report.
+- The operator binds the Stop to the job that applies both settings. The report becomes `COMPLETED` after the VM outcome is verified.
 
 #### TC-R1-04: List and describe the same report in CLI
 
@@ -125,6 +132,8 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 | Matched retry confirmed, next job state unavailable | `RETRYING` with no `retry_stage`. No claim that the retry has started. |
 | Matched failure and engine terminal decision | `FAILED` with `finished_at` and a fixed safe explanation. No provider diagnostic. |
 
+**Also check:** After a matched Stop completes, accept a separate resize and return a retryable failure for its job. The existing provisioning retry status still updates, but the retained Stop result and times stay unchanged.
+
 ### R3: Outstanding age and timestamps
 
 #### TC-R3-01: Keep acceptance and first work times across retries
@@ -170,15 +179,18 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 ##### Steps
 
-1. In the deployed VM lifecycle journey, start from `{pre-action state}` and use the `{action}` button once. Observe the existing accepted-request toast.
-2. Read Details and the public report until the requested power state and terminal report are visible. Use the existing three-minute lifecycle bound per action. Do not assert an intermediate label.
+1. In the browser lifecycle test, start from `{pre-action state}` and use the `{action}` button once. Observe the accepted-request toast. Read Details and Get until the requested power state and terminal report are visible. Use the existing three-minute bound per action. Do not assert an intermediate label.
+2. In the CLI lifecycle test, read the KubeVirt VM before the action. Confirm `{pre-action state}` and record the VM's `metadata.uid`. Submit the matching `run_strategy` change with `osac edit`. Poll Get with the suite's five-second delay and 60-attempt limit.
+3. When Get first reports `COMPLETED` for that action in the CLI test, read the VM and its instances from KubeVirt. Check the provider state then, without a separate wait for the target state.
 
 ##### Expected Results
 
-| Action | Pre-action state | Expected result |
-|---|---|---|
-| Start | `Stopped` | Details and Get report `START`, `COMPLETED`, and VM state `Running`. The report has a finish time at or after acceptance. |
-| Stop | `Running` | Details and Get report `STOP`, `COMPLETED`, and VM state `Stopped`. The report has a finish time at or after acceptance. |
+In the browser test, Details and Get agree. In both tests, Get reports the action kind and VM state below, a `COMPLETED` report, and a `finished_at` at or after `accepted_at`. In the CLI test, the KubeVirt VM UID is the same before and after the action.
+
+| Action | Pre-action state | Get result | KubeVirt evidence at completion |
+|---|---|---|---|
+| Start | `Stopped` | `START`, VM state `Running` | VM status `Running`, strategy `Always`, and a VMI in phase `Running` whose owner UID matches the VM UID. |
+| Stop | `Running` | `STOP`, VM state `Stopped` | VM status `Stopped`, strategy `Halted`, and no active VMI owned by that VM. A failed Kubernetes read does not count as absence. |
 
 #### TC-R4-02: Withhold completion when the target observation is missing
 
@@ -186,12 +198,32 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 |---|---|---|
 | IC-2 | critical | automated |
 
-**Steps:** 1. Give a matched Stop job a successful result and an observed `Halted` strategy while the VM still has an active VMI. 2. Reconcile and inspect the feedback report.
+**Steps:** 1. Start with a VM observed as `Running`. 2. Give its matched Stop job a successful result. Observe the same VM UID with strategy `Halted` and status `Stopped`, but with an owned VMI that is still starting. 3. Reconcile and inspect the feedback report.
 **Expected:** The report is `UNVERIFIED` with no `finished_at`. It does not report `COMPLETED` or `FAILED` from that input.
 
 ### R5: Verified Restart outcome and restart time
 
-#### TC-R5-01: Do not present a processed Restart as verified
+#### TC-R5-01: Bound the Restart snapshot lookup (parameterized)
+
+| Interface Change | Priority | Automation |
+|---|---|---|
+| IC-2 | critical | automated |
+
+##### Steps
+
+1. Start with a waiting Restart and no verified restart time. Use a controlled clock and return `{snapshot reads}` from the target VM API double before the first matched launch.
+2. Observe the launch at the AAP boundary. Return matched job success and an observation of the same VM owning a new `Running` VMI.
+3. Read the power-action feedback and compare it with the lookup and launch observations.
+
+##### Expected Results
+
+| Snapshot reads | Lookup and launch | Expected report |
+|---|---|---|
+| Temporary error, then owned `Running` VMI not being deleted | Retry the lookup once. Launch the existing job once. | `RESTART`, `COMPLETED` once the old VMI is replaced. Set the verified time from the observed outcome. |
+| Both reads time out | Each read gets at most five seconds. The lookup ends within ten seconds and the job launches once as usual. | `RESTART`, `UNVERIFIED`, no `finished_at`, and no verified time, even if the legacy marker advances. |
+| Successful read finds no VMI | Do not retry the lookup. Launch the existing job once. | `RESTART`, `UNVERIFIED`. The new running instance and processed marker do not prove a power cycle. |
+
+#### TC-R5-02: Verify a Restart with a running replacement
 
 | Interface Change | Priority | Automation |
 |---|---|---|
@@ -199,13 +231,32 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 ##### Steps
 
-1. In the deployed lifecycle journey, submit Restart on a running VM and wait for the legacy processed-restart marker to advance using the existing three-minute wait.
-2. Read Details and Get after work has ended. Compare the report with the legacy marker.
+1. In the deployed CLI lifecycle test, record the VM UID and its owned `Running` VMI UID. Submit one Restart with the existing CLI path.
+2. Read Get for the terminal report. When Get reports `COMPLETED`, read the VM and VMI in KubeVirt. Check the CLI's verified time against Get.
+3. In the browser lifecycle test, submit Restart from Details and check that Details and Get agree. Keep the existing three-minute wait for the browser flow.
 
 ##### Expected Results
 
-- The VM returns to `Running`. The last processed marker still advances on the existing API path.
-- Get and Details show `Restart: Outcome not verified`. Neither reports `COMPLETED`, a verified finish time, or a verified restart date from the legacy marker.
+- Get reports `RESTART`, `COMPLETED`, and a verified time at or after acceptance. The legacy marker still identifies the processed request.
+- In the CLI test, the VM UID is unchanged. The VM owns a `Running` VMI with a different UID from the one recorded before Restart.
+- CLI Describe and VM Details show the verified time from Get, not the legacy request time.
+
+#### TC-R5-03: Retain the last verified Restart time
+
+| Interface Change | Priority | Automation |
+|---|---|---|
+| IC-1 | critical | automated |
+
+##### Steps
+
+1. Submit Restart and supply verified completion feedback at a known time. Read Get.
+2. Accept another Restart. Read Get while it is `WAITING`, then supply matched `FAILED` feedback and read Get again.
+3. Accept a third Restart and supply matched `UNVERIFIED` feedback. Read Get again.
+
+##### Expected Results
+
+- The first Get returns `COMPLETED` and `last_verified_restart_at` equal to the known observation time.
+- Each later Get shows the latest action status. The verified time still equals the first observation time.
 
 ### R6: Existing permissions and system-only status
 
@@ -231,8 +282,10 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 |---|---|---|
 | IC-1 | critical | automated |
 
-**Steps:** 1. Use the public Update RPC with `status.power_action` in its update mask and a fabricated `COMPLETED` result. 2. Read the VM again.
-**Expected:** Update returns `InvalidArgument` for an output-only field, and the stored report is unchanged.
+**Steps:** Start with a VM that has a report and a verified restart time. With explicit public Update masks, try to write a fabricated `status.power_action` and, in a separate request, a different `status.last_verified_restart_at`. Read the VM again.
+**Expected:** Both writes return `InvalidArgument`. The stored report and verified restart time are unchanged.
+
+**Existing deployed permissions check for TC-R6-01 and TC-R6-02:** See `docs/testing/fulfillment-service.md:67` in the OSAC repo. The deployed case checks authenticated Get and List, cross-tenant hiding, and rejection of public writes to provisioning failure status. It does not exercise the new power-action fields. The two planned cases above check those fields with simulated caller permissions.
 
 ### R7: No change to work, retry policy, or compatibility
 
@@ -244,13 +297,15 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 ##### Steps
 
-1. Run the controller with identical VM power intent and a controlled AAP endpoint, once without and once with the reporting marker and new status fields.
-2. Return the same retryable failure for both runs. Use the test clock to observe the launch schedule and request payload at the AAP client boundary.
+1. Run the controller twice with equivalent hub VMs and identical power intent. Seed the power-action annotation and `status.powerActionObservation` in only one run. Record the first request at the AAP client boundary.
+2. Return the same retryable failure in both runs. Use the test clock to record the delay and capture the retry request.
+3. Request deletion after the provisioning attempt ends. Capture the delete request and read the hub object while deletion is still in progress.
 
 ##### Expected Results
 
-- Both runs send the same template, labels, and execution inputs for the same initial attempt. No reporting fields reach the job.
-- Both runs launch the next attempt at the same point in the existing retry schedule. Reporting does not add a job or alter the captured VM phase or phase timestamp.
+- For the first launch, retry, and delete, corresponding requests use the same template, labels, and inputs. Allow Kubernetes-generated metadata to differ between fixtures; it must still match each job's source VM. Neither run sends the power-action annotation or `status.powerActionObservation`. The VM spec, existing annotations, and legacy `lastRestartedAt` stay in the input.
+- Building those requests does not remove the reporting fields from the hub object.
+- Both runs use the same delay from failure to the next attempt. Reporting does not add a job or alter the captured VM phase or phase timestamp.
 
 #### TC-R7-02: Read a legacy response with no report
 
@@ -265,25 +320,24 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 ### Requirement Coverage Gaps
 
-- **R5:** TC-R5-01 checks the safe absence of a verified result, not successful Restart verification or retention of a verified time. The existing workflow does not link a replacement VMI to the accepted Restart. A later design needs that evidence and a test that a newer failure preserves a previous verified time. No separate follow-up issue has been assigned.
-- **R1 and R4:** The report does not guess when one update changes both power signals or the operator lacks the VM observation. TC-R4-02 checks that a successful Stop job without a stopped VM does not become a false completion or final failure. There is no new timeout for that case. Confirm observation availability before treating TC-R4-01 as feasible on additional templates.
+- **R4 and R5:** Deployed checks use the built-in VM template. Custom templates have not been verified. TC-R4-02 and TC-R5-01 use controlled observations to check that job success does not prove a power outcome when required evidence is missing.
 
 ### Interface Change Coverage Gaps
 
-- All six interface changes have planned cases. The component harnesses below do not by themselves prove live permission enforcement or restart verification. Deployed negative retry coverage is not planned because the existing workflow offers no deterministic fault control for that journey. TC-R2-01 uses controlled provider responses.
+- All six interface changes have planned cases. The component harnesses do not by themselves prove live permission enforcement or provider outcomes. Deployed failure and retry coverage is not planned because the current workflow lacks deterministic fault control. TC-R2-01 and TC-R5-01 use controlled provider responses.
 
 ## Summary
 
 | Metric | Count |
 |---|---|
-| Total test cases | 21 |
-| Critical | 9 |
+| Total test cases | 25 |
+| Critical | 13 |
 | High | 10 |
 | Medium | 2 |
 | Low | 0 |
-| Automated | 21 |
+| Automated | 25 |
 | Manual | 0 |
-| Requirements with test cases | 7 / 7, R5 partial |
+| Requirements with test cases | 7 / 7 |
 | Interface changes with test cases | 6 / 6 |
 
 ## Execution Matrix
@@ -292,10 +346,12 @@ Commands are planned for implementation. They select existing suites. None was r
 
 | Cases | Tier and owner | Suite to extend | Command and prerequisites | Real and simulated dependencies |
 |---|---|---|---|---|
-| R1-01, R1-02, R3-01, R6-01, R6-02 | Component integration, Fulfillment [DEV] | `fulfillment-service/internal/servers/compute_instances_server_test.go` | From `fulfillment-service/`, `ginkgo run --timeout 10m internal/servers`. Ginkgo and a container runtime for the PostgreSQL test container. | Real PostgreSQL and public/private server logic in process. Stubbed caller scopes and feedback inputs. Not a live identity-provider check. |
+| R1-01, R1-02, R3-01, R5-03, R6-01, R6-02 | Component integration, Fulfillment [DEV] | `fulfillment-service/internal/servers/compute_instances_server_test.go` | From `fulfillment-service/`, `ginkgo run --timeout 10m internal/servers`. Ginkgo and a container runtime for the PostgreSQL test container. | Real PostgreSQL and public/private server logic in process. Stubbed caller scopes and feedback inputs. Not a live identity-provider check. |
 | R1-03 | Contract, Fulfillment [DEV] | `fulfillment-service/internal/controllers/computeinstance/computeinstance_reconciler_function_test.go` | From `fulfillment-service/`, `go test ./internal/controllers/computeinstance`. | Real projection logic with test clients. Verifies the patch sent by Fulfillment, not deployment behavior. |
-| R1-02, R2-01, R4-02 | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_controller_test.go` and `computeinstance_feedback_controller_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP, VM/VMI observations, and private Fulfillment client. PostgreSQL behavior is checked in the Fulfillment row. |
-| R7-01 | Contract, Operator [DEV] | `osac-operator/internal/networktask/engine_test.go` plus the ComputeInstance caller suite above | From `osac-operator/`, `go test ./internal/networktask` and the Envtest target above for the caller. | Real job engine and ComputeInstance request construction. Fake AAP and controlled retry clock. Confirms wire input and scheduled attempts, not AAP internals. |
+| R1-02, R1-03, R2-01, R4-02, R5-01 | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_controller_test.go` and `computeinstance_feedback_controller_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP, VM/VMI observations, and private Fulfillment client. PostgreSQL behavior is checked in the Fulfillment row. |
+| R7-01 (job engine and retry schedule) | Contract, Operator [DEV] | `osac-operator/internal/networktask/engine_test.go` | From `osac-operator/`, `go test ./internal/networktask`. | Real job engine with a controlled clock, fake Kubernetes client, and fake AAP. Checks the delay and launch decisions, not live AAP. |
+| R7-01 (ComputeInstance launch inputs) | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_provision_failure_test.go` and `computeinstance_networking_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP records decoded provision and delete inputs at the client boundary. No live AAP or playbook execution. |
 | R1-04 | Unit, CLI [DEV] | `fulfillment-service/internal/cmd/cli/get/get_cmd_test.go`, `fulfillment-service/internal/cmd/cli/describe/computeinstance/describe_computeinstance_test.go`, and `fulfillment-service/internal/rendering/table_renderer_compute_instance_test.go` | From `fulfillment-service/`, `go test ./internal/cmd/cli/get ./internal/cmd/cli/describe/computeinstance ./internal/rendering`. | Real renderers and command paths with test VM data. No live API. |
 | R1-05, R3-02, R7-02 | Unit, UI [DEV] | `osac-ui/libs/ui-components/src/components/vm/ListPage/VmTable.test.tsx` and `osac-ui/libs/ui-components/src/components/vm/VmDetailsPage.test.tsx` | From `osac-ui/`, `pnpm --filter @osac/app-frontend run test VmTable.test.tsx VmDetailsPage.test.tsx`. The refresh case needs the app's query options and a controlled clock. | Real UI components with mock Connect responses. No live gRPC, cluster, or browser deployment. |
-| R4-01, R5-01 | E2E, VMaaS [QE] | `osac-ui/apps/e2e-tests/src/vmaas/lifecycle.vm.spec.ts` | From `osac-ui/`, `bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=vmaas_full_happy_basic`. Requires the deployed VMaaS flow setup, test identity, CLI access, and Chromium. | Real UI, Fulfillment, database, hub operator, AAP, and KubeVirt. The existing VM lifecycle suite owns its test VM. |
+| R4-01 (display), R5-02 (display) | E2E, VMaaS [QE] | `osac-ui/apps/e2e-tests/src/vmaas/lifecycle.vm.spec.ts` | From `osac-ui/`, `bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=full_vm_power`. Requires the deployed VMaaS flow setup, test identity, CLI access, and Chromium. | Real UI, Fulfillment, database, hub operator, AAP, and KubeVirt. The suite owns its test VM and checks the displayed and API results without direct KubeVirt reads. |
+| R4-01 and R5-02 (VM and VMI evidence) | E2E, VMaaS [QE] | `tests/e2e/vmaas/regression/lifecycle/test_vm_lifecycle.py` | From the repo root, `uv run pytest -n 0 tests/e2e/vmaas/regression/lifecycle/`. Use the built-in VM template with provider networking disabled. Follow the suite README for storage, VM image, tenant, CLI, API, and cluster prerequisites. The test runner needs read access to the hub and VM clusters. | Real CLI, Fulfillment, database, hub operator, AAP, and KubeVirt. The suite reads VM and VMI evidence for its own test VM. No browser or simulated provider data. |
