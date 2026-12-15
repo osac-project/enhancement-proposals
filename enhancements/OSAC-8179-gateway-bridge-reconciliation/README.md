@@ -28,11 +28,15 @@ a reinstall, a cluster-admin controller, or any manual step.
 
 The chart renders a small Go binary — the **bridge controller** — as a
 Deployment in the release namespace, next to the API services it
-maintains. It watches the Gateway's Pods (via the Gateway object's
-status and the Pod labels the CIO sets) and the two Services it owns,
-and rewrites the `fulfillment-api-gateway` and
+maintains. It watches the Gateway's Pods — their readiness and IP
+addresses — and rewrites the `fulfillment-api-gateway` and
 `fulfillment-internal-api-gateway` EndpointSlices whenever the set of
-ready Gateway Pod IPs changes.
+ready Gateway Pod IPs changes. The Gateway's `status.addresses` carries
+the load-balancer address, which does not change when a Pod is
+replaced; the controller must read the Pod IPs themselves. This
+requires cross-namespace Pod read access (a Role in the gateway
+namespace granting `get/list/watch` on Pods), which is the minimum
+viable permission set for the reconciliation to work.
 
 ```
 ┌──────────────────────────────────────────────────┐
@@ -41,10 +45,11 @@ ready Gateway Pod IPs changes.
 │  ┌────────────────────────────────────────────┐  │
 │  │ bridge controller Deployment              │  │
 │  │                                            │  │
-│  │  watch: Gateway Pod readiness             │  │
+│  │  watch: Gateway Pods (ready IPs)          │  │
 │  │  write: EndpointSlices (2)                │  │
 │  │  RBAC:  Role                              │  │
 │  │    create/get/patch                       │  │
+│  │    endpointslices +                       │  │
 │  │    endpointslices/restricted              │  │
 │  │    in discovery.k8s.io                    │  │
 │  └────────────────┬───────────────────────────┘  │
@@ -62,7 +67,10 @@ ready Gateway Pod IPs changes.
 
 The controller uses server-side apply with its own field manager, the
 same one the installer bridge uses, so a handoff between the two is
-seamless: whichever writes last owns the slices.
+seamless: whichever writes last owns the slices. A periodic resync
+(every 60 seconds) re-reads the Gateway's Pod state and converges even
+if a Pod event was missed — covering the install window where the
+installer bridge and the controller write concurrently.
 
 ### Definitions
 
@@ -86,16 +94,19 @@ seamless: whichever writes last owns the slices.
    and converges; no local state survives.
 5. The controller never creates or deletes the Services themselves —
    Helm owns those.
-6. If the Gateway has zero ready Pods, the controller writes empty
-   slices rather than deleting them, so the Services exist but route
-   nowhere (fail-closed).
+6. Empty slices are written only after a successful, fully synced
+   Pod observation reports zero ready Pod IPs. A failed or incomplete
+   read (informer not synced, API unreachable) keeps the last-known
+   addresses — it never writes empty, because removing routing while
+   ready Pods exist is worse than serving stale addresses.
 
 ## API and Access Changes
 
 | Interface | Change | Permissions |
 |---|---|---|
-| `discovery.k8s.io/v1 EndpointSlice` (2, in release ns) | created/patched by the controller | the controller's ServiceAccount, via a Role granting `create/get/patch` on `endpointslices/restricted` in `discovery.k8s.io` |
-| `gateway.networking.k8s.io/v1 Gateway` (in gateway namespace) | read-only watch | `get/list/watch` on Gateways in the gateway namespace (Cross-namespace Role needed) |
+| `discovery.k8s.io/v1 EndpointSlice` (2, in release ns) | created/patched by the controller | the controller's ServiceAccount, via a Role granting `create/get/patch` on both `endpointslices` and `endpointslices/restricted` in `discovery.k8s.io` — the base resource for the ordinary API requests, the subresource for the cross-namespace address admission |
+| `gateway.networking.k8s.io/v1 Gateway` (in gateway namespace) | read-only watch | `get/list/watch` on Gateways in the gateway namespace (Role in that namespace, bound via RoleBinding) |
+| `v1 Pod` (in gateway namespace) | read-only watch, filtered by the CIO's Gateway Pod labels | `get/list/watch` on Pods in the gateway namespace (same Role as above) |
 
 The `endpointslices/restricted` subresource is OpenShift's
 RestrictedEndpointsAdmission escape hatch: it authorizes writing endpoint
@@ -105,28 +116,22 @@ release namespace. Without the subresource permission, the admission
 controller rejects the write. The Role is namespace-scoped — no
 ClusterRole, no cluster-admin.
 
-The Gateway watch needs read access across namespaces. The CIO's
-Gateway's namespace is configurable (`GATEWAY_NAMESPACE`), and the
-Gateway's Pod labels carry the Gateway name. A Role in the gateway
-namespace, or a ClusterRole granting read-only Gateway access, is the
-minimum. We use a Role in the gateway namespace bound to the controller's
-ServiceAccount via a RoleBinding — created by the chart alongside the
-controller.
+A Role in the gateway namespace grants the Gateway watch, bound to the
+controller's ServiceAccount via a RoleBinding — created by the chart
+alongside the controller.
 
 ## Observability
 
-The controller exposes a `/healthz` endpoint and logs its writes at
-INFO level (slice names, address count, operation). A Prometheus metric
-`bridge_reconcile_total` counts reconciliations by result
-(`{outcome="updated"|"noop"|"error"}`). No events — the log is
-sufficient for a single-purpose controller.
+A `/healthz` endpoint, INFO-level logs (slice names, address count,
+operation) and a `bridge_reconcile_total` metric counting by result.
 
 ## Security
 
 The controller's ServiceAccount holds exactly the permissions above.
 It never reads Secrets, never writes ConfigMaps, and never touches
-resources outside the two slices and the Gateway watch. The slices carry
-only IP addresses and port numbers — no credentials, no tenant data.
+resources outside the two slices, the Gateway object, and the Gateway's
+Pods (read-only, in the gateway namespace). The slices carry only IP
+addresses and port numbers — no credentials, no tenant data.
 
 The installer bridge's admin credentials are no longer needed after the
 controller is running; the initial slice write can be done by the
@@ -137,8 +142,8 @@ doesn't exist and the controller doesn't render.
 
 ## Scale
 
-One controller per release namespace; watches one Gateway and two
-Services. Reconciliation is O(number of Gateway Pods) — typically 1-3.
+One controller per release namespace; watches one Gateway object.
+Reconciliation is O(number of Gateway addresses) — typically 1-3.
 No scaling concerns.
 
 ## Upgrade and Compatibility
@@ -153,10 +158,9 @@ replacement isn't followed) but nothing breaks immediately.
 
 ## Deployment
 
-Rendered by the chart when `ingress.driver: gatewayapi` and
-`ingress.gatewayapi.gatewayAddress` is empty. Not rendered for the
-envoy driver or the static-address path (which manages its own slices).
-Not rendered on Kind (the CIO Gateway doesn't exist there).
+Rendered when `ingress.driver: gatewayapi` and no static
+`gatewayAddress` is set. Not rendered for envoy, the static-address
+path, or Kind.
 
 ## Implementation
 
@@ -184,10 +188,12 @@ Not rendered on Kind (the CIO Gateway doesn't exist there).
 
 - The `endpointslices/restricted` subresource permission is required
   for cross-namespace Pod addresses. Without it,
-  RestrictedEndpointsAdmission silently drops the write.
-- The controller must watch the **Gateway** object (in the gateway
-  namespace), not the Pod directly — the CIO labels its Pods with the
-  Gateway name and the controller needs that mapping.
+  RestrictedEndpointsAdmission rejects the write with an authorization
+  error — verified live on the edge-16 lab.
+- The controller must read the **Gateway's Pod IPs**, not
+  `status.addresses` — the status field carries the load-balancer
+  address, which does not change on Pod replacement. Cross-namespace
+  Pod read access is required and is the minimum viable permission.
 - Server-side apply with the same field manager as the installer
   bridge is required for the adoption to be seamless; a different
   manager would conflict.
@@ -197,15 +203,12 @@ Not rendered on Kind (the CIO Gateway doesn't exist there).
 
 ## Validation Strategy
 
-- **helm-unittest**: the controller Deployment, ServiceAccount, Role
-  and RoleBinding render in gatewayapi mode; don't render in envoy
-  mode or on Kind.
-- **Offline driver suite**: the values gate excludes the controller
-  when a static `gatewayAddress` is set.
-- **Live (edge-16)**: install in gatewayapi mode, kill the Gateway Pod,
-  verify the slices re-point and traffic recovers within 30 seconds.
-- **Live (edge-16)**: restart the controller Pod, verify it converges
-  without a re-install.
+- **helm-unittest**: the controller's Deployment, ServiceAccount,
+  Role and RoleBinding render in gatewayapi mode; don't render in
+  envoy mode, on Kind, or with a static `gatewayAddress` set.
+- **Live (edge-16)**: kill the Gateway Pod, verify the slices re-point
+  and traffic recovers within 30 seconds; restart the controller Pod,
+  verify it converges without a re-install.
 
 ## Alternatives
 
@@ -217,9 +220,8 @@ Not rendered on Kind (the CIO Gateway doesn't exist there).
   constraint and the chart-owned lifecycle.
 - **A mutating webhook.** Over-engineered for a two-object watch loop;
   adds admission-chain complexity and failure modes.
-- **Keep the static `gatewayAddress` path as the answer.** It shifts
-  the problem to the operator (re-read the IP after every replacement)
-  and doesn't work for the default install path.
+- **The static `gatewayAddress` path.** Shifts the problem to the
+  operator and doesn't work for the default install path.
 
 ## Tech debt management
 
