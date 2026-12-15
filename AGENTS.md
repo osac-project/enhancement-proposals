@@ -49,7 +49,7 @@ Hooks:
 
 ### Automated EP Review
 
-`.github/workflows/ep-review.yml` was retired; EP, design and test-plan reviews now run from the **EP Review Claw** OCE agent (`osac-dev-bot`). It posts one comment per review type per PR (updated in place): `prd-review` for changed `prd.md`, `design-review` for changed `design.md` (or legacy `README.md`), `test-plan-score` for changed `TestPlan.md`. Reviews land within ~10 minutes of a push. Document filenames match case-insensitively.
+Automated EP / design / test-plan reviews are posted by the **EP Review Claw** (OCE agent) as one comment per review type, updated in place; they land within ~10 minutes of a push. No action needed — do not try to trigger or re-run them.
 
 ### Review Requirements
 
