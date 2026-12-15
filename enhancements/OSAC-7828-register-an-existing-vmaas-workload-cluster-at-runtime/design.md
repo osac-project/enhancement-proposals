@@ -65,7 +65,7 @@ before implementation. Registration uses private gRPC and
 | Interface | Change |
 |---|---|
 | IC-1 · WorkloadClusters Create, Get, List and projection | Accept VMaaS alone or with one MaaS role. Require `spec.source_hub` and `spec.secret` for VMaaS. Project the registration ID and resolved OSAC Secret ID. Report pinned identity and credential/target conditions in private status. |
-| IC-2 · Update, Delete and Hub feedback | Permit pre-activation cancellation and versioned in-place Secret rotation. First activation commits the UID and staged revision together. Reject stale writes with `Aborted`. Updates to protected fields return `InvalidArgument`. Delete outside the VMaaS-only pending case returns `PermissionDenied` for VMaaS records. |
+| IC-2 · Update, Delete and Hub feedback | Permit pre-activation cancellation and versioned in-place Secret rotation. A private Hub approval write checks the current source revision and records the approved staged credential. First approval also pins the UID. Reject stale writes with `Aborted`. Updates to protected fields return `InvalidArgument`. Delete outside the VMaaS-only pending case returns `PermissionDenied` for VMaaS records. |
 | IC-3 · Admin CLI and UI | Support create, describe/readiness, cancellation and rotation through the private service and Secret API. Retain `--types vmaas` and `--secret` as the proposed CLI inputs. |
 | IC-4 · VM runtime | Add the immutable `osac.openshift.io/vm-cluster` annotation to ComputeInstance CRs and propagate it to VM NetworkAttachments. Target-side AAP jobs receive the same ID as `osac_job_vars.cluster.id`. Tenant VM and console APIs keep their existing request shape. |
 | IC-5 · Install | Replace legacy target configuration with runtime registration for fresh installs. |
@@ -101,29 +101,46 @@ requires provider networking disabled. Report an unmet prerequisite before
 activation. An explicitly registered Hub can use the supported local
 networking and storage profile.
 
-**Commit first activation.** Store each verified first candidate in a
-separate immutable staging Secret owned by the WorkloadCluster CR. Only the
-verification controller can read staging Secrets. Re-read the source revision
-before requesting activation. Fulfillment's versioned
-activation write commits the UID and exact staged Secret identity and revision
-on the registration in one transaction. Require the same eligibility and
-registration attempt, and lock the ready canonical NetworkClass assignment
-through commit. A pending or incompatible Hub assignment leaves the slot
-cancellable. The successful write decides the pin when a source update
-overlaps activation. Use the committed tuple after an ambiguous write or restart.
+**Approve a credential.** Store each verified candidate in an immutable
+staging Secret owned by the registration CR and readable by the verification
+controller. The selected Hub submits the source Secret version, kubeconfig
+digest, target UID and staged Secret identity in a versioned approval request.
+Fulfillment holds the source Secret row lock shared with `Secrets.Update`
+through the approval commit. Under that lock, compare the source version and
+the digest of the current Vault payload with the verified candidate. A mismatch
+returns `Aborted` and leaves the last approved credential in service.
+Keep the digest internal. Verify the registration attempt and eligibility in
+the same transaction.
 
-**Publish and rotate.** The operator populates the named runtime Secret only
-after reading the committed tuple. Initial publication uses its exact staged
-revision. A stale initial candidate has no publication path. Later rotations
-read the committed UID and verify a match before checking permissions or
-publishing. Read the runtime Secret's `resourceVersion` before rechecking
-the current source revision. Update that version atomically with the
-kubeconfig, source revision, UID and verification time. A conflict restarts
-verification from fresh reads. Initial publication may fill an empty runtime
-Secret. A populated Secret takes the rotation path. Clear staging Secrets after
-publication or cancellation, including late creates. Keep the winning staged
-revision until publication succeeds. A missing staged credential requires a
-new candidate proven against the already committed UID.
+First approval also pins the target UID and locks the ready canonical
+NetworkClass assignment through commit. A pending or incompatible assignment
+leaves the slot cancellable. Later approvals require the same pinned UID.
+The approval commit orders rotation against a provider update. If the update
+wins, the superseded candidate cannot be applied. If approval wins, the
+credential remains approved until a newer approval commits. A provider waits
+for the new revision to be applied before revoking the previous credential.
+
+**Apply the approval.** Read the committed approval after a conflict, ambiguous
+response or restart. Project its exact staged bytes, UID, source revision,
+monotonic approval generation and verification time into the named Hub Secret
+in one `resourceVersion`-guarded update. Skip projection if the runtime
+Secret already holds the same or a later generation. Publish readiness for
+a replacement after applying it and syncing its watches. Resume unapplied
+approvals from staging. Keep referenced
+staging Secrets until application succeeds or a newer approval replaces them.
+Clean up unreferenced stages after the transaction outcome is known, including
+late creates after cancellation. If the committed stage is missing, reverify a
+candidate for the pinned UID and approve it through the same transaction.
+
+**Revalidate the applied credential.** Probe it every five minutes and on
+restart, independently of reading or verifying a replacement. Check the
+pinned target identity, required access and watch health. On success, refresh
+the applied revision's verification time with a guarded write to the same
+Secret. Discard the probe if the generation changed or a newer probe already
+committed. A refresh leaves the credential and watches in place.
+An unsuccessful probe leaves the timestamp
+unchanged and marks the target unavailable. Report a rejected candidate
+separately through `VMaaSCredentialsReady`.
 
 **Guard rails.** Cancellation and first activation compete on the same
 Fulfillment record version. Before activation, Delete a VMaaS-only record
@@ -159,9 +176,10 @@ ComputeInstance or Tenant storage binding before fetching the approved kubeconfi
 VM-linked networking jobs check the NetworkAttachment's binding. AAP's Hub
 client still handles OSAC CRs and finalizers. The console resolves from the
 authorized ComputeInstance. Both require the named Secret's CR ownership,
-an available registration, verification within 15 minutes, and matching
-pinned UIDs in the credential record and target API. Use one credential
-revision for each job or session. A queued job or retry resolves the latest
+an available registration, and matching pinned UIDs in the credential record
+and target API. Apply the 15-minute verification limit to the credential
+read from the named Secret. Use one credential revision for each job or
+session. A queued job or retry resolves the latest
 approved revision at startup. Keep Kubernetes operations explicit in target
 roles, including the co-located Hub profile.
 
@@ -187,7 +205,7 @@ material inside the execution environment for the job's lifetime.
 | Missing registration or first check fails | New ComputeInstances report target unavailable and wait. No VM jobs launch. Correct the prerequisite, rotate the source credential or cancel before activation. |
 | Candidate rejected or watch sync times out | Keep the approved client and credential if healthy. Report the failed check in `VMaaSCredentialsReady`. Retry on the same pinned target. |
 | Target becomes unavailable | Set `VMaaSAvailable=False`. Retain last observed VM state, job identity and cleanup finalizers. Retry and requeue after recovery. No management-cluster fallback. |
-| Feedback interrupted | The Hub continues using and checking an activated target. Fulfillment's displayed observation may lag. First activation waits for the commit. |
+| Feedback or approval interrupted | Status delivery failures can delay displayed observations. Approval failures hold the candidate. The Hub continues revalidating the applied credential independently. |
 
 ### RBAC / Tenancy
 
@@ -276,4 +294,4 @@ Final: revise @ design 0.17.0 - 88d2544, workspace main @ 161e425c8
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","revise","respond","respond","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"161e425c8","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","revise","respond","respond","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
