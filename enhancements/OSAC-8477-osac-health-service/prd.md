@@ -43,9 +43,11 @@ each needs its own data.
 
 For the first-attempt share we count each install once, including those that
 never succeed, and divide the ones that succeeded first time by that count, over
-the same period. The sources are the run history of
-the CaaS, VMaaS and BMaaS e2e lanes and the Enclave installs, for the last 90
-days. For the diagnosis time we take the last 15 to 20 failed or retried
+the same period. The sources are the run history of the CaaS, VMaaS and BMaaS
+e2e lanes and the Enclave installs. The 90-day window and the 15-to-20 sample
+size are provisional: 90 days spans several chart releases, and 15 to 20 is what
+one person can analyze by hand. We keep them unless the first data shows too few
+installs. For the diagnosis time we take the last 15 to 20 failed or retried
 installs (CI lanes, Enclave runs, support threads) and record what failed, how
 it was found, how long that took, and whether a before-install or
 after-install check would have caught it. The sample is the most recent
@@ -96,7 +98,10 @@ those installs. Targets get set once both baselines are attached here.
   prerequisites of the services I plan to enable, and only those, without
   installing anything, so that I find and fix an unsupported OpenShift version,
   a missing operator or CRD, or a missing Secret before I start an install, and
-  requirements of services I don't use don't block me.
+  requirements of services I don't use don't block me. A problem the install
+  preflight would report shows up under the same name and with the same fix, so
+  that I learn one vocabulary. On a cluster missing a required operator, the
+  check fails before installation and names the operator.
 - As a Cloud Infrastructure Admin, I want the check to confirm that the
   external services OSAC will use (PostgreSQL, Kafka, Vault, the identity
   provider, and the image registry or mirror) can be reached, that their
@@ -108,10 +113,6 @@ those installs. Targets get set once both baselines are attached here.
   service was tested from, so that I know whether it was my machine or the
   cluster. A service that my machine can reach but the cluster can't is never
   reported as passing for OSAC.
-- As a Cloud Infrastructure Admin, I want a problem the install preflight would
-  report to show up under the same name and with the same fix, so that I only
-  learn one vocabulary. On a cluster missing a required operator, the check
-  fails before installation and names the operator.
 
 ### After installation
 
@@ -126,9 +127,10 @@ those installs. Targets get set once both baselines are attached here.
   - **degraded** otherwise: nothing required fails, but some check warns, can't
     be determined, or fails without blocking. A component that is still rolling
     out is degraded for up to 10 minutes after its rollout started, then not
-    ready. The 10 minutes is the Kubernetes default progress deadline for a
-    Deployment; the limit applies to each component on its own and the admin can
-    change it.
+    ready. The 10 minutes is a wall-clock limit of this check, provisional and
+    chosen near the Kubernetes default progress deadline; it applies to each
+    component on its own and the admin can change it. A rollout that is still
+    progressing after it is reported as not ready.
 
 ### Both situations
 
