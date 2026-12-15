@@ -185,7 +185,7 @@ in A5.
 | # | Scenario | Requirement | Expected Behavior |
 |---|---|---|---|
 | C1 | Register hub-only, spoke-only, and dual-type records with the corresponding role configurations. Supply a kubeconfig Secret for records that include the MaaS Hub type. | FR-1 | Each configuration persists its declared `cluster_types`; a spoke-only record succeeds without a Secret. |
-| C2 | Request `CLUSTER_TYPE_CLAAS`. On builds that lack runtime VMaaS registration, also request `CLUSTER_TYPE_VMAAS`. | FR-1 | Each applicable request returns `InvalidArgument`. |
+| C2 | Request `CLUSTER_TYPE_CLAAS` in each image. Run the `CLUSTER_TYPE_VMAAS` Create against the OSAC-6488 baseline image containing the shared WorkloadCluster API before OSAC-7828, then against an image containing OSAC-7828 with `global.services.vmaas.enabled=false`. Select and record the deployed image digest and source revision for each run. | FR-1 | CLaaS returns `InvalidArgument` in both images. VMaaS returns `InvalidArgument` on the baseline and `Unavailable` on the OSAC-7828 image with VMaaS disabled. TC-FR1-01 in the OSAC-7828 plan covers Create with VMaaS enabled. |
 | C3 | List by MaaS Hub `maas-east`, spoke type, and inference or combined role | FR-5 | Excludes hub-only records, ingress-only spokes, unlinked spokes, and spokes on `maas-west` |
 | C4 | Placement filters by Available=True | FR-5 | Unavailable clusters excluded |
 
