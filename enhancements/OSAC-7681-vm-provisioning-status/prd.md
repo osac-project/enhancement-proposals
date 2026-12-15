@@ -16,6 +16,7 @@ Today, VMaaS users can see an overall VM state, but it does not show which provi
 
 ## Out of Scope
 
+- A general timestamp for when provisioning details last changed, beyond the per-step start time and latest failure observation time already required.
 - Ongoing configuration-change progress and failure visibility, covered by [OSAC-7158](https://redhat.atlassian.net/browse/OSAC-7158). The latest configuration-application result remains separate from provisioning success. Start, stop, and restart status, covered by [OSAC-7682](https://redhat.atlassian.net/browse/OSAC-7682), and deletion-time access are also out of scope.
 - Changes to retry policy or failure classification, manual retry controls, cancellation, or root-cause analysis for every provider failure.
 - Full operation history, notifications, or new infrastructure diagnostics dashboards.
@@ -57,7 +58,9 @@ Today, VMaaS users can see an overall VM state, but it does not show which provi
 
 ## Provenance
 
-Authored: revise @ prd 0.13.0 - 88d2544, workspace OSAC-7681-vm-provisioning-status @ 1585ed92c
-Phases: draft, revise, revise
+Authored: draft @ prd 0.13.0 - 88d2544, workspace OSAC-7681-vm-provisioning-status @ 1585ed92c
+Final: revise @ prd 0.13.0 - 88d2544, workspace OSAC-7681-vm-provisioning-status @ 1585ed92c (56 behind origin/main)
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"1585ed92c","source_repo_branch":"OSAC-7681-vm-provisioning-status","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+> Context changed between draft and revise.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"1585ed92c","source_repo_branch":"OSAC-7681-vm-provisioning-status","commits_behind_main":56,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

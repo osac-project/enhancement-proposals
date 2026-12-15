@@ -116,7 +116,7 @@ The PRD specifies the user-visible timing facts without prescribing how the API 
 
 #### Decision (D6)
 
-Show when each provisioning step began and, during a scheduled or active retry, when the latest failure was observed. The UI may calculate elapsed time from the step start; UX/design decides whether and how to display it. Do not require a separate timestamp for the retry's transition from scheduled to running. Replace the shown failure time if a later attempt fails.
+The general “details last changed” timestamp from the original Jira Definition of Done is not required for this feature. The timing facts in scope are when each provisioning step began and, during a scheduled or active retry, when the latest failure was observed. The UI may calculate elapsed time from the step start; UX/design decides whether and how to display it. A separate timestamp for the retry's transition from scheduled to running is not required. Replace the shown failure time if a later attempt fails.
 
 ---
 
