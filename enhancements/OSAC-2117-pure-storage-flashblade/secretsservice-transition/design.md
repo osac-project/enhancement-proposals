@@ -68,7 +68,7 @@ Admins own Realm allocation and assign each Realm to one tenant per array, as fo
 
 ## Scale
 
-Resolve once per backend per dispatch. SecretsService has no Kubernetes watch, so the operator polls assignment metadata while onboarding is incomplete. Put the Secret ID and `data_revision` in the config version and AAP inputs. Retry failed jobs with the existing 2-minute base backoff, doubling to a 30-minute cap. A changed version submits a new launch immediately, bypassing remaining backoff. The AAP storage template runs one job at a time, so a slow job can queue unrelated tenants; this change keeps that capacity. A successful job sets Ready only when its version still matches the current assignment. Ready tenants use explicit refresh.
+Resolve once per backend per dispatch. Without a Kubernetes watch, the operator polls assignment metadata while onboarding is incomplete. Include the Secret ID and `data_revision` in the config version and AAP inputs. Retry failed Pure onboarding jobs at the existing 2-minute base, doubling to a 30-minute cap; change the backend failure guard, which otherwise waits for an external trigger. A changed version bypasses backoff, but does not cancel or overlap a running job. Keep Ready false and submit the latest version after the active job terminates. The AAP template runs one storage job at a time, so unrelated tenants can queue behind it. Set Ready only when the successful job version matches the current assignment. Ready tenants use explicit refresh.
 
 ## Upgrade and Compatibility
 
