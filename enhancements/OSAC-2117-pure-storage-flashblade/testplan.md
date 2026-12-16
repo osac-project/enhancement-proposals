@@ -7,8 +7,8 @@ This plan traces four transition behaviors from the PRD and design to four inter
 | Requirement | Observable behavior |
 | --- | --- |
 | R1 | Authorized admin records an assignment. Tiers on the same backend share it. Access follows shared SecretsService permissions. |
-| R2 | Missing, incomplete, ambiguous, or mismatched data blocks provisioning before any FlashBlade call. The admin can correct it and recover. |
-| R3 | Trusted automation uses the assigned credential at execution. A platform admin can refresh the CLaaS runtime token. Launch inputs, job history, provisioning responses, status, and logs omit the value. |
+| R2 | Structural assignment errors block before any FlashBlade call. AAP checks token authenticity at use; rejection causes no provisioning mutation and keeps onboarding not ready. |
+| R3 | Trusted automation uses the assigned credential at execution. Refresh validates a candidate before writing and restores the prior token on guarded verification failure. Launch inputs, job history, provisioning responses, status, and logs omit token values. |
 | R4 | The assignment preserves VMaaS and CLaaS workflows and the Pure CSI request contract. CLaaS can provision after manual rotation and revocation. |
 
 Thirteen cases cover four requirements and four interfaces. Ten are critical and three are high priority. Eight are automated and five are manual. Execution is pending.
@@ -24,11 +24,11 @@ Use the design's `flashblade-east` backend ID and `acme` assignment. Add `beta` 
 | TC-R1-01 | Protected preparation can be written and read by authorized identities | IC-1 | Component integration, Fulfillment DEV |
 | TC-R1-02 | Two tiers share a record and a second tenant remains isolated | IC-1 | Unit, operator DEV |
 | TC-R1-03 | Endpoint-only Pure backend registration is limited to NFS use | IC-1 | Component integration, Fulfillment DEV |
-| TC-R2-01 | Invalid assignment stops the affected dispatch and recovers after correction | IC-1, IC-2 | Envtest, operator DEV |
+| TC-R2-01 | Invalid assignment blocks dispatch and partial onboarding recovers safely | IC-1, IC-2 | Envtest and Kind, operator and AAP DEV |
 | TC-R2-02 | AAP rejects malformed or mismatched input before provider calls | IC-2, IC-3 | Unit and component integration, AAP DEV |
 | TC-R3-01 | Trusted AAP jobs resolve the expected Secret without credential exposure | IC-2 | Contract, operator and AAP DEV |
 | TC-R3-02 | Concurrent onboarding and retries keep runtime outputs isolated | IC-3 | Component integration, AAP DEV |
-| TC-R3-03 | Credential refresh updates only the bound controller Secret | IC-4 | Unit and component integration, AAP DEV |
+| TC-R3-03 | Refresh validates and safely restores the bound controller Secret | IC-4 | Unit and component integration, AAP DEV |
 | TC-R3-04 | Authorized refresh reads the new token from deployed SecretsService | IC-4 | Contract, AAP DEV |
 | TC-R4-01 | The provisioner uses the expected controller and CSI request shape | IC-3 | Envtest, operator DEV |
 | TC-R4-02 | CLaaS tenant can create and mount a PVC | IC-3 | E2E, QE |
@@ -82,13 +82,13 @@ Use the design's `flashblade-east` backend ID and `acme` assignment. Add `beta` 
 
 ### R2 — Validation and recovery
 
-#### TC-R2-01 — Invalid assignment stops dispatch and recovers after correction
+#### TC-R2-01 — Invalid assignment blocks dispatch and partial onboarding recovers safely
 
 | Interface change | Priority | Automation |
 | --- | --- | --- |
 | IC-1, IC-2 | critical | automated |
 
-**Preconditions.** The Acme fixture has one eligible NFS backend. Use a 5-second status-poll interval and record each AAP launch.
+**Preconditions.** The Acme fixture has one eligible NFS backend. Use a 5-second status-poll interval and record each AAP launch and controller Secret update.
 
 1. Reconcile each variation independently. Inspect the resolver result, tenant status and recorded launches.
 
@@ -101,10 +101,10 @@ Use the design's `flashblade-east` backend ID and `acme` assignment. Add `beta` 
    | Acme bundle omits `credentials.token` | `FailedPrecondition`, missing `credentials.token` |
    | Acme CLaaS tier selections reference two distinct Pure backend IDs | CLaaS supports one Pure backend per tenant |
 
-2. Restore the valid fixture. After the initial dispatch, report a terminal assignment rejection. Reconcile once at the same Secret ID and revision 1.
-3. Correct only the Secret. Test both the same ID at revision 2 and a replacement ID at revision 1. Run the scheduled reconcile with the catalog and Kubernetes inputs unchanged.
+2. Use a missing-token assignment to trigger a terminal failure. Reconcile once more at the same Secret ID and revision 1. Then correct the same record to valid token A at revision 2, start onboarding, and inject a later setup failure after the controller Secret is created.
+3. Update only the assignment token to a nonempty invalid token B at revision 3. Run the scheduled reconcile. Then update the same record to valid token C at revision 4 and reconcile again with catalog and Kubernetes inputs unchanged. Inspect the fetched bundle, AAP launch and existing controller Secret after each retry.
 
-**Expected.** Invalid preparation sets `StorageBackendReady=False` with the affected backend and safe diagnostic. The affected dispatch records zero launches and requeues after 5 seconds. An unchanged terminal assignment failure adds zero Vault reads and zero launches. Each valid correction adds exactly one launch with the canonical Secret ID, omitting the token. Existing runtime ownership and Realm remain intact. Status and errors omit credential values.
+**Expected.** Structural errors set `StorageBackendReady=False`, make zero FlashBlade calls and zero launches, and requeue after 5 seconds. The unchanged terminal failure adds zero Vault reads and zero launches. Revision 2 triggers one launch with the canonical Secret ID and no token in its inputs; setup creates the controller Secret with token A, then fails before storage is ready. Revision 3 triggers one read-only auth check but no Secret write or provisioning mutation; readiness stays false and token A remains in place. The readiness message identifies the tenant, backend and correction without the token. Revision 4 triggers one launch. AAP authenticates token C and updates only `APIToken` on the existing controller Secret before storage becomes ready; its UID, route, Service and other fields remain unchanged. If authentication or the guarded update fails, readiness stays false and the existing token remains in place. Status and errors omit credential values.
 
 #### TC-R2-02 — AAP rejects malformed or mismatched input before provider calls
 
@@ -157,20 +157,20 @@ Use the design's `flashblade-east` backend ID and `acme` assignment. Add `beta` 
 
 Each CLaaS controller Secret records its own source ID and its route records the canonical backend name. Teardown removes Acme's classes, runtime Secrets, route and controller resources. Beta's resources stay intact. The source lookup records zero assignment writes or deletes.
 
-#### TC-R3-03 — Credential refresh updates only the bound controller Secret
+#### TC-R3-03 — Refresh validates and safely restores the bound controller Secret
 
 | Interface change | Priority | Automation |
 | --- | --- | --- |
 | IC-4 | critical | automated |
 
-**Preconditions.** Acme and Beta are onboarded. Their runtime Secrets store their source IDs and both routes identify `flashblade-east`. The Acme fixture has a new synthetic token under the same assignment ID.
+**Preconditions.** Acme and Beta are onboarded. Their runtime Secrets store their source IDs and both routes identify `flashblade-east`. The Acme fixture has a new synthetic token under the same assignment ID. The controlled FlashBlade endpoint records read-only authentication requests and accepts or rejects supplied tokens.
 
 1. Run the Acme refresh with its tenant name and backend ID. Repeat it with the same source token.
-2. Repeat independently with a wrong backend ID, Beta's source ID with Beta's valid bundle, a different Realm or NFS endpoint, a deleting tenant, a reused tenant name with a new UID, and a missing controller Secret.
+2. Try a nonempty invalid token and return unauthorized from the read-only authentication request. Repeat with a wrong backend ID, Beta's source ID, a different Realm or NFS endpoint, a deleting tenant, a reused tenant name with a new UID, and a missing controller Secret.
 3. Change the runtime Secret version before the first write. Verify the retry revalidates the original UID. Repeat with three version conflicts, deletion and a same-name replacement using a different UID.
-4. Change the source revision or replace the route before the pre-write recheck. Separately, finish a setup run that read the old token after a successful refresh.
+4. After a valid candidate is patched, make post-patch verification fail. Verify rollback with the same Secret UID and candidate still present; repeat after replacing the Secret or changing `APIToken` so the rollback guard fails. Change the source revision or route before the pre-write recheck. Separately, finish a setup run that read the old token after a successful refresh.
 
-**Expected.** Refresh changes only Acme's `APIToken`. Repetition produces zero writes. Three conflicts exhaust the retry budget. Invalid inputs, stale source or route, and missing or replaced Secrets leave the runtime unchanged. Late setup preserves the refreshed token. Beta's Secret, both routes, classes, Services and Deployments stay intact. The refresh does not call FlashBlade or expose a token.
+**Expected.** A valid candidate receives one read-only authentication request before the token-only Secret patch. An unauthorized candidate produces zero Secret writes and no provisioning mutation, leaving the prior token in place. Repetition produces zero writes. Three conflicts exhaust the retry budget. Invalid bindings, stale source or route, and missing or replaced Secrets leave the runtime unchanged and make no provider calls. If post-patch verification fails, restore the prior token only when the original Secret UID still contains the candidate; otherwise leave the current Secret untouched and report a redacted failure. The AAP job identifies tenant, backend and the required correction without exposing the token. Late setup preserves the refreshed token. Beta's Secret, both routes, classes, Services and Deployments stay intact. FlashBlade receives no mutation and no token is exposed.
 
 #### TC-R3-04 — Authorized refresh reads the new token from deployed SecretsService
 
@@ -180,10 +180,10 @@ Each CLaaS controller Secret records its own source ID and its route records the
 
 **Preconditions.** The deployed lab has the refresh template and reader attached. Acme has a ready CLaaS runtime fixture bound to its deployed SecretsService record. Use the authorized platform and ordinary AAP identities from TC-R3-01.
 
-1. Update the source token in place. Verify the runtime Secret still holds the prior value. As a platform admin, launch a fresh refresh for Acme and its backend.
+1. Update the source to a nonempty invalid token and launch a fresh refresh. Confirm it fails with no runtime Secret change. Then update the same record to a valid replacement token and launch a fresh refresh for Acme and its backend.
 2. Attempt launch as the ordinary identity. As a platform admin, try supplying an extra Secret ID input and relaunching the completed job. Inspect job parameters, responses, events, logs and artifacts.
 
-**Expected.** The fresh job reads through Fulfillment and Vault and updates only the bound runtime Secret. The ordinary launch and native relaunch cause zero writes. An extra input cannot replace the bound Secret ID. Neither token is visible in the inspected job surfaces.
+**Expected.** The invalid candidate fails during the read-only auth check before writing and leaves the prior runtime token intact. The AAP job status and events identify the tenant, backend and correction needed. The valid job reads through Fulfillment and Vault and updates only the bound runtime Secret. The ordinary launch and native relaunch cause zero writes. An extra input cannot replace the bound Secret ID. Neither token is visible in the inspected job surfaces.
 
 ### R4 — Existing service and CSI behavior
 
@@ -252,9 +252,10 @@ Each CLaaS controller Secret records its own source ID and its route records the
 | TC-R2-01, TC-R4-01 | Extend `osac-operator/internal/controller/storage_controller_test.go` and the proposed `osac-operator/internal/controller/pure_vendor_provisioner_integration_test.go`. From `osac-operator/`, run `make test` with Envtest assets. [Provider PR #2957](https://github.com/osac-project/osac/pull/2957) | Real Envtest API and etcd, controlled SecretsService and AAP, recording CSI client. |
 | TC-R2-02 (unit) | Extend AAP lookup coverage in `tests/unit/plugins/lookup/test_fulfillment_token.py` and tenant mapping in `tests/unit/test_compute_instance_jit_storage_target.py`. From `osac-aap/`, run `uv run --group development pytest tests/unit`. | Synthetic bundle, launch and SecretsService fixtures. |
 | TC-R2-02 (Kind), TC-R3-02 | From `osac-aap/`, run `STORAGE_TESTS_ENABLED=true make test` after the provider PRs land. Proposed additions to `tests/integration/targets/pure_storage_setup/tasks/main.yml`, `pure_storage_ensure_sc/tasks/main.yml` and `pure_storage_multi_tenant/tasks/main.yml` under the same targets directory. Use `tests/integration/targets/compute_instance_create/` for the VM branch. [VMaaS #1531](https://github.com/osac-project/osac/pull/1531) · [CLaaS #2957](https://github.com/osac-project/osac/pull/2957) | Real Ansible and Kind API, mock FlashBlade, a recording fake SecretsService lookup, fixture CSI resources and VM/DV CRDs. Deployed AAP, Fulfillment, Vault and vendor I/O are outside this fixture. |
+| TC-R2-01 (Kind) | Extend the `pure_storage_setup` and `pure_storage_multi_tenant` targets from #2957. From `osac-aap/`, run `STORAGE_TESTS_ENABLED=true make test`. | Real Ansible and Kind API with fake SecretsService and FlashBlade auth. Prove an incomplete retry updates the existing controller token before readiness and a rejected candidate leaves it unchanged. |
 | TC-R3-01 | Manual contract run through the AAP gateway in a deployed lab. Install the transition playbooks and reader, then use the storage backend, cluster storage and compute instance templates. No shell working directory applies. No dedicated automated runner or Pure-specific runner ticket or owner is assigned. [AAP contract infrastructure](https://redhat.atlassian.net/browse/OSAC-4843) | Real operator, AAP, execution environment, Fulfillment and Vault. Synthetic records and controlled FlashBlade endpoint. The earlier lookup check used a synthetic playbook. |
-| TC-R3-03 (Unit) | Extend `tests/unit/plugins/lookup/test_fulfillment_token.py` and add proposed `tests/unit/test_pure_storage_refresh.py`. From `osac-aap/`, run `uv run --group development pytest tests/unit`. | Synthetic records and controlled runtime state. |
-| TC-R3-03 (Kind) | Extend the pending `tests/integration/targets/pure_storage_setup/tasks/main.yml` and `pure_storage_multi_tenant/tasks/main.yml` targets from #2957. From `osac-aap/`, run `STORAGE_TESTS_ENABLED=true make test`. | Real Ansible and Kind API with fake SecretsService and CSI fixtures. Checks version conflicts and the Secret update. |
+| TC-R3-03 (Unit) | Extend `tests/unit/plugins/lookup/test_fulfillment_token.py` and add proposed `tests/unit/test_pure_storage_refresh.py`. From `osac-aap/`, run `uv run --group development pytest tests/unit`. | Synthetic records, controlled token authentication and runtime state. Check pre-write rejection and rollback guards. |
+| TC-R3-03 (Kind) | Extend the pending `tests/integration/targets/pure_storage_setup/tasks/main.yml` and `pure_storage_multi_tenant/tasks/main.yml` targets from #2957. From `osac-aap/`, run `STORAGE_TESTS_ENABLED=true make test`. | Real Ansible and Kind API with fake SecretsService, FlashBlade auth and CSI fixtures. Checks version conflicts, token-only patch and conditional rollback. |
 | TC-R3-04 | Follow the manual AAP contract procedure in a deployed lab with the refresh template installed. No shell working directory applies. No dedicated automated runner or Pure-specific runner ticket or owner is assigned. [AAP contract infrastructure](https://redhat.atlassian.net/browse/OSAC-4843) | Deployed AAP/EE, Fulfillment, Vault and hub Kubernetes. Synthetic tokens and fixture controller. |
 | TC-R4-02, TC-R4-03, TC-R4-04 | Follow the manual QE procedures on a Pure-backed environment with matching templates, tiers and guest access. For rotation the lab admin must be able to issue and revoke tokens on a dedicated test Realm. Reuse cluster setup from `tests/e2e/storage/test_caas_cluster_storage.py` and disk setup from `tests/e2e/vmaas/sanity/test_compute_instance_storage_tier.py`. No shell working directory applies. No lab owner or dedicated follow-up ticket is assigned. | Real FlashBlade and vendor CSI, deployed OSAC stack, cluster and VM workload I/O. Only TC-R4-04 proves authenticated CSI after revocation. |
 

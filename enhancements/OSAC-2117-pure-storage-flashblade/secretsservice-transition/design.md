@@ -3,7 +3,7 @@ title: pure-flashblade-secretsservice-transition
 authors:
   - Zoltan Szabo
 creation-date: 2026-12-09
-last-updated: 2026-12-11
+last-updated: 2026-12-16
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-2117
   - https://redhat.atlassian.net/browse/OSAC-8683
@@ -17,7 +17,7 @@ see-also:
 
 # Pure FlashBlade SecretsService transition
 
-An admin's SecretsService assignment replaces Pure Realm pool checkout. The operator sends the validated assignment and Secret ID to AAP, which reads the token at execution. [Original design](../design.md) · [PRD](../prd.md)
+A SecretsService assignment replaces Pure Realm pool checkout. The operator validates the assignment and passes its ID and routing fields to AAP. AAP reads the token at execution and configures the existing CLaaS and VMaaS paths. CLaaS token rotation uses an on-demand refresh job. [Original design](../design.md) · [PRD](../prd.md)
 
 ## High-Level Design
 
@@ -43,8 +43,8 @@ flowchart LR
 ### Guard Rails
 
 1. Resolve one active assignment per tenant and backend and share it across that backend's tiers.
-2. Validate the assignment before dispatch and validate again at the relevant AAP consumer before provider calls.
-3. Keep the token in SecretsService and platform-controlled runtime Secrets.
+2. Validate the assignment before dispatch and again in AAP before FlashBlade provisioning or mutation. Token authentication uses a separate read-only request.
+3. Persist tokens only in SecretsService and platform-controlled runtime Secrets; keep transient AAP values under `no_log`.
 4. Preserve runtime ownership, Realm and teardown order across repeat jobs.
 
 ## API and Access Changes
@@ -58,7 +58,7 @@ flowchart LR
 
 ## Observability
 
-Use existing storage readiness, AAP job status and events with redacted failure reasons.
+Use existing storage readiness, AAP job status and events. Include the tenant, backend and correction needed. Never include credential values.
 
 ## Security
 
@@ -138,7 +138,9 @@ osac_job_vars:
       secret_id: "019b0601-1079-7a77-849d-74cd9a92300a"
 ```
 
-AAP takes the tenant from the existing resource context and selects the entry for the tier's backend ID. Match the fresh bundle's provider, Realm and NFS endpoint to that entry before using the token. Derive names such as `acme-realm::nfs-server` and `acme-realm::nfs-export` using the existing convention. [Preparation role](https://github.com/osac-project/osac/blob/2b855ff1ed74564e4e016058288466fa9796064e/osac-aap/collections/ansible_collections/osac/service/roles/pure_realm/tasks/main.yaml#L731-L739)
+AAP takes the tenant from the existing resource context and selects the entry for the tier's backend ID. Match the fresh bundle's provider, Realm and NFS endpoint to that entry before provisioning. Derive names such as `acme-realm::nfs-server` and `acme-realm::nfs-export` using the existing convention. [Preparation role](https://github.com/osac-project/osac/blob/2b855ff1ed74564e4e016058288466fa9796064e/osac-aap/collections/ansible_collections/osac/service/roles/pure_realm/tasks/main.yaml#L731-L739)
+
+SecretsService Create and Update validate assignment shape, not token authenticity, and make no FlashBlade call. At AAP execution, structurally invalid or mismatched assignments stop before any FlashBlade call. For a structurally valid assignment, AAP first authenticates the token with a read-only request to the recorded management endpoint and Realm. If FlashBlade rejects it, stop before provisioning mutations and report a redacted, actionable failure.
 
 In the shared Pure preflight, require AAP's `awx_job_launch_type` to be `manual`, the value for fresh direct API launches. Apply the check only to branches that consume Pure assignments, including just-in-time VM class creation. A workflow wrapper needs equivalent replay protection before it can use this handoff.
 
@@ -157,18 +159,24 @@ Update `credentials.token` in place. Launch `refresh-pure-claas-credential` with
 
 Fresh onboarding records the backend name on the hub route and source ID on the controller Secret. Bind both to the full tenant UID and backend ID. Refresh verifies the active tenant, bindings and mounted Secret. Reuse Pure preflight with the recorded ID and the address derived from tenant and backend names. Match provider, Realm and NFS endpoint to the runtime.
 
-Setup initializes `APIToken` only on Secret creation. Refresh pins the runtime Secret UID before fetching the source. Recheck route and source revisions before a conditional token-only patch. Retry version conflicts twice with backoff and revalidation on the original UID. Reject absent or changed bindings.
+After the read-only authentication check succeeds, fresh setup creates the controller Secret with the assigned token. If onboarding is still incomplete on retry, resolve the current assignment and pin the existing Secret UID. Use the same auth check, recheck the assignment revision immediately before a conditional update of only `APIToken`, then report storage ready. If authentication or the write fails, leave the token unchanged and readiness false. Ready tenants use the explicit refresh path.
 
-Keep the old token valid through refresh and verification. Qualify per-tenant Secret reload on PX-CSI 26.3.0. Verify FlashBlade audit attributes CSI operations to the replacement identity before and after revocation. [CLaaS provider defaults](https://github.com/osac-project/osac/blob/2b855ff1ed74564e4e016058288466fa9796064e/osac-aap/collections/ansible_collections/osac/templates/roles/pure_storage/defaults/main.yaml) · [Portworx reload behavior](https://docs.portworx.com/portworx-csi/faq#how-are-changes-to-purejson-reflected-in-the-kubernetes-cluster)
+For refresh, pin the runtime Secret UID before fetching the source. Use the same auth check before a conditional token-only patch. Recheck route and source revisions immediately before writing. Retry version conflicts twice with backoff and revalidation on the original UID. Reject absent or changed bindings.
+
+Keep the previous token in a `no_log` job variable through post-patch verification. If verification fails, restore it only with a conditional patch that confirms the original Secret UID and that `APIToken` still equals the attempted candidate. If either check fails, leave the Secret untouched and report a redacted failure.
+
+Keep the old FlashBlade token valid until refresh and CSI verification succeed. Qualify per-tenant Secret reload on PX-CSI 26.3.0. Verify FlashBlade audit attributes CSI operations to the replacement identity before and after revocation. [CLaaS provider defaults](https://github.com/osac-project/osac/blob/2b855ff1ed74564e4e016058288466fa9796064e/osac-aap/collections/ansible_collections/osac/templates/roles/pure_storage/defaults/main.yaml) · [Portworx reload behavior](https://docs.portworx.com/portworx-csi/faq#how-are-changes-to-purejson-reflected-in-the-kubernetes-cluster)
 
 ### Failure Handling and Recovery
 
 | Failure | What happens | Recovery | What the admin sees |
 | --- | --- | --- | --- |
-| Missing, ambiguous or invalid assignment | Skip dispatch. | Follow the tier to its backend. If `pure-nfs` points to `flashblade-east`, Acme's record is `acme--flashblade-east` in the default project of `system`. Correct the record and let the storage status poll retry. | Tenant storage readiness identifies the tenant, backend and required correction. |
+| Missing, ambiguous or structurally invalid assignment | Skip dispatch before any FlashBlade call. | Follow the tier to its backend. If `pure-nfs` points to `flashblade-east`, Acme's record is `acme--flashblade-east` in the default project of `system`. Correct the record and let the storage status poll retry. | Tenant storage readiness identifies the tenant, backend and required correction. |
+| FlashBlade rejects the assigned token | Stop before provisioning mutations. Leave an existing runtime Secret unchanged and keep onboarding not ready. | The CSP corrects the source assignment; retry through the existing status poll or refresh job. | Readiness or AAP job status identifies tenant and backend and says the assigned token was rejected. It includes no token value. |
 | Stale job input or a different Realm on an existing runtime record | Stop before provider calls and preserve existing resources. | Include the Secret ID and Vault `data_revision` in the config version for failed tenant onboarding. Poll by exact address. Fetch the bundle and dispatch again after a valid revision changes that version. Fresh VM provisioning resolves the current assignment. | Tenant status and job events show the mismatch. |
+| Corrected assignment during incomplete CLaaS onboarding | Reconcile the existing controller Secret to the current, validated assignment before reporting storage ready. Ready tenants use the explicit refresh path. | Correct the source record and let the failed-onboarding status poll retry. | Storage readiness reports a redacted failure if validation or the guarded write fails. |
 | Missing or invalid routing record | Stop CSI dispatch. | Restore the routing record before retrying the volume request. | Volume provisioning reports a routing error. |
-| Refresh fails | Preserve the controller and route. | Correct the record and start a fresh refresh. Verify CSI before revocation. | AAP reports the safe failure reason. |
+| Refresh authentication or verification fails | Keep the controller and route. Reject invalid candidates before writing; conditionally restore the previous token if verification fails. | If the rollback guard no longer matches, leave the Secret untouched and resolve the concurrent change before retrying. Verify CSI before revoking the old token. | AAP reports the redacted failure reason to the platform admin, who can ask the CSP to correct the assignment. |
 
 ### Gotchas
 
@@ -182,7 +190,7 @@ Unit and Envtest cover validation, dispatch, retry and CSI requests. Kind covers
 ## Alternatives
 
 - **Password survey.** A deployed AAP 4.7.16 check showed that relaunch reuses the old token.
-- **Store tokens as AAP credentials.** Create a credential for each tenant and backend and inject its token into the job. OSAC would sync the stored copy from SecretsService, attach the credential at launch, and clean it up.
+- **Store tokens as AAP credentials.** Per-assignment credentials isolate tokens in AAP, but OSAC would need to sync a second copy and manage its create, rotation, expiry and cleanup lifecycle. The chosen reference-only handoff keeps SecretsService authoritative and avoids passing tokens in job parameters. Its accepted interim cost is cross-tenant `Secrets/Get`, restricted to trusted Pure templates until OSAC-5308 adds owner-checked reads.
 - **Keep the Pure pool.** Its Lease serializes claims, but pool selection moves Realm allocation into onboarding and keeps a second configuration path.
 
 ## Tech debt management
@@ -203,8 +211,8 @@ None.
 ## Provenance
 
 Authored: draft @ design 0.17.0 - 49da173, workspace main @ 789b85485
-Final: revise @ design 0.17.0 - 88d2544, workspace main @ 845f56531 (5 behind origin/main)
+Final: revise @ design 0.17.0 - 3bf4464, workspace main @ cb24d415c
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"845f56531","source_repo_branch":"main","commits_behind_main":5,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"cb24d415c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
