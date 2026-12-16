@@ -64,7 +64,7 @@ flowchart LR
 | IC-5 Hub ComputeInstance and AAP job input | The ComputeInstance carries group IDs only. The AAP job receives the rules for those IDs. | Fulfillment controller, operator and AAP. |
 | IC-6 PlacementGroups | `PlacementGroups` supports `Create`, `Get`, `List`, `Update` and `Delete`. Each group has a string ID, standard tenant/project metadata, and a spec containing only `mode` and `strength`. Group reads return placement status, identifying affected or waiting VMs by ID and reason. Membership is set on each VM through `spec.placement_group_ids`. | Corresponding ComputeInstance access in scope. No admin role required. |
 
-Create a group empty. While any VM belongs to it, even a stopped VM, Fulfillment rejects rule edits and group deletion (`FailedPrecondition`).
+Create a group empty. While any VM belongs to it, even a stopped VM, Fulfillment rejects rule edits and group deletion (`FailedPrecondition`). Fulfillment also rejects group deletion with `FailedPrecondition` while any VM is still listed as waiting for placement rule removal.
 
 To join or leave, update the VM's group IDs. Omit the field from the update mask to keep its memberships. Include it to replace the list. An empty list detaches the VM from every group. Deleting a VM removes only its memberships and needs no extra permission.
 
@@ -146,8 +146,8 @@ None.
 ## Provenance
 
 Authored: draft @ design 0.17.0 - 3bf4464, workspace prd/OSAC-1759 @ 75d9542 (22 behind origin/main)
-Final: respond @ design 0.17.0 - 3bf4464, workspace design/OSAC-1759 @ 2f26a07
+Final: respond @ design 0.17.0 - 3bf4464, workspace design/OSAC-1759 @ 18f7da2
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"2f26a07","source_repo_branch":"design/OSAC-1759","commits_behind_main":0,"commits_ahead_main":2,"main_ref":"main","phases":["draft","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"18f7da2","source_repo_branch":"design/OSAC-1759","commits_behind_main":0,"commits_ahead_main":3,"main_ref":"main","phases":["draft","revise","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

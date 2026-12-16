@@ -197,7 +197,7 @@ Create groups and member VMs in the same tenant and project unless testing rejec
 
 **F + O.** Stop downstream reconciliation, attach B to A's group, then detach B before downstream recovery. Resume projection and restart the operator with a delayed completion for the older job. Inspect hub objects, job input and public status. **Expect:** affected VMs converge to the latest configuration including the removed membership; stale job completion neither restores a detached group nor clears pending. Reconciliation does not set a restart or migration request.
 
-With the rule already applied to the last member, pause AAP, detach the VM and restart the operator. Verify the VM no longer lists the group, but the group still reports the VM ID and “Waiting for placement rule removal.” Resume AAP. Once the old settings are gone from the template, verify the entry clears and the empty group reports `pending/waiting_for_peers`.
+With the rule already applied to the last member, pause AAP and detach the VM. Verify the VM no longer lists the group. Try deleting the empty group; expect `FailedPrecondition`. Restart the operator and verify the group still reports the VM ID and “Waiting for placement rule removal.” Resume AAP. Once the old settings are gone from the template, verify the entry clears and the empty group reports `pending/waiting_for_peers`. Retry deletion; expect success.
 
 #### TC-R4-05: AAP temporarily unavailable
 | Interface Change | Priority | Automation |
@@ -307,7 +307,7 @@ With the rule already applied to the last member, pause AAP, detach the VM and r
 | IC-1, IC-6 | critical | automated |
 
 **Preconditions:** F; real PostgreSQL and two authorized clients. Use transaction barriers and independent fresh groups for each race.
-1. With a single stopped member, try mode and strength updates and Delete. Detach the VM; verify both edits and explicit deletion now work.
+1. With a single stopped member, try mode and strength updates and Delete. Detach the VM; verify both rule edits now work. Once rule removal is complete, verify explicit deletion succeeds.
 2. Race the first attachment against a rule edit, then separately against deletion. Force each lock order. Read stored references, group state and returned status.
 
 **Expected:** All in-use mutations fail with `FailedPrecondition` and change nothing. If attachment wins, edit/delete fails. If edit wins, the VM joins under the edited rule. If deletion wins, attachment fails without a dangling reference. Stopping a VM never unlocks its group.
