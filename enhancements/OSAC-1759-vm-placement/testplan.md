@@ -197,6 +197,8 @@ Create groups and member VMs in the same tenant and project unless testing rejec
 
 **F + O.** Stop downstream reconciliation, attach B to A's group, then detach B before downstream recovery. Resume projection and restart the operator with a delayed completion for the older job. Inspect hub objects, job input and public status. **Expect:** affected VMs converge to the latest configuration including the removed membership; stale job completion neither restores a detached group nor clears pending. Reconciliation does not set a restart or migration request.
 
+With the rule already applied to the last member, pause AAP, detach the VM and restart the operator. Verify the VM no longer lists the group, but the group still reports the VM ID and “Waiting for placement rule removal.” Resume AAP. Once the old settings are gone from the template, verify the entry clears and the empty group reports `pending/waiting_for_peers`.
+
 #### TC-R4-05: AAP temporarily unavailable
 | Interface Change | Priority | Automation |
 |---|---|---|

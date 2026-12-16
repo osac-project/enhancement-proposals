@@ -105,7 +105,7 @@ Use OSAC 0.7 on OCP 4.22 with matching OpenShift Virtualization 4.22. A group ap
 
 ## Implementation
 
-1. **Fulfillment** checks scope, permissions and in-use references. A VM stores only its own group IDs. Fulfillment finds a group's members by looking up the VMs that reference it. It saves changed references and marks the affected groups pending in one transaction. A membership edit counts as a group update even if already pending. Unrelated edits do not reset placement status. Generate public APIs from private protos.
+1. **Fulfillment** checks scope, permissions and in-use references. A VM stores only its own group IDs. Fulfillment finds a group's members by looking up the VMs that reference it. It saves changed references and marks the affected groups pending in one transaction. On detach, the same transaction records the VM ID in the old group’s status with the reason “Waiting for placement rule removal.” The VM is no longer a member. After a restart, the operator reads that entry and retries against the VM’s current memberships. It clears the entry once it confirms the old group’s settings are gone from the template or the template no longer exists. Until then, the group stays `pending/applying_rule` unless the VM rejoins. A membership edit counts as a group update even if already pending. Unrelated edits do not reset placement status. Generate public APIs from private protos.
 2. **The Fulfillment controller** copies the VM's group IDs to its hub ComputeInstance. The operator reads the referenced rules from Fulfillment and passes them to the existing AAP provisioning job.
 3. **The AAP VM role** updates group labels in `spec.template.metadata.labels` and placement terms in `spec.template.spec.affinity`. When a VM leaves a group, remove that group's settings. Preserve unrelated settings and never request a restart for a membership change.
 4. **KubeVirt and Kubernetes** handle scheduling through the normal VM lifecycle.
@@ -146,8 +146,8 @@ None.
 ## Provenance
 
 Authored: draft @ design 0.17.0 - 3bf4464, workspace prd/OSAC-1759 @ 75d9542 (22 behind origin/main)
-Final: respond @ design 0.17.0 - 3bf4464, workspace design/OSAC-1759 @ 7aeac15
+Final: respond @ design 0.17.0 - 3bf4464, workspace design/OSAC-1759 @ 2f26a07
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"7aeac15","source_repo_branch":"design/OSAC-1759","commits_behind_main":0,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"2f26a07","source_repo_branch":"design/OSAC-1759","commits_behind_main":0,"commits_ahead_main":2,"main_ref":"main","phases":["draft","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
