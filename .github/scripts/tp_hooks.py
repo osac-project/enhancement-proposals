@@ -63,6 +63,7 @@ class TestPlanHooks:
             if review_snapshot is not None else None
         )
         self._score_comment_cache = {}
+        self.publication_failed = False
 
     def _gh(self, args, check=False):
         result = subprocess.run(
@@ -485,6 +486,8 @@ class TestPlanHooks:
 
     def apply_labels(self, ticket_key, verdict, mode, work_dir,
                      rc=None, gate_errors=None, **kw):
+        """Publish results; expose nonfatal score failures without changing hook returns."""
+        self.publication_failed = False
         skill_name = (kw.get("ticket") or {}).get("_skill_name", "") or mode or ""
         if skill_name in ("test-plan-create", "generate"):
             self._apply_generate(ticket_key, verdict, work_dir, **kw)
@@ -671,11 +674,11 @@ class TestPlanHooks:
         updated = self._upsert_score_comment(pr_number, comment)
         print(f"  [{ticket_key}] {'Updated' if updated else 'Posted'} scoring comment")
 
-        self._publish_score_labels(pr_number, verdict_str)
+        self._publish_score_labels(pr_number, verdict_str, nonfatal=True)
         print(f"  [{ticket_key}] Score: {total}/10 ({verdict_str})")
 
-    def _publish_score_labels(self, pr_number, verdict):
-        for label in (self.scored_label, *VERDICT_LABELS[verdict]):
+    def _publish_score_labels(self, pr_number, verdict, *, nonfatal=False):
+        for label_index, label in enumerate((self.scored_label, *VERDICT_LABELS[verdict])):
             live = self.ensure_current()
             if live is not None or self.score_revision is not None:
                 labels = live.get("labels") if isinstance(live, dict) else None
@@ -686,8 +689,19 @@ class TestPlanHooks:
                     raise ReviewReadError("GitHub returned invalid PR labels")
                 if any(item["name"] == label for item in labels):
                     continue
-            self._gh(["pr", "edit", pr_number, "--repo", self.repo,
-                      "--add-label", label], check=True)
+            try:
+                self._gh(["pr", "edit", pr_number, "--repo", self.repo,
+                          "--add-label", label], check=True)
+            except (RuntimeError, subprocess.TimeoutExpired):
+                if not nonfatal:
+                    raise
+                kind = "scored" if label_index == 0 else (
+                    "human-sign-off" if verdict == "Ready" else "rubric-fail"
+                )
+                print(f"  [TP-{pr_number}] WARNING: Score label publication failed (kind={kind})",
+                      file=sys.stderr)
+                self.publication_failed = True
+                continue
             print(f"  [TP-{pr_number}] Added score label {label}")
 
     def _apply_respond(self, ticket_key, verdict, work_dir, **kw):

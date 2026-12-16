@@ -1,10 +1,12 @@
 import base64
+import io
 import json
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -218,6 +220,12 @@ class ScoreRecoveryTests(unittest.TestCase):
     TICKET = {"headRefOid": HEAD}
 
     def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.work_dir = Path(directory) / "workdir-test-plan-score"
+        self.enterContext(chdir(directory))
+        self.enterContext(patch.dict(os.environ, {
+            "GITHUB_STEP_SUMMARY": str(Path(directory) / "step-summary.md"),
+        }))
         self.comment = None
         self.labels = set()
         self.writes = []
@@ -251,19 +259,18 @@ class ScoreRecoveryTests(unittest.TestCase):
 
     def _retry(self, hooks):
         with patch.object(hooks, "_gh", side_effect=self._gh):
-            return hooks.check_already_scored("TP-42", self.TICKET, "resolve", ".")
+            return hooks.check_already_scored("TP-42", self.TICKET, "resolve", self.work_dir)
 
     def _score(self, hooks, verdict):
         rubric = {"verdict": verdict, "scores": {
             "specificity": 2, "grounding": 2, "scope_fidelity": 2,
             "actionability": 2, "consistency": 2,
         }}
-        with tempfile.TemporaryDirectory() as temp, \
-                patch.object(hooks, "_gh", side_effect=self._gh), \
+        with patch.object(hooks, "_gh", side_effect=self._gh), \
                 patch.object(hooks, "write_context"), \
                 patch.object(tp_review, "render_prompt", return_value="rubric"), \
                 patch.object(tp_review, "request_verdict", return_value=(rubric, {})) as model:
-            tp_review.run_review(hooks, "test-plan-score", "TP-42", self.TICKET, Path(temp) / "review",
+            tp_review.run_review(hooks, "test-plan-score", "TP-42", self.TICKET, self.work_dir,
                                  model="fixture")
         return model.call_count
 
@@ -275,16 +282,17 @@ class ScoreRecoveryTests(unittest.TestCase):
                 self.labels.clear()
                 self.writes.clear()
                 self.fail_label = policy[interrupted]
-                with self.assertRaisesRegex(RuntimeError, "label write failed"):
-                    self._score(self._hooks(), "Ready")
-                self.assertEqual(self.writes, ["comment", *policy[:interrupted + 1]])
-                self.assertEqual(self.labels, set(policy[:interrupted]))
+                hooks = self._hooks()
+                self.assertEqual(self._score(hooks, "Ready"), 1)
+                self.assertIs(hooks.publication_failed, True)
+                self.assertEqual(self.writes, ["comment", *policy])
+                self.assertEqual(self.labels, set(policy) - {policy[interrupted]})
                 self.assertIn("test-plan-review-bot:result:v1", self.comment["body"])
                 self.fail_label = None
                 self.writes.clear()
 
                 self.assertEqual(self._score(self._hooks(), "Ready"), 0)
-                self.assertEqual(self.writes, policy[interrupted:])
+                self.assertEqual(self.writes, [policy[interrupted]])
                 self.assertEqual(self.labels, set(policy))
                 self.writes.clear()
                 self.assertEqual(self._score(self._hooks(), "Ready"), 0)
@@ -303,6 +311,68 @@ class ScoreRecoveryTests(unittest.TestCase):
                 self.writes.clear()
                 self.assertEqual(self._score(self._hooks(), verdict), 0)
                 self.assertEqual(self.writes, expected)
+
+    def test_recovery_label_failure_remains_fatal_and_retryable(self):
+        self._score(self._hooks(), "Ready")
+        self.labels.clear()
+        self.writes.clear()
+        self.fail_label = "test-plan-scored"
+        with self.assertRaisesRegex(RuntimeError, "label write failed"):
+            self._retry(self._hooks())
+        self.assertEqual(self.writes, ["test-plan-scored"])
+        self.fail_label = None
+        self.writes.clear()
+        self.assertIsNotNone(self._retry(self._hooks()))
+        self.assertEqual(self.writes, ["test-plan-scored", "test-plan-human-sign-off"])
+
+    def test_recovery_timeout_remains_fatal(self):
+        self._score(self._hooks(), "Ready")
+        self.labels.clear()
+        timeout = subprocess.TimeoutExpired(["gh", "dummy-command"], 120)
+        hooks = self._hooks()
+        with patch.object(hooks, "_gh", side_effect=timeout) as mutation:
+            with self.assertRaises(subprocess.TimeoutExpired) as caught:
+                hooks._publish_score_labels("42", "Ready")
+        self.assertIs(caught.exception, timeout)
+        mutation.assert_called_once()
+        self.assertIs(hooks.publication_failed, False)
+
+    def test_failed_same_revision_recovery_preserves_prior_outputs(self):
+        hooks = self._hooks()
+        self._score(hooks, "Ready")
+        with tempfile.TemporaryDirectory() as directory:
+            work_dir = Path(directory) / "review"
+            work_dir.mkdir()
+            for filename in ("verdict.json", "testplan-output.md"):
+                (work_dir / filename).write_text("preceding output")
+            failure = ReviewReadError("dummy read failure")
+            self.labels.clear()
+            self.current.side_effect = failure
+            with patch.object(hooks, "_gh", side_effect=self._gh), patch.object(
+                tp_review, "complete", side_effect=AssertionError("Unexpected model call"),
+            ):
+                with self.assertRaises(ReviewReadError) as caught:
+                    tp_review.run_review(hooks, "test-plan-score", "TP-42", self.TICKET,
+                                         work_dir, model="fixture")
+            self.assertIs(caught.exception, failure)
+            for filename in ("verdict.json", "testplan-output.md"):
+                self.assertTrue((work_dir / filename).exists())
+                self.assertEqual((work_dir / filename).read_text(), "preceding output")
+
+    def test_nonfatal_publication_does_not_swallow_currentness_failures(self):
+        for error in (ReviewSkipped("PR moved"), ReviewReadError("invalid PR labels"),
+                      subprocess.TimeoutExpired(["gh", "dummy-read"], 120)):
+            with self.subTest(error=type(error)):
+                self.labels.clear()
+                self.writes.clear()
+                self.current.side_effect = [{"labels": []}, error]
+                hooks = self._hooks()
+                with patch.object(hooks, "_gh", side_effect=self._gh):
+                    with self.assertRaises(type(error)) as caught:
+                        hooks._publish_score_labels("42", "Ready", nonfatal=True)
+                self.assertIs(caught.exception, error)
+                self.assertEqual(self.writes, ["test-plan-scored"])
+                self.assertIs(hooks.publication_failed, False)
 
     def test_invalid_model_verdict_cannot_publish(self):
         with self.assertRaisesRegex(ValueError, "verdict must be"):
@@ -403,6 +473,72 @@ class ScoreRecoveryTests(unittest.TestCase):
 
 
 class ApplyScoreTests(unittest.TestCase):
+    def test_label_failures_report_failure_without_changing_hook_returns(self):
+        for verdict in ("Ready", "Rework"):
+            for failed_edit in (0, 1, None):
+                with self.subTest(verdict=verdict, failed_edit=failed_edit):
+                    hooks = TestPlanHooks(repo="test/repo", skills_path="/tmp")
+                    responses = [subprocess.CompletedProcess(
+                        ["gh"], 1 if index == failed_edit else 0,
+                        stdout="", stderr="label-failure-sentinel",
+                    ) for index in range(2)]
+                    warning = io.StringIO()
+                    with patch.object(hooks, "_upsert_score_comment") as comment, patch(
+                        "tp_hooks.subprocess.run", side_effect=responses,
+                    ) as run, patch("sys.stderr", warning):
+                        result = hooks.apply_labels(
+                            "TP-42", {"verdict": verdict}, "resolve", "/tmp",
+                            ticket={"_skill_name": "test-plan-score"},
+                        )
+                    self.assertIsNone(result)
+                    self.assertIs(hooks.publication_failed, failed_edit is not None)
+                    comment.assert_called_once()
+                    self.assertEqual(run.call_count, 2)
+                    if failed_edit is None:
+                        self.assertEqual(warning.getvalue(), "")
+                    else:
+                        kind = "scored" if failed_edit == 0 else (
+                            "human-sign-off" if verdict == "Ready" else "rubric-fail"
+                        )
+                        self.assertEqual(
+                            warning.getvalue(),
+                            f"  [TP-42] WARNING: Score label publication failed (kind={kind})\n",
+                        )
+                    self.assertNotIn("label-failure-sentinel", warning.getvalue())
+
+    def test_custom_score_label_is_not_copied_to_warning(self):
+        hooks = TestPlanHooks(
+            repo="test/repo", skills_path="/tmp", scored_label="secret-label-sentinel",
+        )
+        warning = io.StringIO()
+        with patch.object(hooks, "_upsert_score_comment"), patch(
+            "tp_hooks.subprocess.run", return_value=subprocess.CompletedProcess(
+                ["gh"], 1, stdout="", stderr="secret-error-sentinel",
+            ),
+        ) as run, patch("sys.stderr", warning):
+            self.assertIsNone(hooks.apply_labels(
+                "TP-42", {"verdict": "Revise"}, "resolve", "/tmp",
+            ))
+        run.assert_called_once()
+        command, = run.call_args.args
+        self.assertEqual(command[command.index("--add-label") + 1], "secret-label-sentinel")
+        self.assertIs(hooks.publication_failed, True)
+        self.assertEqual(warning.getvalue(),
+                         "  [TP-42] WARNING: Score label publication failed (kind=scored)\n")
+
+    def test_score_noop_and_shadow_do_not_report_publication_failure(self):
+        for shadow, verdict in ((False, {}), (True, {"verdict": "Ready"})):
+            with self.subTest(shadow=shadow):
+                hooks = TestPlanHooks(repo="test/repo", skills_path="/tmp", shadow=shadow)
+                hooks.publication_failed = True
+                with patch.object(hooks, "_gh") as gh:
+                    self.assertIsNone(hooks.apply_labels(
+                        "TP-42", verdict, "resolve", "/tmp",
+                        ticket={"_skill_name": "test-plan-score"},
+                    ))
+                gh.assert_not_called()
+                self.assertIs(hooks.publication_failed, False)
+
     def test_apply_score_writes_marker_and_head_sha(self):
         hooks = TestPlanHooks(repo="test/repo", skills_path="/tmp", shadow=False)
         captured = {}
@@ -492,6 +628,32 @@ class ApplyRespondTests(unittest.TestCase):
                     ticket={"_ep_slug": "osac-42"},
                 )
         gh.assert_not_called()
+
+
+class ScoreRecoveryIsolationTests(unittest.TestCase):
+    def test_recovery_fixture_preserves_ambient_workdir_and_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ambient = Path(directory)
+            (ambient / "workdir-test-plan-score").mkdir()
+            (ambient / "workdir-test-plan-score" / "keep.txt").write_text("preceding output")
+            summary = ambient / "summary.md"
+            summary.write_text("preceding summary\n")
+            before = {str(path.relative_to(ambient)): path.read_bytes()
+                      for path in ambient.rglob("*") if path.is_file()}
+            with chdir(ambient), patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
+                fixture = ScoreRecoveryTests()
+                try:
+                    fixture.setUp()
+                    with patch("tp_hooks.subprocess.run", side_effect=AssertionError(
+                        "Unexpected GitHub command",
+                    )):
+                        fixture.test_score_entrypoint_uses_live_labels_and_keeps_the_base_only_skip()
+                finally:
+                    fixture.doCleanups()
+                self.assertEqual(Path.cwd(), ambient)
+            after = {str(path.relative_to(ambient)): path.read_bytes()
+                     for path in ambient.rglob("*") if path.is_file()}
+            self.assertEqual(after, before)
 
 
 if __name__ == "__main__":
