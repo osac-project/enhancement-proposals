@@ -3,7 +3,7 @@ title: vm-power-action-status
 authors:
   - clobrano
 creation-date: 2026-12-10
-last-updated: 2026-12-15
+last-updated: 2026-12-16
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7682
 prd: "prd.md"
@@ -137,7 +137,7 @@ status.powerActionObservation (optional, operator-owned)
 
 `before` records the VM and, for Restart, the predecessor VMI. Use the existing hub spec fingerprint. No new hash, RPC, or database table.
 
-**Record a new power action.** Compare the VM’s requested power setting (`spec.run_strategy`) before and after the update under the existing row lock. `Halted` to `Always` records Start. `Always` to `Halted` records Stop. Treat an unset value as unknown. Filling or clearing it alone leaves the report unchanged. A changed restart signal newer than the processed marker records Restart. Compare timestamps at hub precision. Do not record Create, a rejected request, a no-op, or a replay. When one accepted update changes both power signals, clear the previous action ID in that write. Do not guess an action. Acceptance rules stay the same.
+**Record a new power action.** Under the existing row lock, compare `spec.run_strategy` before and after an accepted Update. An explicit change to `Always` records Start; a change to `Halted` records Stop, including when the previous value was unset. Classify by the requested value, not a template default; templates may have different defaults, and supported templates must honor an explicit value. An unchanged value is a no-op and creates no new report. Clearing the field is not an explicit Start or Stop request. If one Update also changes the restart signal, apply the combined-update rule below rather than classifying either individual action. Otherwise, a changed restart signal newer than the processed marker records Restart. Compare timestamps at hub precision. Do not record Create, a rejected request, a no-op, or a replay. When one accepted update changes both power signals, clear the previous action ID in that write. Acceptance rules stay the same.
 
 For a combined update, keep any prior report. If it is `WAITING`, `IN_PROGRESS`, or `RETRYING`, set `UNVERIFIED` and clear `retry_stage`. Explain: “OSAC could not confirm this action after a newer power update.” If no report exists, show none.
 
@@ -203,4 +203,4 @@ Final: revise @ design 0.17.0 - 88d2544, workspace osac-wt-OSAC-7682-design @ c9
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"osac-wt-OSAC-7682-design","commits_behind_main":78,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"osac-wt-OSAC-7682-design","commits_behind_main":78,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

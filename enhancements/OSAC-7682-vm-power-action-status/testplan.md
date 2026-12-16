@@ -46,14 +46,15 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 1. Use the existing API update to change an authorized VM from `Always` to `Halted`. Read the update response, then Get and List the VM.
 2. Supply matched `FAILED` feedback. Repeat the same Stop update and make a separate non-power edit. Get the VM again.
 3. Send an effective Start update. Get and List the VM again.
-4. Seed a separate VM with no stored `run_strategy` and a retained report. Update only `spec.run_strategy` to `Always`, then Get the VM.
+4. Seed two separate VMs with no stored `run_strategy` and a retained final report. Update one VM's `spec.run_strategy` to `Always` and the other's to `Halted`, then Get both VMs.
 
 ##### Expected Results
 
 - The initial response and reads contain `STOP`, `WAITING`, and the same `accepted_at`, separate from power state.
 - The no-op and non-power edit retain `STOP`, `FAILED`, and its timestamps and explanation.
 - The new response contains `START`, `WAITING`, and its new `accepted_at`. The prior failure text and finish time are absent.
-- For the separate VM, Update and Get return `Always` and the previous report unchanged. No new Start report appears.
+- For the first separate VM, Update and Get return `Always` and a new `START`, `WAITING` report with a new `accepted_at`; the retained report is replaced.
+- For the second separate VM, Update and Get return `Halted` and a new `STOP`, `WAITING` report with a new `accepted_at`; the retained report is replaced.
 
 #### TC-R1-02: Ignore late feedback for a replaced action
 
