@@ -29,7 +29,9 @@ For 0.7, tenants can use `ScheduledOperation` to schedule recurring Start or Sto
 
   - Authorized tenants can list, create, edit, and delete schedules through the existing VM UI, CLI, and API. Deleting a schedule stops future runs and preserves the target resource. [Clarify: R1.Q1] [Clarify: R1.Q2]
   - A schedule uses minute-resolution cron and an IANA time zone. OSAC accepts Start and Stop on existing VMs in 0.7 and rejects unsupported action and target combinations, invalid schedules, and missing targets at creation.
-  - OSAC enforces tenant isolation when users manage schedules and when schedules run. It checks the owner's permission to perform the action on the target before each run. Cross-tenant access is denied. If the owner's permission is revoked or the target is deleted, the scheduled action does not run and the outcome includes a reason. Creating a schedule grants no additional permissions on the target. To edit a schedule, the editor needs permission to edit it and permission to perform the resulting action on its target. The target is fixed at creation.
+  - The tenant owns the schedule. OSAC runs it on the tenant's behalf using a service identity explicitly authorized for the action and target. Only authorized users can configure that delegation. OSAC enforces tenant isolation and records the creator and editors in the audit trail. [Clarify: R2.Q1]
+  - OSAC checks the service identity's permissions before each run. Removing the creator's tenant access alone leaves the next scheduled action eligible. If the service identity loses permission or the target is deleted, the run reports `FAILED` with the reason and the action does not run.
+  - To edit a schedule, the editor needs permission to edit it and perform the resulting action on its target. The target is fixed at creation. Creating or editing a schedule grants no additional permissions on the target.
 
 - As a Tenant User or Tenant Admin, I want to see the latest run on a schedule so that I can tell whether the scheduled action completed.
 
@@ -43,7 +45,7 @@ For 0.7, tenants can use `ScheduledOperation` to schedule recurring Start or Sto
 ### Tenant Admin
 
 - As a Tenant Admin, I want a tenant-wide schedule list so that I can find schedules across my tenant. [Clarify: R1.Q1]
-- As a Tenant Admin, I want to inspect and delete tenant schedules and edit them when authorized so that I can manage recurring operations for the tenant. An admin edit preserves the original owner's execution authority.
+- As a Tenant Admin, I want to inspect and delete tenant schedules and edit them when authorized so that I can manage recurring operations for the tenant. Runs use the tenant's authorized service identity after an admin edit.
 
 ### Tenant User / Tenant Admin — First integration in 0.7
 
@@ -51,7 +53,7 @@ For 0.7, tenants can use `ScheduledOperation` to schedule recurring Start or Sto
 
   - A scheduled Start or Stop reports `SUCCESS` only after the VM reaches the requested power state. For example, an accepted Start request followed by a VM that is still stopped has yet to meet the success condition. If the completion timeout expires before the VM reaches the requested state, the run reports `FAILED` and identifies the expected state in the reason. The timeout duration is TBD in the technical design. [Clarify: R1.Q4] [OSAC-4337](https://redhat.atlassian.net/browse/OSAC-4337)
   - Manual Start and Stop remain available. For example, if a scheduled Stop is delayed and the tenant subsequently starts the VM, the older Stop cannot override that newer change. The same rule applies to a newer accepted scheduled power change. When a newer accepted power change prevents the older occurrence from starting, the older occurrence reports `MISSED`. If the newer change supersedes an already-started run before OSAC observes the requested state, the older run reports `FAILED`. The latest-run view, when showing that run, and the OSAC event both report that a newer power change superseded it.
-  - Only occurrences authorized at run time count toward same-minute conflicts. If the Stop owner's permission has been revoked, the Stop reports `FAILED` with a permission reason and an authorized Start remains eligible. When authorized opposite actions are due for the same VM in the same UTC minute, all conflicting occurrences report `MISSED`. For example, if two authorized Starts and one authorized Stop are due, all three report `MISSED`.
+  - Only occurrences authorized at run time count toward same-minute conflicts. If the execution identity's permission to Stop has been revoked, the Stop reports `FAILED` with a permission reason and an authorized Start remains eligible. When authorized opposite actions are due for the same VM in the same UTC minute, all conflicting occurrences report `MISSED`. For example, if two authorized Starts and one authorized Stop are due, all three report `MISSED`.
 
 ## Dependencies
 
@@ -68,4 +70,4 @@ Final: respond @ prd 0.13.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behi
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","draft","draft","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","draft","draft","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

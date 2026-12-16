@@ -2,7 +2,7 @@
 
 ## Status
 
-- Rounds completed: 1
+- Rounds completed: 2
 - Open gaps: 0 in this round
 - Exit criteria met: Yes
 
@@ -71,3 +71,21 @@ Acceptance criteria must verify the resulting VM power state.
 #### Decision (D4)
 
 A scheduled Start or Stop reports SUCCESS only once the VM reaches the requested power state.
+
+## Round 2 — Schedule ownership
+
+### R2.Q1 — Execution authority
+
+Should 0.7 use tenant-owned schedules with an explicitly authorized service identity?
+
+#### Answer
+
+Tenant owned.
+
+#### Impact
+
+Schedules can continue when the creator leaves the tenant. Run-time authorization follows the delegated identity.
+
+#### Decision (D5)
+
+The tenant owns the schedule. OSAC runs on the tenant's behalf using a service identity explicitly authorized for the action and target. Only authorized users can configure the delegation. OSAC audits creators and editors and checks the service identity's current permission before each run. Removing the creator's tenant access alone does not stop a run. Revoking execution permission or deleting the target prevents the action and records why.
