@@ -34,8 +34,14 @@ manager against an agreed behavior.
 - It works with OSAC's EVPN Kubernetes manager, so VMs and bare-metal servers
   can share a Subnet.
 - Routing between Subnets of one VirtualNetwork. Bare-metal servers can use
-  every Subnet; VMs can use only the VirtualNetwork's first Subnet until
-  OSAC's EVPN Kubernetes manager supports more.
+  every Subnet of a primary-role VirtualNetwork; they cannot attach to
+  networks for secondary interfaces. A VM's primary interface can use only the first Subnet of a
+  primary-role VirtualNetwork until OSAC's EVPN Kubernetes manager for primary
+  interfaces supports more; secondary interfaces can use any Subnet of a
+  secondary-role VirtualNetwork.
+- Networks for the secondary interfaces of VMs: Netris carries them and
+  routes them to its own systems, while OSAC serves their addresses and
+  gateway on the VM hosts.
 - External addresses: provider pools, tenant external addresses, inbound
   access to a workload, outbound access for a VirtualNetwork, and a
   cluster's ingress address.
@@ -125,6 +131,8 @@ manager against an agreed behavior.
   inputs, results and conformance tests this manager implements.
 - **CUDN EVPN Kubernetes manager (OSAC-4291):** connects VMs to the Subnets
   the Netris manager builds; VMs on Netris need it.
+- **Secondary VM Interfaces (OSAC-6121):** connects the secondary interfaces
+  of VMs to the Subnets the Netris manager builds for them.
 - **BMaaS networking (OSAC-1437):** bare-metal servers on Netris depend on
   BMaaS driving the network handoff and address discovery through the
   contract.
