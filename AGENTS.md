@@ -49,7 +49,7 @@ Hooks:
 
 ### Automated EP Review
 
-Automated EP / design / test-plan reviews are posted by the **EP Review Claw** (OCE agent) as one comment per review type, updated in place; they land within ~10 minutes of a push. No action needed — do not try to trigger or re-run them.
+PRs are reviewed automatically (OCE EP Review Claw); the review appears as a comment.
 
 ### Review Requirements
 
