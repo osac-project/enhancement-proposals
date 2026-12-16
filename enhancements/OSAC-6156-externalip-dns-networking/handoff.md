@@ -3,7 +3,7 @@
 **Feature** [OSAC-6156](https://redhat.atlassian.net/browse/OSAC-6156) · **UX task** [OSAC-8572](https://redhat.atlassian.net/browse/OSAC-8572) · **UI design task** [OSAC-8573](https://redhat.atlassian.net/browse/OSAC-8573)
 
 - **Status:** Approved by the researcher for OSAC-8573 on 2026-12-02
-- **Last revised:** 2026-12-10
+- **Last revised:** 2026-12-16
 - **Context and discovery revisions:** 1, enriched and approved
 - **Prototype iteration:** 3
 - **Evaluation:** Three December 2 cycles and a December 10 focused Standard review of the revised interactions. The researcher confirmed the findings. Both approved provider fixes passed a targeted Chromium recheck.
@@ -27,6 +27,7 @@ The December 2 walkthroughs record the original evaluated prototype. That protot
 | 6 | Provider settings editor | Form, Switch, Select, helper text, warning Alert, Save and Cancel | Choose a registered domain and set enablement. Explain that the chosen domain publishes all eligible names and IPv4s, including privately routed addresses. Show the saved and proposed suffixes before Save. If two registrations share a suffix, identify each by its provider-visible registration ID. |
 | 7 | Infrastructure DNS operations | Toolbar, Table, responsive rows, selectable reservation ID | Search or filter scoped, persisted work after release. Show former FQDN, zone, allocation identity and outcome. Open the reservation and select the matching destination in its history. |
 | 8 | Operation details | Heading and DescriptionList, text status and observed reason | Show tenant, original allocation ID, former FQDN and zone, desired state, outcome, observation time, safe reason and revision when supplied. |
+| 9 | Manual reservation → General → Name | Existing name field, persistent helper text and inline warning | Keep the naming guidance visible. When managed DNS is enabled for this tenant, explain why the typed name would yield an IP-only reservation (H-01). |
 
 ## State Matrix
 
@@ -105,6 +106,7 @@ Numbers refer to the component map. References G1–G6 identify dependencies in 
 | 6 · Provider editor | **API** supplies registered domains and persisted tenant settings. **User input** selects enablement and domain. **Computed** compares saved and proposed values and enables Save for a valid change. | G4. Submit changed writable leaves. Read back the assigned suffix from the service. |
 | 7 · Operations | **User input** supplies lookup or filters. **API** returns scoped, paginated work with persisted identities, former destinations and outcomes. | G5, G6. The combined field uses mock data. H-04 and G6 define the required search behavior for implementation. |
 | 8 · Operation details | **API** supplies the stored work, original allocation identity, desired state and actual evidence. **Static** labels explain observation and outcome. | G3, G5. A missing observation remains unknown. Keep persisted timestamps and identity through release and reuse. |
+| 9 · Manual reservation name | **User input** supplies the name. The DNS naming rules supply the limit and prefixes. Tenant-scoped data determines whether to show the live warning. | G2. Until enablement is confirmed for the current tenant, show the static guidance alone. |
 
 ## Persona-Specific Views
 
@@ -129,7 +131,15 @@ These identifiers are local to the handoff. H-01 through H-04 correspond to the 
 
 ### H-01 · Inspect a detached reservation
 
-Beside the reservation name, show “For managed DNS, use up to 48 characters. Avoid names starting with `a-`, `aaaa-`, `cname-`, `ns-` or `external-dns-`.” Show this guidance with naming on or off. A valid resource name still permits **Create**. If it does not qualify for DNS, its IPv4 remains usable.
+On the **General** step of a manual External IP reservation, keep this guidance beside **Name** throughout editing: “For managed DNS, use up to 48 characters. Avoid names starting with `a-`, `aaaa-`, `cname-`, `ns-` or `external-dns-`.” When naming is disabled, loading, unavailable or unknown for the current tenant, show only that guidance.
+
+When naming is confirmed enabled, update the inline warning as the tenant types. For an otherwise valid name longer than 48 characters, explain the limit. For a name within the limit that starts with any listed prefix, identify the matching prefix. Keep focus in **Name**, associate the feedback with the field, and announce changes to the warning. A DNS warning leaves **Next** and the final **Create external IP** action available for an otherwise valid reservation, with no checkbox or extra confirmation. This interaction applies only to manual reservations.
+
+| With naming enabled | Feedback beside Name |
+| --- | --- |
+| Enter `a-web` | “Names starting with a- cannot receive a managed DNS name. You can still reserve and use the IP address.” Continuing with this name allows an IP-only reservation. |
+| Change `a-web` to `web` | The warning clears immediately. The static guidance stays visible. |
+| Enter a 49th character in an otherwise eligible name | “Managed DNS supports names up to 48 characters. You can still reserve and use the IP address.” Removing that character clears the warning. |
 
 **Given** a tenant has a detached reservation with an assigned name, **when** the user finds it in table or card view and opens it, **then** the full FQDN, DNS publication, IPv4, allocation state and detached attachment can be distinguished and the details heading receives focus.
 
@@ -232,7 +242,7 @@ The reviewed frontend has the allocation list, card, IP status and attached-VM s
 | Dependency | Support at the reviewed design | Work for OSAC-8573 |
 | --- | --- | --- |
 | G1 · Allocation DNS and entry points | Supported by proposed ExternalIPs Get/List (IC-3) and UI mapping (IC-7). List/create routes existed in the reviewed frontend. | Map its optional DNS name, state and reason once the approved bindings arrive. Reuse inventory details in place and identify the corresponding allocation from a workload. |
-| G2 · Conflict and label reasons | `DNS_REQUESTED` distinguishes `NameConflict`, `DNSLabelTooLong`, `ReservedDNSPrefix`, `InvalidDNSLabel` and a local submission error. | Map the supplied reason separately from publication state and retain a generic fallback for unknown reasons. |
+| G2 · Conflict and label reasons | `DNS_REQUESTED` distinguishes `NameConflict`, `DNSLabelTooLong`, `ReservedDNSPrefix`, `InvalidDNSLabel` and a local submission error. | Map the supplied reason separately from publication state and retain a generic fallback for unknown reasons. For pre-create guidance, identify a shared source for the backend limit and prefixes and a read authorized for a Tenant User that confirms current-tenant enablement. Flag a missing contract or permission in UI design. The [Fulfillment helper in PR #3138](https://github.com/osac-project/osac/pull/3138/files) evaluates names internally. That PR exposes no client interface for the rules. |
 | G3 · Owned withdrawal | Supported by persisted ownership, original publication revision and destination (IC-4/5). | Reuse release authorization and public outcomes. Service reconciliation must preserve prior work against its original ID, revision and zone. Releasing an allocation must never act on a different owner's record. |
 | G4 · Settings and domains | Uses the DNS fields on Tenant (IC-2) and DNSPublicationDomains (IC-1). | Bind the enablement setting, registered domain ID and returned suffix. To clear, mask the unset `spec.dns.external_ip.dns_publication_domain_id` leaf. Sending only disabled preserves the assignment. Map registration, listing, inspection and deletion separately. Surface rejection when a domain is still referenced, including by outstanding cleanup. |
 | G5 · Operations and evidence | Uses infrastructure-authorized ExternalIPs List/Get with allocation history and archive access (IC-5). Confirmation depends on evidence for the specific name. | Use reservation-ID lookup, authorized history, last observed reason and time. Retain unverified history for infrastructure staff. A completed domain move shows the saved assignment to the provider admin. Map investigation of failed submissions alongside withdrawals. |
@@ -309,13 +319,17 @@ The tenant read view also showed the assigned suffix, login domain and resolver 
 
 Chromium exercised the revised inventory and details at 1440 px (table) and 390 px (cards). Clipboard readback matched the full automatic FQDN and detached reservation FQDN. In conflict, the inventory showed the proposed name as text and the IPv4 copy icon stayed in details. Keyboard, tooltip, checkmark, status announcement and clipboard-denial checks ran in the mock. Two payments reservations in different projects exposed distinct accessible names and copied the correct values. Figures 1 and 2 show this revision.
 
+### December 16 manual reservation walkthrough
+
+A focused Chromium fixture at 1440 and 390 px exercised all five leading prefixes, the 48/49-character boundary, and correction with focus retained. With enablement disabled, loading, unknown or denied, only the guidance appeared. With naming enabled, `a-web` showed the warning and reached a simulated successful IP-only creation through the normal wizard steps. The fixture supplied the rules and enablement locally. Production data access remains open under G2. [Revised UX task](https://redhat.atlassian.net/browse/OSAC-8572) · [UI design task](https://redhat.atlassian.net/browse/OSAC-8573)
+
 ---
 
 ## Provenance
 
 Authored: handoff @ ux-design 0.5.0 - 760cf64, workspace main @ 26d4c2b9c
-Final: revise @ ux-design 0.5.0 - 88d2544, workspace main @ a0d2ed385
+Final: revise @ ux-design 0.5.0 - 3bf4464, workspace main @ a3031c16a (43 behind origin/main)
 
 > Context changed between handoff and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"88d2544","source_repo":"a0d2ed385","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":378,"main_ref":"main","phases":["handoff","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ux-design","workflow_version":"0.5.0","ai_workflows":"3bf4464","source_repo":"a3031c16a","source_repo_branch":"main","commits_behind_main":43,"commits_ahead_main":0,"main_ref":"main","phases":["handoff","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
