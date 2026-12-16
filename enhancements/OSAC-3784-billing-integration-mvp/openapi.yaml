@@ -258,11 +258,11 @@ components:
       description: >
         FAILED_PRECONDITION. The reason is BILLING_NOT_CONFIGURED when
         billing is off, or BILLING_CORRELATION_ID_CONFLICT when
-        correlation_id is already set to different values on the OSAC and
-        provider sides. On a conflict neither side is changed. Equal values
-        are not a conflict. A conflict has no in-band resolution in this
+        external_billing_account_id is already set to different values on the
+        OSAC and provider sides. On a conflict neither side is changed. Equal
+        values are not a conflict. A conflict has no in-band resolution in this
         increment; the remediation is to set the provider-side value to the
-        OSAC-stored correlation_id shown by BillingAccounts.List.
+        OSAC-stored external_billing_account_id shown by BillingAccounts.List.
       content:
         application/json:
           schema:
@@ -387,13 +387,15 @@ components:
           type: string
           description: Time OSAC last read the normalized account state.
           format: date-time
-        correlation_id:
+        external_billing_account_id:
           type: string
           description: >
-            OSAC provider-agnostic attribution id carried on usage events. When
-            the provider exposes account externalId, assignment validation
-            matches this value against that field. It is not the OSAC tenant id
-            or the provider's native account_id.
+            OSAC provider-agnostic attribution id. Usage events carry this value
+            only while it is non-empty and the tenant's billing state is CONNECTED or
+            BILLING_NOT_CONFIGURED (billing off, manual value). When the
+            provider exposes account externalId, assignment validation matches
+            this value against that field. It is not the OSAC tenant id or the
+            provider's native account_id.
     BillingAccountList:
       type: object
       required: [size, total, items]
@@ -427,7 +429,9 @@ components:
           properties:
             tenant_id:
               type: string
-              description: OSAC tenant billed by this interval; not an authorization credential or correlation_id.
+              description: >
+                OSAC tenant billed by this interval; not an authorization
+                credential or external_billing_account_id.
             billing_account_id:
               type: string
               description: BillingAccount.id assigned to the tenant for this interval.
@@ -465,9 +469,18 @@ components:
             message:
               type: string
               description: >
-                Optional detail such as the PENDING remediation and its
-                stable reason (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED);
-                omitted on success.
+                Optional human-readable detail, such as the PENDING remediation.
+                Do not match on this text; classify on reason.
+            reason:
+              type: string
+              description: >
+                Machine-readable reason, computed from connection_state and
+                effective_to_timestamp and not stored. MANUAL_PROVIDER_REMEDIATION
+                when connection_state is PENDING and the interval is current;
+                UNSPECIFIED otherwise.
+              enum:
+                - TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED
+                - TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION
     TenantBillingAssignmentList:
       type: object
       required: [size, total, items]
