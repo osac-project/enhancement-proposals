@@ -49,7 +49,7 @@ flowchart LR
 
 ### Guard Rails
 
-1. Saving a rule or membership change makes it visible immediately. The affected placement result is pending until the operator evaluates the current rule against live VM placement.
+1. Saving a rule or membership change makes it visible immediately. The group stays pending until the affected KubeVirt VM templates reflect the saved rule. The operator then reports whether the running VMs meet it.
 2. Updates are best effort for the next start, restart requiring scheduling, or independently triggered migration. A placement can still use the previous settings while the change reaches KubeVirt.
 3. A membership change never restarts, migrates or evicts a running VM, or retargets an operation already underway.
 
@@ -62,7 +62,7 @@ flowchart LR
 | IC-3 Console | Same operations and results. | Public API. |
 | IC-4 Private placement feedback | Update placement group status through the existing feedback loop. | Scoped operator identity. |
 | IC-5 Hub ComputeInstance and AAP job input | The ComputeInstance carries group IDs only. The AAP job receives the rules for those IDs. | Fulfillment controller, operator and AAP. |
-| IC-6 PlacementGroups | Manage named groups by ID. Return members, overall placement outcome and reasons for affected VMs. | Corresponding ComputeInstance access in scope. No admin role required. |
+| IC-6 PlacementGroups | `PlacementGroups` supports `Create`, `Get`, `List`, `Update` and `Delete`. Each group has a string ID, standard tenant/project metadata, and a spec containing only `mode` and `strength`. Group reads return placement status, identifying affected or waiting VMs by ID and reason. Membership is set on each VM through `spec.placement_group_ids`. | Corresponding ComputeInstance access in scope. No admin role required. |
 
 Create a group empty. While any VM belongs to it, even a stopped VM, Fulfillment rejects rule edits and group deletion (`FailedPrecondition`).
 
@@ -145,7 +145,9 @@ None.
 
 ## Provenance
 
-Authored: revise @ design 0.17.0 - 3bf4464, workspace prd/OSAC-1759 @ 75d9542 (22 behind origin/main)
-Phases: draft, revise
+Authored: draft @ design 0.17.0 - 3bf4464, workspace prd/OSAC-1759 @ 75d9542 (22 behind origin/main)
+Final: respond @ design 0.17.0 - 3bf4464, workspace design/OSAC-1759 @ 7aeac15
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"75d9542","source_repo_branch":"prd/OSAC-1759","commits_behind_main":22,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+> Context changed between draft and respond.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"7aeac15","source_repo_branch":"design/OSAC-1759","commits_behind_main":0,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
