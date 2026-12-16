@@ -1,9 +1,22 @@
 # Testplan — OSAC-7749
 
+# Amendment 1 — layered failure coverage and the shared e2e scenario (2026-12-07)
+
+Driven by the first QE story's planning
+([OSAC-8042](https://redhat.atlassian.net/browse/OSAC-8042)). Four
+changes, each recorded in place below:
+
+| # | Change | Driver |
+|---|--------|--------|
+| 1 | TC-REQ4-02's failure-message contract is covered in layers: the operator envtest state mapping (OSAC-8041, existing), a new component-integration case TC-REQ4-06 (the feedback controller's update call, persisted in real PostgreSQL and read back verbatim through the public API), and the original e2e case — unchanged in substance, but running only in the regression selection. | QE planning: a full-stack failure wait is unbounded (CDI retry loops) and too slow for per-run cost; every boundary stays real on at least one side of a layer |
+| 2 | The coverage matrix gains a scenario column: the six same-journey e2e cases (TC-REQ1-01, TC-REQ2-01, TC-REQ3-01, TC-REQ4-01, TC-REQ4-05, TC-REQ6-01) share one deployed scenario instead of up to six. OSAC-8042 builds the scenario skeleton in `tests/e2e/vmaas/regression/`; OSAC-8048 adds its assertion groups on top of that skeleton. | QE planning: one VM provisioning run, six groups of assertions — same proof, a fraction of the runtime |
+| 3 | Special-precondition e2e cases (TC-REQ4-02, TC-REQ4-03, TC-REQ5-02, TC-REQ2-03) are labeled regression-selection: standard service runs select `vmaas/sanity` only. | Suite conventions (tests/e2e/AGENTS.md) |
+| 4 | The old `vmaas/sanity` storage-tier suite is migrated in two steps: a minimal in-place fix (new DataVolume names and creator) in the DEV pull request that flips the provisioning path, and the full migration of its assertions into the shared regression scenario with the QE stories. | The DEV stories intentionally change the asserted behavior; no red window on main and no migration falling between stories |
+
 ## Overview
 
 - **Feature:** OSAC-7749 — Volume API owns VMaaS volume provisioning end-to-end
-- **Total test cases:** 21
+- **Total test cases:** 22
 - **Requirements covered:** 6 of 7 (REQ-7 is a scope constraint with no
   separate behavioral surface — see Gaps; the PRD does not define FR/NFR
   IDs, so requirements use the `REQ-N` keys derived in the architectural
@@ -31,6 +44,7 @@
 | TC-REQ4-03 | WFFC storage: CREATING while the PVC waits, AVAILABLE on DV Succeeded | IC-2 | medium |
 | TC-REQ4-04 | PENDING → CREATING transition — deterministic mapping (integration tier) | IC-2 | high |
 | TC-REQ4-05 | Volume creation flows start at PENDING, never further (deployed, order-tolerant) | IC-2 | high |
+| TC-REQ4-06 | Feedback failure update persists and renders verbatim through the public API (integration tier) | IC-2 | high |
 | TC-REQ5-01 | Deleting a ComputeInstance deletes its volumes and DataVolumes | IC-4 | critical |
 | TC-REQ5-02 | Deleting a running ComputeInstance releases PVCs and completes DataVolume cleanup | IC-4 | high |
 | TC-REQ6-01 | OCI registry boot disk works unchanged through the new path | IC-3 | critical |
@@ -306,6 +320,10 @@ end-to-end by TC-REQ5-02 on the deployed stack.
 
 - Same deployed installation; a ComputeInstance with disks exists or is
   being created per case.
+- The deployed e2e cases (TC-REQ4-01, -02, -03, -05) live in the
+  `vmaas/regression` selection: standard service runs select
+  `vmaas/sanity` only (Amendment 1). TC-REQ4-06 runs at the
+  component-integration tier with no Kubernetes and no deployed stack.
 
 #### TC-REQ4-01: Volume reports AVAILABLE when the DataVolume import succeeds
 
@@ -324,6 +342,15 @@ phase `Succeeded`; the volume never reports `FAILED` during import.
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-2 | critical | automated |
+
+**Layered coverage (Amendment 1):** this e2e case is the full-chain proof
+and runs in the regression selection only. The failure-message contract
+is additionally covered by two fast layers that run in every standard
+run: the operator envtest state mapping (OSAC-8041 — DataVolume `Failed`
+→ Volume CR `Failed` → the feedback update call) and TC-REQ4-06 (that
+update call, persisted in real PostgreSQL and read back verbatim through
+the public API). This case remains the only layer proving that a real
+CDI failure message survives the whole chain.
 
 ##### Steps
 
@@ -455,6 +482,31 @@ TC-REQ4-04.
 | CI-owned disk volume | The observed state sequence is monotonic — it never moves backward — and every observation is a valid lifecycle state. `PENDING`, `CREATING`, or (for a fast-settling volume, e.g. a blank disk) `AVAILABLE` may be the first observation; once `CREATING` is observed it persists until the volume settles; if the volume settles before `CREATING` is ever observed, that is recorded, not failed — the deterministic `PENDING → CREATING` order proof is TC-REQ4-04's, at the integration tier |
 | CaaS/CSI volume | Same monotonicity, persistence, and first-observation tolerance — the initial state applies to every creation flow |
 
+#### TC-REQ4-06: Feedback failure update persists and renders verbatim through the public API (integration tier)
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-2 | high | automated |
+
+##### Steps
+
+1. At the component-integration tier (real fulfillment-service with real
+   PostgreSQL, no Kubernetes), create a volume through the private API.
+2. Call `Volumes.Update` on the private API with the exact call shape the
+   volume feedback controller uses: `status.state = FAILED` and
+   `status.message` set to a distinctive sentinel string no real system
+   would produce.
+3. Read the volume back through the public `Volumes.Get`.
+
+##### Expected Results
+
+- The public response reports `status.state = FAILED` and
+  `status.message` equal to the sentinel **verbatim** — not truncated,
+  not replaced by a generic message. Together with the operator envtest
+  mapping (layer 1) this proves the failure-message path: any message a
+  DataVolume condition carries reaches the tenant unchanged, without
+  requiring a real CDI failure in every run.
+
 ### REQ-5: Deleting a ComputeInstance deletes its volumes
 
 ##### Shared Preconditions
@@ -556,30 +608,42 @@ Each test case is mapped to its canonical tier, work owner, suite
 location, command, and dependency disclosure, per
 [docs/INTEGRATION-TESTING.md](../../docs/INTEGRATION-TESTING.md).
 Tiers: Unit (Go tests, no cluster), Envtest (controller against
-kube-apiserver/etcd), Component-integration (real components on Kind),
-E2E (deployed cross-component journeys).
+kube-apiserver/etcd), Component-integration (real components with real
+backing services — Postgres via compose, or Kind clusters), E2E
+(deployed cross-component journeys).
 
-| TC | Tier | Owner | Suite / Location | Command | Dependencies (real vs. faked) |
-|----|------|-------|------------------|---------|-------------------------------|
-| TC-REQ1-01 | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` | deployed suite via osac-test-infra | Real fulfillment, operator, AAP, CDI; real target cluster |
-| TC-REQ1-02 | Component-integration | [DEV] | `fulfillment-service/it/it_public_volumes_test.go` | `go test ./it/ -run TestPublicVolumesCreate` | Real fulfillment-service + Postgres; no Kubernetes |
-| TC-REQ1-03 | Component-integration | [DEV] | `fulfillment-service/it/it_public_volumes_test.go` | `go test ./it/ -run TestPublicVolumesUpdate` | Real fulfillment-service + Postgres |
-| TC-REQ2-01 | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
-| TC-REQ2-02 | E2E | [QE] | `tests/e2e/` (existing CaaS/CSI suite or new file) | deployed suite | Real fulfillment, operator, vendor CSI driver |
-| TC-REQ2-03 | E2E | [QE] | `tests/e2e/vmaas/regression/` (extends storage-tier test) | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
-| TC-REQ2-04 | Component-integration | [DEV] | `osac-aap/tests/integration/targets/compute_instance_create/` | `uv run ansible-playbook targets/compute_instance_create/tasks/baseline.yml -e '@common_vars.yml'` | Real playbook on Kind; no AAP server, no VM controllers |
-| TC-REQ2-05 | Component-integration | [DEV] | `fulfillment-service/it/it_volume_lifecycle_test.go` (extended) | `go test ./it/ -run TestVolumeIdempotentCreate` | Real fulfillment-service + Postgres |
-| TC-REQ2-06 | Envtest | [DEV] | `osac-operator` envtest (extends volume controller tests) | `make -C osac-operator test` | Real Volume controller reconcile logic, envtest kube-apiserver; fulfillment Volumes API simulated by a fake client wired into the controller — Create stores the record, List returns it, Update persists the surfaced FAILED state; fulfillment ComputeInstances API stubbed (owner returns NotFound); the controller's surfaced state (FAILED + "owner not found") and the no-delete guarantee are verified; the final API-initiated deletion (step 6) exercises the fake Delete; the real record→CR→storage chain is covered end-to-end by TC-REQ5-01/02 (E2E) |
-| TC-REQ2-07 | Envtest | [DEV] | `osac-operator` envtest (extends volume controller tests) | `make -C osac-operator test` | Real Volume controller reconcile logic, envtest kube-apiserver; CR created and deleted by the test (out-of-band CR — per design §4.5 there is no automated stale-CR mechanism to invoke); DataVolume creation and finalizer-chain cleanup verified; dependent PVC created by the fixture (envtest runs no CDI); Kubernetes garbage collector simulated by the fixture (PVC deletion + `foregroundDeletion` finalizer removal — envtest runs no GC); the real GC path is covered by TC-REQ5-02 (E2E) |
-| TC-REQ3-01 | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
-| TC-REQ4-01 | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
-| TC-REQ4-02 | E2E | [QE] | `tests/e2e/vmaas/regression/` (new: unreachable-registry scenario) | deployed suite | Real stack; registry URL pointed at an unreachable host |
-| TC-REQ4-03 | E2E | [QE] | `tests/e2e/vmaas/regression/` (WFFC StorageClass scenario) | deployed suite | Real CDI with HonorWaitForFirstConsumer; WFFC StorageClass |
-| TC-REQ4-04 | Component-integration (deployed fulfillment + operator, CDI faked) | [DEV] | `fulfillment-service/it/` with the osac-operator running alongside; supplementary: `osac-operator` integration test on Kind (CR-side state only) | `go test ./it/ -run TestVolumePendingToCreating` (fulfillment side); supplementary: `make -C osac-operator integration-tests` | Real fulfillment-service + Postgres; real Volume controller reconcile loop; CDI faked (DataVolume CRs driven directly, no CDI controllers). The supplementary operator-side test checks CR-level state only and cannot verify persisted API state |
-| TC-REQ4-05 | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` (extended) | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
-| TC-REQ5-01 | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` (existing delete assertions) | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
-| TC-REQ5-02 | E2E | [QE] | `tests/e2e/vmaas/regression/` (new: delete-with-held-PVC scenario) | deployed suite | Real stack; AAP job template suspended/resumed |
-| TC-REQ6-01 | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` (existing OCI assertions) | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
+The **Scenario** column (Amendment 1) maps same-journey e2e cases to
+the single deployed scenario that covers them: **Journey A** is the
+shared create-CI scenario in
+`tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py`
+(one ComputeInstance with a boot disk and one additional disk; every
+mapped case asserts on it instead of provisioning its own), **Journey
+B** is the delete-CI scenario. Cases marked **Special** need
+preconditions of their own and run in the regression selection only —
+standard service runs select `vmaas/sanity`.
+
+| TC | Scenario | Tier | Owner | Suite / Location | Command | Dependencies (real vs. faked) |
+|----|----------|------|-------|------------------|---------|-------------------------------|
+| TC-REQ1-01 | Journey A | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` | deployed suite via osac-test-infra | Real fulfillment, operator, AAP, CDI; real target cluster |
+| TC-REQ1-02 | — | Component-integration | [DEV] | `fulfillment-service/it/it_public_volumes_test.go` | `go test ./it/ -run TestPublicVolumesCreate` | Real fulfillment-service + Postgres; no Kubernetes |
+| TC-REQ1-03 | — | Component-integration | [DEV] | `fulfillment-service/it/it_public_volumes_test.go` | `go test ./it/ -run TestPublicVolumesUpdate` | Real fulfillment-service + Postgres |
+| TC-REQ2-01 | Journey A | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
+| TC-REQ2-02 | CaaS coexistence (standalone) | E2E | [QE] | `tests/e2e/` (existing CaaS/CSI suite or new file) | deployed suite | Real fulfillment, operator, vendor CSI driver |
+| TC-REQ2-03 | Special: JIT (regression selection) | E2E | [QE] | `tests/e2e/vmaas/regression/` (extends storage-tier test) | deployed suite (regression selection) | Real fulfillment, operator, AAP, CDI, target cluster |
+| TC-REQ2-04 | — | Component-integration | [DEV] | `osac-aap/tests/integration/targets/compute_instance_create/` | `uv run ansible-playbook targets/compute_instance_create/tasks/baseline.yml -e '@common_vars.yml'` | Real playbook on Kind; no AAP server, no VM controllers |
+| TC-REQ2-05 | — | Component-integration | [DEV] | `fulfillment-service/it/it_volume_lifecycle_test.go` (extended) | `go test ./it/ -run TestVolumeIdempotentCreate` | Real fulfillment-service + Postgres |
+| TC-REQ2-06 | — | Envtest | [DEV] | `osac-operator` envtest (extends volume controller tests) | `make -C osac-operator test` | Real Volume controller reconcile logic, envtest kube-apiserver; fulfillment Volumes API simulated by a fake client wired into the controller — Create stores the record, List returns it, Update persists the surfaced FAILED state; fulfillment ComputeInstances API stubbed (owner returns NotFound); the controller's surfaced state (FAILED + "owner not found") and the no-delete guarantee are verified; the final API-initiated deletion (step 6) exercises the fake Delete; the real record→CR→storage chain is covered end-to-end by TC-REQ5-01/02 (E2E) |
+| TC-REQ2-07 | — | Envtest | [DEV] | `osac-operator` envtest (extends volume controller tests) | `make -C osac-operator test` | Real Volume controller reconcile logic, envtest kube-apiserver; CR created and deleted by the test (out-of-band CR — per design §4.5 there is no automated stale-CR mechanism to invoke); DataVolume creation and finalizer-chain cleanup verified; dependent PVC created by the fixture (envtest runs no CDI); Kubernetes garbage collector simulated by the fixture (PVC deletion + `foregroundDeletion` finalizer removal — envtest runs no GC); the real GC path is covered by TC-REQ5-02 (E2E) |
+| TC-REQ3-01 | Journey A | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
+| TC-REQ4-01 | Journey A | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
+| TC-REQ4-02 | Special: unreachable registry (regression selection; layered — see TC-REQ4-06 and the OSAC-8041 envtest) | E2E | [QE] | `tests/e2e/vmaas/regression/` (new: unreachable-registry scenario) | deployed suite (regression selection) | Real stack; registry URL pointed at an unreachable host |
+| TC-REQ4-03 | Special: WFFC (regression selection) | E2E | [QE] | `tests/e2e/vmaas/regression/` (WFFC StorageClass scenario) | deployed suite (regression selection) | Real CDI with HonorWaitForFirstConsumer; WFFC StorageClass |
+| TC-REQ4-04 | — | Component-integration (deployed fulfillment + operator, CDI faked) | [DEV] | `fulfillment-service/it/` with the osac-operator running alongside; supplementary: `osac-operator` integration test on Kind (CR-side state only) | `go test ./it/ -run TestVolumePendingToCreating` (fulfillment side); supplementary: `make -C osac-operator integration-tests` | Real fulfillment-service + Postgres; real Volume controller reconcile loop; CDI faked (DataVolume CRs driven directly, no CDI controllers). The supplementary operator-side test checks CR-level state only and cannot verify persisted API state |
+| TC-REQ4-05 | Journey A | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` (extended) | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
+| TC-REQ4-06 | — | Component-integration | [QE] | `fulfillment-service/it/it_volume_failure_reporting_test.go` | `go test ./it/ -run TestIntegration -ginkgo-focus "Volume failure reporting"` | Real fulfillment-service + Postgres; no Kubernetes; the `Volumes.Update` call mirrors the volume feedback controller's call shape |
+| TC-REQ5-01 | Journey B | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` (existing delete assertions) | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
+| TC-REQ5-02 | Special: held PVC (regression selection) | E2E | [QE] | `tests/e2e/vmaas/regression/` (new: delete-with-held-PVC scenario) | deployed suite | Real stack; AAP job template suspended/resumed |
+| TC-REQ6-01 | Journey A | E2E | [QE] | `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py` (existing OCI assertions) | deployed suite | Real fulfillment, operator, AAP, CDI, target cluster |
 
 ### Dependency disclosure
 
@@ -596,10 +660,24 @@ E2E (deployed cross-component journeys).
   real kube-apiserver/etcd (envtest binaries); DataVolume CRs are
   created but CDI controllers are not running — the test drives the
   CRs directly (faked CDI).
-- **Cases extending existing suites** (TC-REQ4-02, TC-REQ4-03,
-  TC-REQ5-02, TC-REQ2-02, TC-REQ2-03) add scenarios to the named
+- **Cases extending existing suites** (TC-REQ4-03, TC-REQ5-02,
+  TC-REQ2-02, TC-REQ2-03) add scenarios to the named
   files; the harness work is part of the [QE] story that implements
   them — no separate follow-up ticket needed.
+- **Shared e2e scenario (Amendment 1):** the Journey A cases
+  (TC-REQ1-01, TC-REQ2-01, TC-REQ3-01, TC-REQ4-01, TC-REQ4-05,
+  TC-REQ6-01) are assertion groups on one deployed scenario —
+  `tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py`.
+  OSAC-8042 builds the scenario skeleton (fixtures, the create flow,
+  its own assertion groups); OSAC-8048 adds its assertion groups on
+  top of that skeleton rather than provisioning another instance.
+- **Old sanity-suite migration (Amendment 1):** the DEV pull request
+  that flips the provisioning path (operator-created DataVolumes, new
+  deterministic names) updates the existing
+  `vmaas/sanity/test_compute_instance_storage_tier.py` assertions in
+  place — a minimal fix keeping main green; the full migration of
+  those assertions into the shared regression scenario lands with the
+  QE stories (OSAC-8042/OSAC-8048).
 
 ## Graduation Criteria
 
@@ -632,8 +710,9 @@ measurable conditions are met:
    and PVC when the CR is deleted.
 6. **Error paths produce visible failure reasons** — volumes in
    `FAILED` state carry a descriptive `status.message` from the
-   DataVolume condition (TC-REQ4-02), not the generic "volume
-   provisioning failed".
+   DataVolume condition (TC-REQ4-02 e2e; TC-REQ4-06
+   component-integration; the OSAC-8041 operator envtest), not the
+   generic "volume provisioning failed".
 
 ## Summary
 
