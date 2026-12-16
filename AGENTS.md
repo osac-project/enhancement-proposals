@@ -49,7 +49,7 @@ Hooks:
 
 ### Automated EP Review
 
-PRs are reviewed automatically (OCE EP Review Claw); the review appears as a comment.
+PRs are reviewed automatically; the review appears as a comment.
 
 ### Review Requirements
 
