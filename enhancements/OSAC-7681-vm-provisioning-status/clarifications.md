@@ -32,15 +32,15 @@ What should the stepper mean by successful provisioning? Jira says request accep
 
 #### Answer
 
-Provisioning is complete when OSAC observes the platform-defined VM Ready outcome. This does not claim guest operating system or application readiness.
+Provisioning is complete when OSAC reports the ComputeInstance as Ready. This means OSAC observes the VM as ready and any required network setup as complete. When provider networking is disabled, no provider network setup is required. This does not claim guest operating system or application readiness.
 
 #### Impact
 
-The PRD can define completion as observed VM readiness rather than request acceptance. Allocation, readiness, and latest configuration application remain distinct facts.
+Completion follows OSAC's observable Ready outcome, not request acceptance. It includes required network setup; allocation and the latest configuration-application result remain distinct facts.
 
 #### Decision (D2)
 
-Show provisioning as complete after OSAC observes the platform-defined VM Ready outcome. Do not imply guest OS or application readiness.
+Show provisioning as complete when OSAC reports the ComputeInstance as Ready. This includes any required network setup and does not imply guest OS or application readiness.
 
 ---
 
@@ -68,35 +68,35 @@ The latest result remains visible until “new VM work starts.” Which event sh
 
 #### Answer
 
-A new provisioning attempt replaces the result.
+Keep the final outcome of initial provisioning available while its ComputeInstance exists, even if provisioning fails before a VM is created.
 
 #### Impact
 
-Configuration and power-operation status do not replace the provisioning result. This answer did not define whether an automatic retry counts as a new provisioning attempt; Round 2 resolves that point.
+Retention is tied to the ComputeInstance, not to the VM. Automatic retries remain part of the initial provisioning operation.
 
 #### Decision (D4)
 
-A separate provisioning operation starts a new result. Automatic retries and their final result follow Decision D5.
+Keep the final outcome of initial provisioning available while its ComputeInstance exists. Automatic retries remain part of that operation.
 
 ---
 
 ## Round 2 — Retry result lifecycle
 
-### R2.Q1: Result after retry success
+### R2.Q1: Status after retry success before Ready
 
-After an automatic retry succeeds, should VM Details show only the final successful result, or keep the last failed attempt as a resolved note?
+If an automatic retry succeeds before OSAC reports the ComputeInstance as Ready, what should the user see?
 
 #### Answer
 
-Show the latest result. After an automatic retry succeeds, show the successful result only, not the earlier failure as a resolved note.
+Keep the latest failed attempt visible while an automatic retry is scheduled or active. When the retry succeeds, clear that failure but continue to show provisioning as in progress until OSAC reports the ComputeInstance as Ready. A terminal provisioning failure is not automatically retried.
 
 #### Impact
 
-The last failure remains visible while an automatic retry is scheduled or active. When the retry succeeds, the successful result replaces the failure. The PRD does not add a prior-failure history.
+Success of a retrying attempt clears that attempt's failure, but does not complete initial provisioning. Provisioning is complete only when OSAC reports the ComputeInstance as Ready.
 
 #### Decision (D5)
 
-Automatic retries remain part of the current provisioning operation. Keep the last failure visible during retry; after retry success, show only the latest successful result. A separate provisioning operation starts a new result.
+During a scheduled or active automatic retry, show the latest failed attempt. When an attempt succeeds, clear its failure but continue to show provisioning as in progress until OSAC reports the ComputeInstance as Ready. Show provisioning as complete only at Ready. A terminal provisioning failure is not automatically retried.
 
 ---
 

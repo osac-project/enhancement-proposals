@@ -12,7 +12,10 @@ Today, VMaaS users can see an overall VM state, but it does not show which provi
 
 ## In Scope
 
-- **Target milestone: 0.7.** Initial provisioning for OSAC-managed VMaaS ComputeInstances, from creation request through the platform-defined VM Ready outcome, in VM Details and supported API and CLI status surfaces. Existing role permissions and tenant isolation remain unchanged; users see status only for VMs they are already allowed to view. [Clarify: R1.Q2]
+- **Target milestone: 0.7.** Show VM provisioning progress in VM Details and in the supported API and CLI. After OSAC accepts a creation request for a managed ComputeInstance, users can follow its progress and see the final result: OSAC reports the ComputeInstance as Ready, or provisioning fails with no further automatic retry. [Clarify: R1.Q2]
+- Tenant-visible provisioning status for OSAC-managed ComputeInstances, including failure messages and reason codes that do not reveal whether resources the tenant is not authorized to view exist.
+
+OSAC reports Ready when the VM is ready and any required network setup is complete. This does not imply guest OS or application readiness.
 
 ## Out of Scope
 
@@ -22,6 +25,7 @@ Today, VMaaS users can see an overall VM state, but it does not show which provi
 - Full operation history, notifications, or new infrastructure diagnostics dashboards.
 - Raw provider diagnostics in end-user status, including AAP job IDs, links, task names, logs, and raw errors. Detailed diagnostics remain available only through access-controlled operator tooling.
 - New infrastructure diagnostics or tools for the Cloud Infrastructure Admin; existing authorized diagnostic facilities remain unchanged.
+- Changes to existing role permissions or tenant isolation.
 
 ## User Stories
 
@@ -35,19 +39,19 @@ Today, VMaaS users can see an overall VM state, but it does not show which provi
 
 ### Tenant User
 
-- As a Tenant User, I want VM Details to show meaningful provisioning milestones with pending, active, completed, retrying, and failed outcomes, so I know whether to keep waiting or ask for help. The same progress, retry, and failure meanings appear in supported API and CLI status surfaces. Ordinary waiting is distinct from a scheduled or active retry after a failed attempt. [Clarify: R1.Q1]
+- As a Tenant User, I want to see the same provisioning progress by step whether I use VM Details, the CLI, or the API, so I know whether to keep waiting or ask for help. [Clarify: R1.Q1]
 
-  The stepper uses progress OSAC can substantiate. UX/design confirms the milestone labels and order after confirming which progress is observable. [Clarify: R1.Q1]
+- As a Tenant User, I want provisioning states to be unambiguous, so I can tell whether my request was only accepted or OSAC has reported my ComputeInstance as Ready. [Clarify: R1.Q2]
 
-- As a Tenant User, I want provisioning to be reported complete only after OSAC observes the platform-defined VM Ready outcome, so I do not mistake request acceptance for successful provisioning. Allocation, readiness, and the latest configuration-application result remain distinct facts, not one success indicator. VM Ready does not imply guest operating system or application readiness. [Clarify: R1.Q2]
+- As a Tenant User, I want a clear, plain-language explanation of the latest provisioning failure, including whether OSAC has scheduled or started a retry and any useful next step when one is known, so I can decide whether to wait or take action. [Clarify: R2.Q1]
 
-- As a Tenant User, I want a clear, plain-language explanation of a provisioning failure, with a useful next step when one is known, so I can decide what to do next.
+- As a Tenant User, I want provisioning failures to include a tenant-safe reason code alongside the message in API and machine-readable CLI status, so I can classify failures without parsing the message.
 
-  The explanation names a specific cause only when it is confirmed and safe to disclose. Otherwise, it identifies the confirmed step or says provisioning failed. The latest failure remains visible during a scheduled or active retry. VM Details, API, and CLI show the same explanation without sensitive values or raw provider details.
+- As a Tenant User, I want VM Details and supported API and CLI status to show a successful retry without the earlier failure, while keeping provisioning in progress until OSAC reports the ComputeInstance as Ready, so I can distinguish recovery from completion. [Clarify: R2.Q1]
 
-- As a Tenant User, I want to see when each provisioning step began and, during a scheduled or active retry, when the latest failure was observed, so I can judge how long the step has been underway and how recently a failure was reported. If a later attempt fails, show the observation time for that failure instead. The UI may calculate elapsed time from the step start; UX/design decides whether and how to display it. Missing timing or progress information is not invented. [Clarify: R3.Q1]
+- As a Tenant User, I want the final provisioning outcome for my ComputeInstance, including a terminal failure at any step, to remain available for as long as the ComputeInstance exists, so I can review what happened later. [Clarify: R1.Q4]
 
-- As a Tenant User, I want the latest final provisioning result to remain available while the VM exists until a separate provisioning operation starts, so I can review what happened later. An automatic retry does not clear the previous failure; when the retry succeeds, show the successful result only and no longer show the earlier failure. [Clarify: R1.Q4, R2.Q1]
+- As a Tenant User, I want to see when each provisioning step began and, during a scheduled or active retry, when the latest failure was observed, so I can judge how long the step has been underway and how recently a failure was reported. [Clarify: R3.Q1]
 
 ## Dependencies
 
@@ -59,8 +63,8 @@ Today, VMaaS users can see an overall VM state, but it does not show which provi
 ## Provenance
 
 Authored: draft @ prd 0.13.0 - 88d2544, workspace OSAC-7681-vm-provisioning-status @ 1585ed92c
-Final: revise @ prd 0.13.0 - 88d2544, workspace OSAC-7681-vm-provisioning-status @ 1585ed92c (56 behind origin/main)
+Final: respond @ prd 0.13.0 - 88d2544, workspace OSAC-7681-vm-provisioning-status @ 1585ed92c (56 behind origin/main)
 
-> Context changed between draft and revise.
+> Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"1585ed92c","source_repo_branch":"OSAC-7681-vm-provisioning-status","commits_behind_main":56,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"1585ed92c","source_repo_branch":"OSAC-7681-vm-provisioning-status","commits_behind_main":56,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","respond","respond","respond","revise","revise","revise","revise","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
