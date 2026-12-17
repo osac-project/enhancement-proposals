@@ -35,7 +35,7 @@ Handlers provide target checks, conflict decisions, acceptance, and completion e
 1. Poll due schedules using database time. Evaluate five-field cron with IANA zones. Record skipped gap matches as MISSED before arbitration, retaining their civil minute and the transition UTC minute. Execute repeated local minutes at their first UTC instant. [Locked: D3]
 2. Lock each tenant and action group. Read every due occurrence in that UTC minute. Edits take effect in the next minute. Choose the latest effective minute at or before the due minute, then the highest schedule version among revisions effective in that minute. Retain each revision and grant reference until all its due occurrences are recorded and none can still dispatch. Recheck deletion and lock authorization state as specified under Security.
 3. After acquiring all dispatch locks, check the current database clock at the acceptance decision. Use a wall-clock reading taken after lock acquisition. An occurrence outside its eligible UTC minute becomes MISSED and cannot dispatch. Missing targets or unverifiable grants yield FAILED. Arbitrate authorized matches and commit their decisions and cursor advances while the authorization locks are held.
-4. Pass a stable execution ID to the handler. Commit acceptance with the intent when both share storage. A separate service must reconcile uncertain acceptance by execution ID. Resume observation after recovery without repeating an accepted action.
+4. Pass a stable execution ID to the handler. For VM power, commit the desired run strategy, power marker, PENDING occurrence state, and cursor in one Fulfillment PostgreSQL transaction under the dispatch and authorization locks. Resume observation after recovery without repeating an accepted action. A handler using separate storage must reconcile uncertain acceptance by execution ID before it can be registered.
 5. Serialize completion, supersession and timeout. Commit the terminal outcome and its event together.
 
 ### VM power integration for 0.7
@@ -173,6 +173,6 @@ Query by schedule ID and authorize against stored event tenancy and visibility. 
 ## Provenance
 
 Authored: respond @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, revise, respond, respond, respond, respond
+Phases: draft, revise, respond, respond, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->

@@ -42,11 +42,12 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 **Steps**
 
-1. Create Start on A1 with cron 0 10 * * * and zone Etc/UTC from each of API, CLI and VM UI.
-2. List schedules filtered to A1 and fetch the schedule by ID.
-3. Update to Stop at 10:05, then delete the schedule before it is due.
+1. Run one variant per entry surface. Create a Start schedule on A1 with a future due minute and zone Etc/UTC. Record the returned ID for that variant.
+2. List schedules filtered to A1 and fetch that ID across the applicable surfaces.
+3. Edit the action to Stop and move the cron to a later minute. Verify the edit by ID and delete the schedule before its next due time using the entry surface.
+4. Verify Get and List reflect deletion before creating the next variant.
 
-**Expected results** Each surface shows the same ID, target, action and updated cron. A1 remains accessible and no action is accepted after deletion.
+**Expected results** For each variant, the surfaces show that variant’s ID, target, action and updated cron. A1 remains accessible and no action is accepted after deletion.
 
 #### TC-R1-02. Reject invalid schedules and edits (IC-1)
 
@@ -129,11 +130,11 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 **Steps**
 
-1. Read the schedule through API, CLI and VM UI.
-2. Accept a run and delay its matching feedback in C. Release qualifying feedback.
-3. Drive later failed and missed occurrences in C and retrieve each latest result.
+1. Read the unrun schedule through API and CLI in A and through API, CLI and VM UI in V.
+2. In C, accept a run and delay its matching feedback, then release qualifying feedback. Drive later failed and missed occurrences and retrieve each latest result.
+3. In A and V, schedule a Start on a stopped test VM and wait for real VM feedback. Read the completed result for the same schedule ID through API and CLI, and also through the VM UI in V.
 
-**Expected results** Initially the result is absent. Accepted work awaiting observation is PENDING. Qualifying feedback yields SUCCESS. The highest occurrence replaces the result with relevant UTC times and reasons.
+**Expected results** Initially the result is absent. Accepted work awaiting observation is PENDING. Qualifying feedback yields SUCCESS. The highest occurrence replaces the result with relevant UTC times and reasons. In deployed runs, each applicable surface reports SUCCESS for the same occurrence and agrees on its due and completion times, accounting for UI time-zone formatting.
 
 ### R4 Calendar handling and missed runs
 
@@ -230,10 +231,10 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 **Steps**
 
 1. Stop after materialization and before dispatch. Run revision cleanup, then restart while the due minute remains eligible.
-2. Crash before acceptance commit and after acceptance commit in separate runs.
+2. In separate runs, crash just before and just after the VM acceptance transaction commits. Inspect persisted VM strategy, power marker and occurrence state before restarting.
 3. Race schedule deletion against acceptance in both orders.
 
-**Expected results** Cleanup preserves the revision and grant until dispatch no longer needs them. The recovered occurrence uses its recorded revision. Aborted work leaves no partial intent. Accepted work resumes observation once. Deletion prevents future writes and preserves already accepted outcomes.
+**Expected results** Cleanup preserves the revision and grant until dispatch no longer needs them. The recovered occurrence uses its recorded revision. Before commit, none of the VM strategy change, power marker, or PENDING acceptance persists. After commit, all three persist with the same accepted power change. Recovery resumes observation without accepting the action again. Deletion prevents future writes and preserves already accepted outcomes.
 
 ### R7 Historical outcomes
 
