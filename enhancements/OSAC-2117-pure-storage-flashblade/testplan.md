@@ -44,7 +44,7 @@ The index gives each case's primary tier. Supporting lower-tier checks are liste
 | TC-R3-04 | Stretch: deployed event and poll paths detect assignment updates | IC-4 | Contract, AAP DEV |
 | TC-R4-01 | The provisioner uses the expected controller and CSI request shape | IC-3 | Envtest, operator DEV |
 | TC-R4-02 | CLaaS tenant can create and mount a PVC | IC-3 | E2E, QE |
-| TC-R4-03 | VMaaS tenant uses the existing Pure class and CSI credential path | IC-3 | E2E, QE |
+| TC-R4-03 | VMaaS JIT class repair preserves the existing Pure CSI credential path | IC-3 | E2E, QE |
 | TC-R4-04 | Stretch: CLaaS CSI verifies a replacement token before revocation | IC-4 | E2E, QE |
 
 ## Test cases
@@ -77,7 +77,7 @@ The index gives each case's primary tier. Supporting lower-tier checks are liste
 1. Resolve Acme's two tiers in one dispatch.
 2. Independently resolve Beta's `pure-nfs` tier against the same backend.
 
-**Expected.** Each dispatch makes one exact-address List and one Get by ID. Both Acme tiers share one map entry with `acme-realm` and the Acme Secret ID. Beta receives `beta-realm` and its own ID. Neither payload contains the other tenant's ID or either token.
+**Expected.** Each dispatch makes one exact-address List and one Get by ID. Both Acme tiers share one map entry with `backend_name`, `secret_id` and `data_revision`. Beta receives its own map entry and ID. Realm, token and NFS endpoint stay in each source record; neither AAP payload contains a token or the other tenant's ID.
 
 #### TC-R1-03 — Endpoint-only Pure backend registration is limited to NFS use
 
@@ -101,7 +101,7 @@ The index gives each case's primary tier. Supporting lower-tier checks are liste
 | --- | --- | --- |
 | IC-1, IC-2 | critical | automated |
 
-**Preconditions.** Use an Acme CLaaS onboarding fixture with its assigned NFS backend. Set a 5-second status poll and fake clock. Record AAP launch/terminal times, relaunches and Secret updates.
+**Preconditions.** Use an Acme CLaaS onboarding fixture with its assigned NFS backend. Set a 5-second status poll and fake clock. Record SecretsService List/Get calls, AAP launch/terminal times, relaunches and Secret updates.
 
 1. Reconcile each variation independently. Inspect the resolver result, tenant status and recorded launches.
 
@@ -112,11 +112,13 @@ The index gives each case's primary tier. Supporting lower-tier checks are liste
    | Get returns Beta's record for the listed Acme ID | `FailedPrecondition`, wrong ID or address |
    | Acme bundle sets `provider: vast` | `FailedPrecondition`, expected provider `pure` |
    | Acme bundle omits `credentials.token` | `FailedPrecondition`, missing `credentials.token` |
+   | Tenant or backend name contains `--` | `FailedPrecondition`, reserved separator in assignment name |
+   | Combined tenant/backend name exceeds 63 characters | `FailedPrecondition`, assignment name exceeds the SecretsService limit |
 
 2. Use a missing-token assignment to trigger a terminal failure. Reconcile again at the same Secret ID and revision 1. Correct it to valid token A at revision 2. Make the first AAP read fail transiently. Verify the operator records `completedAt` and does not retry the same version before 2 minutes after that time. Advance the fake clock and let the retry create the Secret with token A before a later setup failure. Repeat terminal timing with an AAP timeout and admin cancellation.
-3. Update only the token to invalid token B at revision 3. Verify the read-only auth check rejects it. Correct the same record to valid token C at revision 4 without changing the Tenant or manually reconciling it. Confirm the new version submits a launch within one status-poll interval, bypassing the remaining backoff. While that job runs, change the assignment to valid token D at revision 5 after AAP fetches C but before its final revision check. Confirm no overlapping launch occurs. After revision 4 terminates, verify it cannot report Ready and the operator submits revision 5 at the next poll. Inspect each launch, bundle, Secret and readiness condition.
+3. Update only the token to invalid token B at revision 3. Verify the read-only auth check rejects it. Correct the same record to valid token C at revision 4 without changing the Tenant or manually reconciling it. Confirm the new version submits a launch within one status-poll interval, bypassing the remaining backoff. While that job runs, test two source changes independently after AAP fetches C: update the same record to revision 5, and replace it with a new Secret ID at the same revision as C. Confirm neither change starts an overlapping job. After the revision-4 job terminates, verify it cannot report Ready; the operator submits the current ID and revision at the next poll. For the replacement case, confirm that the new ID bypasses the remaining backoff even though its revision is unchanged. Inspect each launch, source record, runtime Secret and readiness condition.
 
-**Expected.** Structural errors make zero FlashBlade calls and launches. Missing-token input fails without provider mutations or a runtime Secret write. Revision 2's transient read failure makes no FlashBlade call; the same config version retries 2 minutes after `completedAt`. Timeout and cancellation also set `completedAt` and use terminal-time backoff. The retry creates the controller Secret with token A, then fails later, leaving readiness false. Revision 3 makes one read-only auth request, no Secret write or provisioning mutation, and leaves token A in place. Revision 4 submits a launch within one status-poll interval after the revision change, bypassing remaining backoff. When the source advances during that running job, no overlapping launch occurs and revision 4 cannot report Ready. After it reaches a terminal state, the operator submits revision 5 at the next poll. AAP authenticates token D, updates only `APIToken`, reads the Secret back, and confirms the source revision before readiness becomes true. The Secret UID, route, Service and other fields stay unchanged. Errors identify tenant, backend and correction without a token.
+**Expected.** Unsupported composite names fail before SecretsService List/Get. Structural errors make zero FlashBlade calls and AAP launches. Missing-token input fails without provider mutations or a runtime Secret write. Revision 2's transient read failure makes no FlashBlade call; the same config version retries 2 minutes after `completedAt`. Timeout and cancellation also set `completedAt` and use terminal-time backoff. The retry creates the controller Secret with token A, then fails later, leaving readiness false. Revision 3 makes one read-only auth request, no Secret write or provisioning mutation, and leaves token A in place. Revision 4 submits a launch within one status-poll interval after the revision change, bypassing remaining backoff. If either the source revision changes or the assignment is replaced during that job, no overlapping launch occurs and the old ID/revision cannot report Ready. After it reaches a terminal state, the operator submits the current ID and revision at the next poll; an ID-only replacement also bypasses remaining backoff. AAP reads the current record, authenticates its token, updates only `APIToken`, reads the Secret back, and the operator confirms that both source ID and revision still match before readiness becomes true. The Secret UID, route, Service and other fields stay unchanged. Errors identify tenant, backend and correction without a token.
 
 #### TC-R2-02 — AAP rejects malformed or mismatched input before provider calls
 
@@ -124,11 +126,11 @@ The index gives each case's primary tier. Supporting lower-tier checks are liste
 | --- | --- | --- |
 | IC-2, IC-3 | critical | automated |
 
-**Preconditions.** The valid Acme job variables and record match the design example. Record mock FlashBlade requests and inventory Pure runtime objects before each case.
+**Preconditions.** The Acme job variables contain only the fields in the design example, and the referenced SecretsService record is valid. Record mock FlashBlade requests and inventory Pure runtime objects before each case.
 
 1. In Unit and Kind, omit `storage_backend_assignments` or use `019b0600-68c1-7ac5-9c4a-30f349af17da` as the map key while the tier still uses the Acme backend ID.
-2. For each token-consuming branch, return a Secret named `beta--flashblade-east` or a Secret of type VALUE. Independently return `beta-realm` or `beta-nfs.example.com` from the Acme record.
-3. Make the Acme launch and fresh bundle agree on `beta-realm` while the existing Acme runtime still uses `acme-realm`.
+2. For each token-consuming branch, return a record named `beta--flashblade-east`, a record of type VALUE, a stale `data_revision`, or a Pure config with a missing token or NFS endpoint.
+3. Return an Acme-named record whose Pure config has `storage_tenant: beta-realm` while the existing Acme runtime is bound to `acme-realm`.
 4. Repeat with the valid Acme record and omit the default-project and deletion fields from its metadata.
 5. In Unit, reject `schema_version: 2`, an unknown key, a named project, a deleting Secret and `awx_job_launch_type=workflow`.
 
@@ -147,9 +149,9 @@ The index gives each case's primary tier. Supporting lower-tier checks are liste
 1. Pause Pure dispatch for rollout and resume once the new templates match the operator. Run the storage backend, class and VM just-in-time paths for Acme.
 2. From the trusted test launch, substitute Beta's Secret ID in the Acme job. As the ordinary identity, attempt launch, relaunch and editing.
 3. In the lab, hold a synthetic tenant's run at the controlled FlashBlade endpoint. The storage backend template serializes jobs. Queue another tenant. Use a 2-minute test override to verify AAP fails a timed-out job and starts the queued job; restore 3600 seconds. Separately cancel a held job through AAP and verify the queue advances.
-4. Change only the queued tenant's Secret NFS endpoint. Release the first run and verify the queued job fails with the endpoint mismatch. Restore the valid endpoint and set a fresh token under the same ID. After the queued job is terminal, expect the operator to submit the current version at the next poll; AAP may queue its execution behind another active job. Inspect the provider recorder, AAP responses, job data, events and artifacts.
+4. Change only the queued tenant's NFS endpoint in its SecretsService record and advance `data_revision` after operator dispatch but before AAP fetches it. Release the first run and verify the queued job rejects the stale handoff before provider calls. Restore valid config under the same ID with a new revision. After the queued job is terminal, expect the operator to submit the current ID and revision at the next poll; AAP may queue its execution behind another active job. Inspect the provider recorder, AAP responses, job data, events and artifacts.
 
-**Expected.** No assignment-format jobs launch during the pause. After resuming, they use only the updated templates. A cross-tenant ID fails before provider calls or runtime writes. The fresh operator dispatch uses the corrected token. No token is visible in responses, launch and job data, output, events, artifacts, operator errors or status. The ordinary identity is denied launch, relaunch and editing.
+**Expected.** No assignment-format jobs launch during the pause. After resuming, they use only the updated templates. A cross-tenant ID fails before provider calls or runtime writes because its record name does not match the tenant and `backend_name` in the job context. A stale revision fails before provider calls. The fresh operator dispatch passes only the current `secret_id`, `backend_name` and `data_revision`; AAP reads the corrected token and endpoint from SecretsService. No token is visible in responses, launch and job data, output, events, artifacts, operator errors or status. The ordinary identity is denied launch, relaunch and editing.
 
 #### TC-R3-02 — Concurrent onboarding and retries keep runtime outputs isolated
 
@@ -160,11 +162,11 @@ The index gives each case's primary tier. Supporting lower-tier checks are liste
 **Preconditions.** Acme and Beta have distinct admin-assigned Realms on `flashblade-east`. Use the shared fixtures and a clean Kind runtime with no pool configuration.
 
 1. Start Acme and Beta setup playbooks as separate Ansible processes against the same Kind API. After setup, run class creation and rerun Acme setup.
-2. Hold Acme setup while launching teardown for the same tenant/backend. Confirm the operation lock prevents interleaving and deletes nothing. Retry teardown after setup completes.
-3. In the VMaaS fixture, run Acme and Beta class creation as separate processes. Reconcile Acme through the class repair path.
-4. Compare resource names, references, metadata and protected credentials. Tear down Acme's classes, then its backend.
+2. Hold Acme setup while launching teardown for the same tenant/backend. Confirm the operation lock prevents interleaving. Let setup finish, then let teardown complete and retry teardown to check idempotent cleanup.
+3. Re-run Acme setup after the teardown retry and wait for its runtime resources to be recreated. In the VMaaS fixture, run Acme and Beta class creation as separate processes, then repeat Acme class creation to check it is idempotent.
+4. Compare resource names, references, metadata and protected credentials while Acme's resources exist. Clean up Acme's classes and backend after the comparison.
 
-**Expected.** Both tenants succeed and remain isolated. Setup and teardown for the same tenant/backend never interleave. Beta remains unaffected. Routing and StorageClasses carry tenant/backend labels and owner references where applicable. VMaaS keeps its existing StorageClass and PX-CSI credential references. Repeated runs add no duplicates. CLaaS creates no tenant-namespace credential copy. Output and status omit credentials.
+**Expected.** Both tenants succeed and remain isolated. Setup and teardown for the same tenant/backend never interleave. Beta remains unaffected. Routing and StorageClasses carry tenant/backend labels and owner references where applicable. VMaaS keeps its existing StorageClass and PX-CSI credential references. The Acme re-onboarding after teardown recreates one resource set without duplicates. CLaaS creates no tenant-namespace credential copy. Output and status omit credentials.
 
 Each CLaaS controller Secret records its own source ID and its route records the canonical backend name. Teardown removes Acme's classes, runtime Secrets, route and controller resources. Beta's resources stay intact. The source lookup records zero assignment writes or deletes.
 
@@ -198,20 +200,20 @@ Each CLaaS controller Secret records its own source ID and its route records the
 
 **Expected.** Each PVC binds to its tenant's class and each file returns only its own bytes. The platform credential is inaccessible to both tenant identities. Cleanup removes each test allocation from the correct Realm.
 
-#### TC-R4-03 — VMaaS tenant uses the existing Pure class and CSI credential path
+#### TC-R4-03 — VMaaS JIT class repair preserves the existing Pure CSI credential path
 
 | Interface change | Priority | Automation |
 | --- | --- | --- |
 | IC-3 | critical | manual |
 
-**Preconditions.** Acme's assignment exists. The target VM cluster has no class mapping for `pure-nfs` or `pure-silver`. Use a bootable disk image and guest SSH access.
+**Preconditions.** Acme's assignment and tier definitions exist. In an isolated VMaaS fixture, the requested Pure tiers are absent from `tenant_storage_classes` and their generated StorageClasses are missing. Keep the existing PX-CSI Secret and record its references. No workload uses these classes. Use a bootable disk image and guest SSH access.
 
-1. Request and start a VM with a 20 GiB boot disk on `pure-nfs` and a 2 GiB additional disk on `pure-silver`. Allow up to 15 minutes for class creation and guest boot.
-2. Inspect the boot and additional DataVolumes for their resolved classes. Format and mount the empty additional disk and read back `pure-acme-vm` from `probe.txt`.
-3. Check that the classes keep the existing StorageClass and PX-CSI credential references. Verify this epic has not created a tenant-scoped PX-CSI Secret from the SecretsService assignment.
+1. Request and start a VM with a 20 GiB boot disk on `pure-nfs` and a 2 GiB additional disk on `pure-silver` through `playbook_osac_create_compute_instance.yml`. The missing class mappings send the request through its just-in-time `ensure_storage_class` path, which recreates the classes. Allow up to 15 minutes for class repair and guest boot.
+2. Verify the recreated classes keep the recorded PX-CSI Secret references. Confirm no tenant-scoped PX-CSI Secret was created from the SecretsService assignment.
+3. Inspect both DataVolumes, mount the additional disk and read back `pure-acme-vm` from `probe.txt`.
 4. Try to read the referenced CSI Secret as the tenant admin and workload identities. Delete the test VM and its volumes after verification.
 
-**Expected.** The compute job creates both classes. The VM boots from its selected class and the additional disk returns the expected bytes. Class repair preserves the existing VMaaS credential path. The authorized runtime can read the CSI Secret; both tenant identities are denied. Rotation or creating a tenant-scoped PX-CSI Secret from the assignment is outside this case and epic.
+**Expected.** The normal VMaaS create path repairs both missing classes and preserves their existing PX-CSI Secret references. The VM boots from its selected class and the additional disk returns the expected bytes. The authorized runtime can read the CSI Secret; both tenant identities are denied. Rotation or creating a tenant-scoped PX-CSI Secret from the assignment is outside this case and epic.
 
 ### Stretch cases (not 0.7 gates)
 
@@ -240,4 +242,4 @@ These follow-up checks do not gate the release.
 | TC-R4-02, TC-R4-03 | Follow the manual Pure procedure in `osac-aap/tests/manual/pure/` ([OSAC-5016](https://redhat.atlassian.net/browse/OSAC-5016)) on a Pure-backed environment. Reuse setup steps from `tests/e2e/storage/test_caas_cluster_storage.py` and `tests/e2e/vmaas/sanity/test_compute_instance_storage_tier.py`. These existing E2E cases cover orchestration, not CSI mount or guest I/O. No Pure lab owner is assigned. | Real FlashBlade, vendor CSI, deployed OSAC, workload PVCs and guest disk I/O. |
 | TC-R4-04 (stretch) | Follow the manual Pure procedure in `osac-aap/tests/manual/pure/` ([OSAC-5016](https://redhat.atlassian.net/browse/OSAC-5016)). The lab admin issues and revokes tokens on a dedicated test Realm. No Pure lab owner is assigned. | Real CLaaS CSI operation and array audit after replacement, before old-token revocation. |
 
-The plan assumes Realm assignments prepared by the Cloud Provider Admin and the existing offboarding sequence. Assignment deletion alone does not trigger teardown. OSAC adds no Realm uniqueness guard. Update the onboarding guide with allocation and cleanup prerequisites.
+OSAC adds no Realm uniqueness guard. Update the onboarding guide with allocation and cleanup prerequisites.
