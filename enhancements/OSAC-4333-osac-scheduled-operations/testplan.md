@@ -247,10 +247,10 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 **Steps**
 
 1. In C, halt the relay, complete both runs and restore publication. Inject failure after send. In deployed cases complete two runs and reconnect.
-2. Fetch the latest schedule result and page Events by schedule ID with size one.
-3. Query that history as tenant B.
+2. Fetch the latest schedule result and retrieve earlier ScheduledOperation snapshots through the history path selected in design review.
+3. Attempt to retrieve the same history as tenant B.
 
-**Expected results** Latest result points to the second run. History returns both stable event IDs with association, UTC timestamps and applicable reasons. Paging yields each once. Relay retry keeps its event ID. Tenant B receives no outcomes.
+**Expected results** Latest result points to the second run. History returns both stable event IDs with association, UTC timestamps and applicable reasons. Apply the selected replay and retention contract to check completeness and duplicates. Relay retry keeps its event ID. Tenant B receives no outcomes.
 
 ## Gaps
 
@@ -260,7 +260,7 @@ All seven PRD requirement groups have cases. Exact feedback correlation and the 
 
 ### Interface Change Coverage Gaps
 
-All four interface changes have cases. History retention boundaries and the execution-context integration need decisions before adding policy-specific assertions.
+All four interface changes have cases. History retrieval and retention boundaries and the execution-context integration need decisions before adding policy-specific assertions.
 
 ## Summary
 

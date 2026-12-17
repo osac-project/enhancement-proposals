@@ -11,32 +11,25 @@ prd: "prd.md"
 
 # OSAC Scheduled Operations
 
-Fulfillment uses PostgreSQL and registered action handlers to schedule recurring operations. The worker evaluates schedules and tracks durable occurrences. VM Start and Stop are the 0.7 handlers. OSAC Events exposes historical outcomes.
+A separate scheduler evaluates recurring operations and calls Fulfillment over gRPC. Fulfillment owns schedule and occurrence records and persists VM intent. VM Start and Stop are the 0.7 handlers.
 
 ## High-Level Design
 
 ```mermaid
 flowchart LR
-  Clients["OSAC clients"] --> API["ScheduledOperations API"]
-  API --> DB[("Schedules, occurrences and events")]
-  Worker["Fulfillment scheduling worker"] <--> DB
-  Worker --> Registry["Registered action handlers"]
-  Registry --> Power["VM power handler · 0.7"]
-  Power --> VM["ComputeInstance reconciliation"]
-  VM --> Feedback["Observed VM state"]
-  Feedback --> Power
-  DB --> Events["OSAC Events"]
+  Clients --> API["Fulfillment gRPC"]
+  Worker["Scheduler pod"] <--> API
+  API <--> DB[("Fulfillment PostgreSQL")]
+  API --> VM["VM reconciliation"]
+  VM --> API
+  API --> Events["OSAC Events"]
 ```
 
-The worker owns the occurrence lifecycle.
-
-Handlers provide target checks, conflict decisions, acceptance, and completion evidence.
-
-1. Poll due schedules using database time. Evaluate five-field cron with IANA zones. Record skipped gap matches as MISSED before arbitration, retaining their civil minute and the transition UTC minute. Execute repeated local minutes at their first UTC instant. [Locked: D3]
-2. Lock each tenant and action group. Read every due occurrence in that UTC minute. Edits take effect in the next minute. Choose the latest effective minute at or before the due minute, then the highest schedule version among revisions effective in that minute. Retain each revision and grant reference until all its due occurrences are recorded and none can still dispatch. Recheck deletion and lock authorization state as specified under Security.
-3. After acquiring all dispatch locks, check the current database clock at the acceptance decision. Use a wall-clock reading taken after lock acquisition. An occurrence outside its eligible UTC minute becomes MISSED and cannot dispatch. Missing targets or unverifiable grants yield FAILED. Arbitrate authorized matches while the authorization locks are held. Carry the decisions into the transaction in step 4.
-4. Pass a stable execution ID to the handler. For VM power, commit occurrence decisions and cursor advances once in the same Fulfillment PostgreSQL transaction under the dispatch and authorization locks. When the group accepts an action, include the desired run strategy, power marker, and PENDING occurrence state in that commit. Resume observation after recovery without repeating an accepted action. A handler using separate storage must reconcile uncertain acceptance by execution ID before it can be registered.
-5. Serialize completion, supersession and timeout. Commit the terminal outcome and its event together.
+1. The scheduler lists schedules on startup, computes a calendar and sets timers. Schedule changes trigger recalculation. Re-list on stream disconnect and use durable occurrence cursors to recover work.
+2. Evaluate five-field cron in IANA zones. Record gap matches as MISSED before arbitration. Execute folded minutes at their first UTC instant. Select the latest effective revision, breaking minute ties by version. Retain revisions and grant references while their occurrences can dispatch. [Locked: D3]
+3. Submit the due group over private gRPC. Fulfillment verifies group completeness, revision, deletion and live grants. After server-side locking, check database wall time. Expired occurrences become MISSED. Missing targets and unverifiable grants yield FAILED.
+4. Proposed VM write boundary: Fulfillment commits grouped decisions, cursors, and any accepted VM intent, power marker and PENDING states in one transaction. A stable execution ID permits ambiguous-response recovery. Resume observation of accepted work without dispatching again.
+5. Route VM feedback through Fulfillment. Serialize completion, supersession and timeout. Persist terminal outcomes and their event intent together.
 
 ### VM power integration for 0.7
 
@@ -71,22 +64,22 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 | ComputeInstances.Update (IC-1) | Record accepted power marker | Existing VM update permission |
 | VM UI (IC-2) | Per-VM CRUD and latest run, plus tenant admin list | ScheduledOperations permissions |
 | CLI (IC-3) | Scheduled-operation CRUD and latest result | ScheduledOperations permissions |
-| Events history (IC-4) | Add paged lookup by schedule ID | Tenant and Events visibility |
-| Events Watch (IC-4) | Add terminal outcome payload | Existing Events visibility |
+| Private dispatch (IC-1) | Proposed grouped conditional write | Authenticated scheduler and current delegated authority |
+| Events Watch (IC-4) | Emit ScheduledOperation snapshots on terminal outcomes | Existing Events visibility |
 
 IC-1 covers R1–R6. IC-2 and IC-3 cover R1–R3. IC-4 covers R3–R7. R1–R7 are the local PRD trace references in the test plan.
 
-Update accepts action, cron and zone. Target is immutable. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions and Aborted for stale versions. Latest run is absent until the first occurrence. Events carry schedule, occurrence and target identifiers, action, outcome, UTC timestamps and reason.
+Update accepts action, cron and zone. Target is immutable. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions and Aborted for stale versions. Latest run is absent until the first occurrence. Each terminal event carries a ScheduledOperation snapshot whose latest_run describes that occurrence, even when the active schedule already shows a newer run.
 
 ## Observability
 
-Measure due lag, terminal outcomes by reason, completion latency and event outbox age. Log schedule ID, occurrence ID and accepted sequence for correlation. Audit schedule lifecycle, delegate changes and accepted execution identity. Keep tenant and schedule identifiers out of metric labels.
+Measure due lag, outcomes by reason, completion latency and outbox age. Audit schedule and grant changes. Log occurrence IDs and accepted sequences for correlation.
 
 ## Security
 
-Authorize schedule writes, target actions, and delegation separately. The internal dispatch path authenticates the worker and evaluates the tenant's managed principal, role assignments, and exact target-action grant. Fulfillment PostgreSQL is authoritative for this scheduled-dispatch state. Audit the worker and delegated identity separately. Use existing tenancy and attribution, and store only identity references on schedules. Creator departure leaves delegated authority eligible. [Locked: D5]
+Delegation authority is permission to bind a managed tenant identity to the exact target and action. Create and Update also check schedule-write and target-action permission. The internal dispatch path authenticates the worker and evaluates the tenant's managed principal, role assignments, and exact target-action grant. Fulfillment PostgreSQL is authoritative for this scheduled-dispatch state. Audit the worker and delegated identity separately. Use existing tenancy and attribution, and store only identity references on schedules. Creator departure leaves delegated authority eligible. [Locked: D5]
 
-Dispatch locks an authorization row per tenant and principal, in stable order for groups with several principals. Read current permissions under those locks. Resolve each occurrence’s exact target-action grant from its effective schedule revision. An action-changing edit retains the earlier revision’s grant while that revision can still dispatch. Explicit revocation blocks use of that grant immediately. Hold them through conflict arbitration and the VM intent commit. All Fulfillment mutations that can invalidate this authorization acquire the same locks and update the affected state before commit. A revocation that commits first blocks acceptance. An action accepted first can still report its outcome.
+The gRPC server locks an authorization row per tenant and principal, in stable order for groups with several principals. Read current permissions under those locks. Resolve each occurrence’s exact target-action grant from its effective schedule revision. An action-changing edit retains the earlier revision’s grant while that revision can still dispatch. Explicit revocation blocks use of that grant immediately. Hold them through conflict arbitration and the VM intent commit. All Fulfillment mutations that can invalidate this authorization acquire the same locks and update the affected state before commit. A revocation that commits first blocks acceptance. An action accepted first can still report its outcome.
 
 Fail closed if the required authorization state cannot be confirmed. Record FAILED with a permission reason if a safe outcome write is available, or record it when persistence recovers. Never accept an action from a stale or unavailable authorization decision.
 
@@ -100,9 +93,11 @@ Apply additive PostgreSQL migrations first. Existing VMs acquire power markers o
 
 ## Deployment
 
-Deploy the worker with Fulfillment against shared PostgreSQL. Enable dispatch after database, intent writes and feedback are ready.
+Deploy the scheduler as a separate pod and subproject. It uses private gRPC and a schedule change stream, with no database credentials. Enable it after the API, migrations and VM feedback are ready.
 
 ## Implementation
+
+Fulfillment’s gRPC server owns the PostgreSQL records below. The scheduler keeps its calendar in memory and reconstructs it through gRPC.
 
 | Record | Fields and constraints |
 | --- | --- |
@@ -113,7 +108,44 @@ Deploy the worker with Fulfillment against shared PostgreSQL. Enable dispatch af
 | VM marker | Per-VM bigint sequence and acceptance timestamp |
 | Event and outbox | Stable event ID, tenant, schedule, terminal payload and publication state |
 
-Public protobuf uses a typed target reference, action string, int64 version and optional latest-run message with status enum and UTC timestamps. Apply existing tenant and applicable owner-reference annotations.
+Proposed public protobuf excerpt. CRUD follows existing object and field-mask conventions.
+
+```proto
+message ScheduledOperation {
+  string id = 1; // Stable server-assigned schedule ID.
+  Metadata metadata = 2; // Tenant, attribution and version.
+  ScheduledOperationSpec spec = 3; // Recurrence and delegated action.
+  ScheduledRun latest_run = 4; // Absent before the first occurrence.
+}
+message ScheduledOperationSpec {
+  ActionTarget target = 1; // Immutable typed target.
+  string action = 2; // Registered action identifier.
+  string cron = 3; // Five-field civil-time expression.
+  string time_zone = 4; // IANA zone.
+  string execution_identity_id = 5; // Managed tenant principal.
+}
+message ActionTarget {
+  string resource_type = 1; // Registered resource type.
+  string id = 2; // Immutable resource identifier.
+}
+enum RunStatus {
+  RUN_STATUS_UNSPECIFIED = 0;
+  RUN_STATUS_PENDING = 1;
+  RUN_STATUS_SUCCESS = 2;
+  RUN_STATUS_FAILED = 3;
+  RUN_STATUS_MISSED = 4;
+}
+message ScheduledRun {
+  string occurrence_id = 1; // Stable ID for one evaluated match.
+  RunStatus status = 2;
+  string reason = 3; // Failure or skip explanation.
+  google.protobuf.Timestamp due_at = 4; // UTC due time.
+  google.protobuf.Timestamp accepted_at = 5; // Set on acceptance.
+  google.protobuf.Timestamp completed_at = 6; // Set on finalization.
+}
+```
+
+The proposed private DispatchDueGroup RPC takes a typed target, due UTC minute, occurrence IDs and schedule versions. It returns durable decisions and accepted execution references. Fulfillment rechecks all inputs against its records.
 
 ### Failure Handling and Recovery
 
@@ -124,7 +156,7 @@ Public protobuf uses a typed target reference, action string, int64 version and 
 | Worker crashes after acceptance | Execution reference persists | Resume observation | Eventual terminal result |
 | Revoked grant or deleted target | Block dispatch | Recheck at next due occurrence | FAILED with reason |
 | Missing completion evidence | Apply selected window policy | Finalize once at window close | FAILED with expected state |
-| Event relay fails | Outcome and outbox persist | Publish again with stable ID | History available and live event may be delayed |
+| Event relay fails | Outcome and outbox persist | Publish again with stable ID | Latest result available and event may be delayed |
 
 ### Gotchas
 
@@ -164,15 +196,19 @@ VMaaS and Fulfillment maintainers need to confirm the evidence contract, deadlin
 
 Fulfillment authorization maintainers need to confirm which external identity or policy changes must revoke scheduled dispatch. To enforce the ordering rule, an external revocation must update the authoritative Fulfillment state before it is acknowledged as effective. A permission that depends on unsynchronized external state is ineligible for scheduled dispatch.
 
+### Fulfillment write boundary
+
+Can Fulfillment expose the proposed grouped conditional write? Independent CRUD calls would need an execution-ID recovery contract that also preserves authorization ordering.
+
 ### Events history
 
-Query by schedule ID and authorize against stored event tenancy and visibility. Keep history after schedule deletion. Return newest first with an opaque cursor scoped to tenant and schedule, ordered by completion time and event ID. Events maintainers need to confirm retention and paging under concurrent inserts and expiration.
+Confirm whether existing Events Watch has a supported replay path. The checked-in contract excludes events emitted while disconnected. Agree on how to retrieve earlier schedule snapshots, including access after deletion and retention, before choosing an interface. [Events Watch contract](https://github.com/osac-project/osac/blob/main/proto/public/osac/public/v1/events_service.proto)
 
 ---
 
 ## Provenance
 
 Authored: respond @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, revise, respond, respond, respond, respond, respond, respond
+Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
