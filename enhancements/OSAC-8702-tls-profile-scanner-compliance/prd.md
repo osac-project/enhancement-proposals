@@ -42,9 +42,12 @@ clients require, and where are the exceptions?"
   point OSAC at customer-managed instances of those services, replacing
   the implicit requirements that exist in code today.
 - A TLS scanner step in CI that runs against a test installation,
-  fails the build when an OSAC endpoint falls below the floor, and
-  retains its results as evidence (a scan report archived as a CI
-  artifact attached to the pipeline run).
+  fails the build when an OSAC endpoint or client falls below the floor
+  and is not on the documented exception list, and retains its results
+  as evidence (a scan report archived as a CI artifact attached to the
+  pipeline run). The scanner consumes the same published exception
+  list the policy documents, so the scan and the docs cannot drift
+  apart.
 - A recorded decision on whether OSAC honors the OpenShift cluster TLS
   security profile or enforces its own fixed floor, with the reasoning
   and its consequences written down.
@@ -148,9 +151,11 @@ clients require, and where are the exceptions?"
   deployment documentation with its reasoning and consequences, not
   left implicit in code.
 - A CI run against a test installation scans the platform's TLS
-  endpoints; the scan report is archived as a CI artifact attached to
-  the pipeline run (retained per the pipeline's artifact retention
-  policy), and a deliberate below-floor endpoint fails the build.
+  endpoints and clients; the scan report is archived as a CI artifact
+  attached to the pipeline run (retained per the pipeline's artifact
+  retention policy), a below-floor endpoint or client *absent from
+  the exception list* fails the build, and a listed exception passes
+  with its entry recorded in the scan report.
 - OSAC's *clients* are held to the floor too, and not only by
   assertion: an endpoint scan does not prove client behavior, so each
   OSAC client (operators' webhook and metrics clients, fulfillment
