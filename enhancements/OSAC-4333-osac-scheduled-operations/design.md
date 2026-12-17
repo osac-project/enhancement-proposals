@@ -41,13 +41,13 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 ### Definitions
 
 - An occurrence is one evaluated cron match, including a skipped civil minute.
-- A due group contains the occurrences for one target and UTC minute. For example, two Starts and one Stop due on the same VM at 10:00 form one group.
+- A due group is an internal scheduler record for one target and UTC minute. For example, two Starts and one Stop for a VM at 10:00 form one group. Fulfillment exposes no due-group resource.
 - Acceptance is the durable commit of action intent and its execution reference.
 
 ### Guard Rails
 
 1. Scope schedules, delegation, and event history by tenant.
-2. Keep Fulfillment CRUD and one transaction per gRPC request. The scheduler owns dispatch and recovery.
+2. Keep Fulfillment CRUD and its existing one-transaction-per-gRPC-request model. The scheduler owns dispatch and recovery.
 3. Stale scheduler work must never overwrite newer accepted power intent.
 4. Advance schedule progress only after the group decision is recorded.
 5. Serialize grant revocation and scheduled acceptance on the same authorization state.
@@ -69,7 +69,7 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 
 IC-1 covers R1–R6. IC-2 and IC-3 cover R1–R3. IC-4 covers R3–R7. R1–R7 are the local PRD trace references in the test plan.
 
-Update accepts action, cron and zone. Target is immutable. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions and Aborted for stale versions. Latest run follows occurrence order. A terminal update sets last_completed_run to the finalized occurrence, even when latest_run already shows a newer one. Events Watch publishes that ScheduledOperation snapshot.
+Update accepts action, cron and zone. Target is immutable. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions and Aborted for stale versions. Latest run follows occurrence order. A terminal update sets last_completed_run to the finalized occurrence, even when latest_run already shows a newer one. Events Watch publishes that ScheduledOperation snapshot. The schedule exposes the latest occurrence and the most recent finalization. Earlier outcomes belong in Events history.
 
 ## Observability
 
@@ -103,7 +103,7 @@ Deploy a separate scheduler pod and subproject with its own durable storage. It 
 | Schedule progress (scheduler) | Last accounted UTC minute per schedule |
 | Event publication | ScheduledOperation status snapshot through existing object changes |
 
-Proposed public protobuf. Resolve the new ComputeInstanceReference by project and name to an immutable ID at creation.
+Proposed public protobuf. Define ComputeInstanceReference alongside ComputeInstance in compute_instance_type.proto. At creation, resolve either ID or project and name within the tenant and persist the immutable target ID.
 
 ```proto
 message ScheduledOperation {
@@ -125,11 +125,9 @@ message ScheduledOperationTarget {
   }
 }
 message ComputeInstanceReference {
-  oneof value {
-    string id = 1;
-    ComputeInstanceLocalReference local = 2; // Name in the given project.
-  }
-  string project = 3;
+  string id = 1; // Server-assigned VM ID.
+  string name = 2; // VM name in project.
+  string project = 3; // Project for name lookup.
 }
 enum ScheduledOperationState {
   SCHEDULED_OPERATION_STATE_UNSPECIFIED = 0;
@@ -151,7 +149,7 @@ message ScheduledOperationRun {
 }
 ```
 
-Use existing UserReference where human attribution needs a reference. The 0.7 execution reference is a service account. Confirm the proposed identity oneof before exposing additional principal kinds.
+Add an optional name selector to ServiceAccountReference, which currently accepts an ID. Resolve the name within the schedule tenant and persist its ID on create or authorized edit. Use UserReference for human attribution where needed. Scheduled execution in 0.7 uses a service account. [Locked: D5]
 
 ### Failure Handling and Recovery
 
@@ -204,7 +202,7 @@ Fulfillment authorization maintainers need to confirm which external identity or
 
 ### VM Update contract
 
-Verify whether existing Update supports conditional writes against newer power intent, cutoff and grant revocation. Determine what proves acceptance after a lost response, newer write or target deletion. A matching VM state alone cannot prove acceptance. Keep uncertain work recoverable and block blind resubmission.
+Verify whether existing Update supports conditional writes against newer power intent, cutoff and grant revocation. Record any missing guarantee as an API requirement within the existing transaction model. Determine what proves acceptance after a lost response, newer write or target deletion. A matching VM state alone cannot prove acceptance. Keep uncertain work recoverable and block blind resubmission.
 
 ### Events history
 
@@ -215,6 +213,6 @@ Evaluate the audit log for lookup by schedule ID, tenant visibility, retention a
 ## Provenance
 
 Authored: respond @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond, respond, respond, revise, respond, respond
+Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond, respond, respond, revise, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->

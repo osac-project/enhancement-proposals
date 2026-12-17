@@ -63,8 +63,9 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 2. Send two edits with the same expected version.
 3. Hold dispatch for a Start due at 10:00. Edit to Stop at 10:00:10 and resume within the minute. Repeat after explicitly revoking the retained Start grant.
 4. Commit two valid edits during 10:01, first to Stop at 10:02 and then to Start at 10:02, before dispatch reads either revision.
+5. Create using the VM project and name and the tenant service account name. Repeat with a name that only exists in tenant B.
 
-**Expected results** Invalid requests return InvalidArgument or NotFound as applicable. The stale update returns Aborted. The earlier minute uses its retained Start grant or returns FAILED when it is revoked. At 10:02 the highest revision version determines the accepted action and grant.
+**Expected results** Invalid requests return InvalidArgument or NotFound as applicable. The stale update returns Aborted. The earlier minute uses its retained Start grant or returns FAILED when it is revoked. At 10:02 the highest revision version determines the accepted action and grant. A valid name resolves to the intended VM and account IDs. A foreign name cannot bind a target or execution identity.
 
 #### TC-R1-03. Admin discovers schedules across VMs (IC-1, IC-2)
 
