@@ -10,9 +10,11 @@ All locations below are proposed. No cases have been executed. DEV and QE identi
 
 | Suite | Canonical tier and owner | Proposed file and command from repository root | Dependencies and prerequisites |
 | --- | --- | --- | --- |
-| C | Component integration [DEV], Fulfillment persistence and dispatch | `fulfillment-service/internal/servers/scheduled_operations_test.go`. From `fulfillment-service/`, run `go test ./internal/servers -ginkgo.focus=ScheduledOperations`. | Real PostgreSQL test database. Simulated database clock control, worker barriers, feedback and event relay failure. |
+| C | Component integration [DEV], Fulfillment persistence and VM API contracts | `fulfillment-service/internal/servers/scheduled_operations_test.go`. From `fulfillment-service/`, run `go test ./internal/servers -ginkgo.focus=ScheduledOperations`. | Real PostgreSQL test database. Simulated database clock control, worker barriers, feedback and event relay failure. |
 | A | Contract [DEV], public Fulfillment API and CLI | `fulfillment-service/it/scheduled_operations_test.go`. From `fulfillment-service/`, run `go test ./it -ginkgo.focus=ScheduledOperations`. | Real deployed Fulfillment API, CLI, PostgreSQL and Events. Provision two test tenants, role fixtures and VM references. |
 | V | Deployed E2E [QE], VMaaS lifecycle | `tests/e2e/vmaas/sanity/test_scheduled_operations.py`. From the monorepo root, run `uv run pytest tests/e2e/vmaas/sanity/test_scheduled_operations.py`. | Fully deployed VMaaS, UI, CLI, Kafka and Events, with real VM reconciliation and feedback. VM UI steps are manual until a browser harness is assigned. |
+
+Scheduler component integration uses real scheduler persistence, an injected clock and a simulated Fulfillment API. Proposed command from the scheduler subproject is `go test ./internal/scheduler`. The new subproject path, storage engine and owning Jira ticket remain open. Suite C verifies the actual Fulfillment behavior supporting those tests.
 
 ### Shared fixtures
 
@@ -102,11 +104,11 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 1. Remove creator access and advance to a due minute.
 2. Revoke the grant before another occurrence.
-3. Pause before the authorization lock, commit revocation, then resume. In the reverse variant, hold the authorization lock during acceptance and start revocation.
+3. Under the selected authorization contract, pause at the dispatch boundary and exercise both revocation and acceptance commit orders.
 4. Commit acceptance, revoke the grant before status is recorded, then restart the scheduler and deliver qualifying feedback.
 5. Make authorization state unavailable before acceptance in a separate variant.
 
-**Expected results** Creator removal alone permits execution. When revocation wins, return FAILED with an authorization reason and no VM write. When acceptance wins, revocation waits. After restart, Get and status recovery still work with the scheduler identity, the accepted run reaches SUCCESS, and no second VM power write is accepted. Unavailable authority blocks new acceptance.
+**Expected results** Creator removal alone permits execution. When revocation wins, return FAILED with an authorization reason and no VM write. When acceptance wins, revocation blocks later dispatch. After restart, the scheduler recovers the accepted run, reports SUCCESS with qualifying feedback, and sends no second power write. Unavailable authority blocks new acceptance.
 
 #### TC-R2-03. Target deleted after schedule creation (IC-1, IC-4)
 
@@ -162,7 +164,7 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 1. Pause dispatch over two complete due minutes and restart.
 2. In another run hold a dispatch lock across the cutoff and release it after the due minute.
-3. Pause before the final guarded intent write until the due minute ends. Repeat with the write before cutoff and release the commit after cutoff.
+3. Under the agreed Update contract, pause before the guarded intent write until the due minute ends. Repeat with the write before cutoff and release the commit after cutoff.
 
 **Expected results** Elapsed occurrences are MISSED with UTC due times and no writes. The next eligible minute can dispatch normally. The late guarded write records MISSED with no VM intent. The timely write commits one accepted action even when commit finishes after cutoff. The scheduler records the decision before advancing schedule progress.
 
@@ -227,19 +229,19 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 #### TC-R6-03. Recover across acceptance and deletion races (IC-1, IC-4)
 
-**Story/AC** R6 · Recover materialized and accepted work without duplicate dispatch. **Priority** High. **Automation** Automated. **Suite** C.
+**Story/AC** R6 · Recover materialized and accepted work without duplicate dispatch. **Priority** High. **Automation** Automated. **Suite** Scheduler component integration plus C for the VM contract.
 
-**Preconditions** Prepare controllable worker barriers, an edited schedule with a retained revision, and a VM with a power marker from an earlier accepted write.
+**Preconditions** Prepare controllable worker barriers, a retained revision and prior VM intent. Resolve the VM Update contract before finalizing ambiguous-response assertions.
 
 **Steps**
 
-1. Stop after materialization and before dispatch. Run revision cleanup, then restart while the due minute remains eligible.
-2. Create the due group and capture the prior VM strategy, power marker, and schedule progress. Crash before ComputeInstances.Update commits. Resume once while the minute is eligible and once after it expires.
-3. In separate variants, drop the VM Update response or crash before the due-group status update. Before recovery, supersede or delete the target in additional variants. Get the original group and its VM decision by key.
-4. Use two due Starts for one VM. Crash before and after their VM Update commits, then crash after only the first schedule status is updated. Check both decisions, statuses and cursors before restart.
+1. Persist a due group in scheduler storage. Restart before dispatch and verify recovery uses the same membership and revisions.
+2. Stop before VM Update and recover both within and after the eligible minute.
+3. In separate variants, lose the VM Update response or interrupt status publication. Use the selected contract to distinguish accepted from unaccepted intent. Repeat with a newer write or target deletion before recovery.
+4. Use two Starts for one VM. Crash after recording the group decisions and again after projecting only the first schedule status. Resume and inspect both schedules.
 5. Race schedule deletion against VM Update in both orders.
 
-**Expected results** Cleanup preserves the revision and grant through dispatch. A pre-commit crash leaves the prior VM strategy and marker unchanged. The group remains recoverable, with MISSED after cutoff if it was never accepted. An accepted update leaves a durable decision even while group status and schedule progress are unchanged. Recovery restores status from that decision, advances progress after recording it, and sends no duplicate power change. A later write or target deletion preserves the evidence needed for recovery. The VM transaction persists both member decisions together. After partial status projection, recovery completes the remaining schedule update and advances its cursor without a second power write. Schedule deletion before acceptance blocks the write. An already accepted run can still report its outcome.
+**Expected results** The group and revisions survive restart. Expired, unaccepted work is MISSED. Under the agreed Update contract, recovery preserves newer intent and resumes observation of accepted work without another power write. Recovery completes partial status projection for both members. Schedule deletion before acceptance blocks dispatch. Prior acceptance can still report its outcome.
 
 ### R7 Historical outcomes
 
@@ -253,9 +255,9 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 1. In C, keep the 10:00 run pending, record the 10:01 run as MISSED and then finalize 10:00 with qualifying feedback. Read the schedule and capture its terminal Watch snapshot.
 2. Halt the relay, complete two runs and restore publication. Inject failure after send.
-3. Once Events maintainers confirm a replay contract, reconnect after two runs in A and V, retrieve their snapshots by schedule ID and repeat as tenant B.
+3. Once maintainers confirm the history contract, reconnect after two runs in A and V and retrieve the outcomes by schedule ID. Repeat after schedule deletion and as tenant B. If audit history is selected, verify its link to the corresponding Events outcomes.
 
-**Expected results** The late terminal snapshot shows 10:00 SUCCESS in last_completed_run and 10:01 MISSED in latest_run. The schedule still shows 10:01 as latest. Relay retry keeps its event ID. Once replay is defined, verify retrieval of both expected outcomes within retention, with schedule association, UTC timestamps and applicable reasons. Tenant B receives no outcomes.
+**Expected results** The late terminal snapshot shows 10:00 SUCCESS in last_completed_run and 10:01 MISSED in latest_run. The schedule still shows 10:01 as latest. Relay retry keeps its event ID. Once history is defined, verify both expected outcomes within retention, with schedule association, UTC timestamps and applicable reasons. Tenant B receives no outcomes.
 
 ## Gaps
 
@@ -267,7 +269,7 @@ All seven PRD requirement groups have cases. Exact feedback correlation and the 
 
 All four interface changes have cases. History retrieval and retention boundaries and the execution-context integration need decisions before adding policy-specific assertions.
 
-VM decision lookup after target deletion and the concurrency checks in private ComputeInstances.Update need confirmation before finalizing recovery assertions.
+The VM Update and authorization contracts need confirmation before finalizing supersession, cutoff, revocation and ambiguous-response assertions. Scheduler storage and audit history are proposed and unverified.
 
 ## Summary
 
