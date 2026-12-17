@@ -3,7 +3,7 @@ title: vm-configuration-status
 authors:
   - clobrano
 creation-date: 2026-11-17
-last-updated: 2026-12-09
+last-updated: 2026-12-17
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7158
 prd: "prd.md"
@@ -171,8 +171,11 @@ Install matching Fulfillment, operator, and CRDs that preserve the new fields. G
 - **Changed:** The operator saves observation fields, not annotations. Reuse AAP polling and launch checkpoints. Exclude tracking fields from AAP and networking inputs and the configuration hash; tracking cannot trigger jobs.
 - **Acceptance:** Save a new ID and kind as `WAITING / RequestAccepted`, with no applying start. Compare resolved InstanceType IDs. Manual `ExternalIPAttachments.Create` and first `Delete` get new IDs. Repeated Delete adds none; detach supersedes only its own active attach.
 - **Tasks.** The same reporting rules apply regardless of which task runs the change. For example, resize uses `provision`, while an External IP change uses networking tasks.
-- **VM Create with automatic external access.** If Fulfillment reserves a pool slot and saves a pending `ExternalIP`, it saves two operations in the same transaction: one for initial compute configuration and one for External IP setup. If the pool has no capacity, Create saves neither. If networking is disabled and no `ExternalIP` is created, Create saves only the compute operation. [User]
-- **External IP setup.** A final allocation failure fails only the IP operation. If allocation succeeds, clear its timer and wait for the VM endpoint and attachment. The attachment uses the same IP operation ID. Ignore late allocation reports after that handoff. The IP operation completes only when the attachment is ready. [User]
+- **VM Create with automatic external access.** If Fulfillment reserves a pool slot and saves a pending `ExternalIP`, it saves two operations in the same transaction: one for initial compute configuration and one for External IP setup. Fulfillment copies the setup ID and `requested_at` to the private `ExternalIP` record. If the pool has no capacity, Create saves neither. If networking is disabled and no `ExternalIP` is created, Create saves only the compute operation. [User]
+- **Automatic External IP setup.**
+  1. **Allocate the IP.** Report progress from the allocation job. If the job fails and no retry is planned, the feedback controller reports the failure through the private `ExternalIPs.Update` API. Fulfillment reads the operation ID from the private IP record and sets the matching entry in the VM’s `status.configuration.operations` to `FAILED / ExternalIPAllocationFailed`. It records the confirmed failure time in `state_transition_time`, clears `in_progress_since`, and leaves the compute operation unchanged. If allocation succeeds, Fulfillment clears the allocation timer and waits for the VM to be ready.
+  2. **Wait for the VM.** After allocation, report `WAITING / EndpointNotReady` while the VM is still getting ready. When Fulfillment saves allocation success or a VM transition to `FAILED`, it checks both records under lock. If the IP is allocated, the VM has failed and is not being deleted, and the IP has no attachment, save `FAILED / ExternalIPEndpointFailed` with the first saved confirmation time. Keep the address allocated and leave the compute operation unchanged.
+  3. **Attach the IP.** In the transaction that creates the automatic attachment, Fulfillment reads the operation ID and `requested_at` from the private IP record. If setup failed while waiting for the VM, Fulfillment puts the same operation back in the VM’s list as `WAITING / RequestAccepted`, even if the old failure is gone. Keep any newer finished result. A rejected or duplicate Create does not reopen setup. Ignore late allocation reports, and mark setup complete only when the attachment is ready. [User]
 - **Shared rule.** Fulfillment updates a VM operation only if the report matches its operation ID, tenant, project, VM target, task, attempt, and source resource. The operator increases the report’s sequence number when the reported facts change. Fulfillment uses that number to ignore duplicate or older reports from the same source.
 
   | Example | Where the operator saves the report | How Fulfillment finds the VM |
@@ -201,6 +204,7 @@ Install matching Fulfillment, operator, and CRDs that preserve the new fields. G
 | Compute target applied | `COMPLETED / Applied` | The requested configuration is applied. |
 | IP allocated; endpoint not ready | `WAITING / EndpointNotReady` | Waiting for the VM network to be ready for external access. |
 | Final automatic allocation failure | `FAILED / ExternalIPAllocationFailed` | The External IP address could not be allocated. |
+| IP allocated; VM failed before automatic attach | `FAILED / ExternalIPEndpointFailed` | The External IP could not be attached because the VM failed. |
 | Attachment ready | `COMPLETED / ExternalIPAttached` | The External IP is attached. |
 | Detach cleanup complete or not needed | `COMPLETED / ExternalIPDetached` | The External IP is detached. |
 
@@ -228,7 +232,7 @@ Omit invalid, missing, or pre-request times. Always set a finished result’s tr
 - `Running` can mean reserved or queued; `PENDING`, `DELETING`, `attached=false`, and absence do not prove execution or completion. STOPPED is not a configuration failure. VM deletion preserves teardown and does not assert an apply result.
 - Detach: save confirmation and source time before removing the cleanup finalizer. For tracked work, keep the feedback finalizer until Fulfillment saves completion or confirms it is already saved; on `Aborted`, re-read and retry. If the first Delete archives the locked attachment before its controller saves a finalizer, store `COMPLETED / ExternalIPDetached` with Fulfillment’s confirmation time in that transaction. No hub report is expected. Failed cleanup keeps retrying as before.
 - Only one compute operation can be current for `provision`. A distinct equal-resource InstanceType gets a new ID and can complete without a job if the target is confirmed satisfied. Use the new confirmation time. Applied resize need not mean the new type is running before restart.
-- Ignore reports for finished operations except for this rerun: a new power-triggered `provision` attempt that can apply the same retained failed target reopens that ID and keeps `requested_at`, clearing old timing and retry association. A power-only request adds no operation. A power field or hash change alone does not prove a new attempt; completed and superseded IDs never reopen. [User]
+- For compute, a new power-triggered `provision` attempt that can apply the same retained failed target reopens that ID and keeps `requested_at`, clearing old timing and retry association. A power-only request adds no operation. A power field or hash change alone does not prove a new attempt. Completed and superseded operations never reopen. [User]
 
 ## Validation Strategy
 
@@ -236,7 +240,7 @@ Omit invalid, missing, or pre-request times. Always set a finished result’s tr
 - **Integration:** Envtest for durable observations and recovery; Fulfillment/PostgreSQL for acceptance, locks, retention, tenant visibility, and read-only status. `compute-storage` covers public feedback with controlled AAP replies. The AAP contract test uses real AAP and a fixture playbook, not real VM work.
 - **E2E:** Extend resize and browser flows for List/Get and running type, and Netris VMaaS for manual and automatic External IP outcomes and resize plus attach. Controlled records do not prove deployed overlap.
 
-The companion `testplan.md` has 87 planned cases. None has run.
+The companion `testplan.md` has 88 planned cases. None has run.
 
 ## Alternatives
 
@@ -259,8 +263,8 @@ How will VMaaS maintainers and QE hold and release real resize and manual attach
 ## Provenance
 
 Authored: draft @ design 0.15.0 - 87d14ea, workspace main @ f34109e7b
-Final: respond @ design 0.17.0 - 88d2544, workspace main @ 1585ed92c
+Final: revise @ design 0.17.0 - 88d2544, workspace main @ 44256c6e7
 
-> Context changed between draft and respond.
+> Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"1585ed92c","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"44256c6e7","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->

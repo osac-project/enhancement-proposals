@@ -6,7 +6,7 @@
 - **Requirements:** [Merged PRD #466](https://github.com/osac-project/enhancement-proposals/pull/466) at `7068dedd8`. FR-1 through FR-6 refer to the requirement crosswalk below, not bullet positions.
 - **Code baseline:** OSAC upstream `main` at `bee6d9812`. The OSAC-6008 API, CLI, checkpoint and feedback tests already exist. Reuse them and the current fixtures, including their explicit tenant scope for catalog and InstanceType references. The new configuration assertions below are planned.
 - **Contract:** Public List/Get return compute and External IP operations and retained results in `status.configuration.operations`, independently of `Provisioned` and `last_provisioning_failure`. Fields 5 and 14 remain `external_ip_address` and `interfaces`. An accepted request replaces a finished result of its own kind, not a different kind's result or an independent current operation. Updating an operation does not erase an unrelated provisioning retry.
-- **Planned coverage:** 87 cases across 30 active case IDs, six requirements and five interface changes. Parameter rows count separately. No new case has been executed. Cases with two supplied operation records test reporting, not concurrent execution in the existing workflow. VM list and Details cases check the behavior the API enables. The separate UI design chooses the layout, labels, indicators, time format, and refresh schedule, and whether Details shows an elapsed timer.
+- **Planned coverage:** 88 cases across 30 active case IDs, six requirements and five interface changes. Parameter rows count separately. No new case has been executed. Cases with two supplied operation records test reporting, not concurrent execution in the existing workflow. VM list and Details cases check the behavior the API enables. The separate UI design chooses the layout, labels, indicators, time format, and refresh schedule, and whether Details shows an elapsed timer.
 
 ### Requirement crosswalk
 
@@ -27,7 +27,7 @@
 | TC-FR2-01 | Compute states and OSAC-6008 retry facts stay distinct | IC-1, IC-2, IC-3, IC-4, IC-5 | critical | 10 |
 | TC-FR2-02 | Missing evidence does not invent status or hide known entries | IC-1, IC-2, IC-3, IC-4 | medium | 5 |
 | TC-FR2-04 | External IP status follows the attachment attempt | IC-1, IC-5 | critical | 7 |
-| TC-FR2-05 | Automatic External IP keeps one ID from allocation through attachment | IC-1, IC-5 | critical | 2 |
+| TC-FR2-05 | Automatic External IP keeps one ID from allocation through attachment | IC-1, IC-5 | critical | 3 |
 | TC-FR3-01 | Non-configuration changes preserve finished results | IC-1, IC-3 | high | 4 |
 | TC-FR3-02 | Superseded compute feedback cannot change a newer resize | IC-1, IC-3, IC-5 | critical | 2 |
 | TC-FR3-03 | Equal-resource InstanceTypes retain distinct identity | IC-1, IC-3, IC-5 | high | 1 |
@@ -170,16 +170,17 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 | IC-1, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
 | IC-1, IC-5 | E2E | [QE] VMaaS | critical | automated |
 
-**Coverage split:** QE checks successful automatic setup on the deployed stack. DEV covers the controlled allocation and attachment reports, including the final allocation failure and replay of a late report.
+**Coverage split:** QE checks successful automatic setup on the deployed stack. Operator Envtest covers allocation and attachment reports. Fulfillment component integration checks the stored results, including endpoint failure and recovery, with controlled compute and networking observations.
 
-**Preconditions:** Create a VM requesting automatic external access with room in the pool. Read the two accepted entries and save both IDs. Drive the existing allocation and compute sources independently.
+**Preconditions:** Create a VM requesting automatic external access with room in the pool. Read the two accepted entries and save both IDs and request times. Drive allocation and compute status independently.
 
-**Steps:** Confirm that the matching allocation attempt supplies the External IP phase and timer. Deliver `{outcome}`. Where an attachment is created, replay a delayed allocation observation after the attach starts. Read List/Get after each step.
+**Steps:** Confirm that the matching allocation attempt supplies the External IP phase and timer. Deliver `{outcome}`. Where an attachment is created, replay a delayed allocation observation after the attach starts. Read List/Get after each step. For endpoint recovery, hold automatic attachment creation before marking the VM ready. Attach and detach a separate manual IP to replace the old failure with a newer result. Release automatic attachment creation after the manual attachment is gone.
 
 | Outcome | Expected |
 |---|---|
 | Allocation and attachment succeed | Allocation success clears its timer and leaves the same External IP entry waiting for the endpoint or attachment. Attachment uses that ID with a new start time, then completes it. Replay does not restore allocation state or time. No third entry appears. |
 | Allocation fails for good after Create succeeds | The External IP entry is `FAILED / ExternalIPAllocationFailed` with its original source time and no applying timer. No attachment was created. The compute entry can still complete under its own ID. |
+| IP is allocated; VM fails before attachment and later recovers | Before failure, setup is `WAITING / EndpointNotReady` without a timer. On failure it becomes `FAILED / ExternalIPEndpointFailed` with the first saved confirmation time, the fixed safe message, and no timer. The IP stays allocated without an automatic attachment. VM recovery alone does not reopen setup. When Fulfillment creates the automatic attachment after replacement, setup returns to `WAITING / RequestAccepted` with the original ID and `requested_at`, a new transition time, and no timer. The newer finished result stays intact. A confirmed attach start sets a new timer. Late allocation reports do not restore the old failure or timer. Attachment readiness completes setup under that ID. IP status writes do not change the compute operation. |
 
 ### FR-3: Show each current operation and retained results
 
@@ -228,15 +229,16 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 | Interface Change | Tier | Owner | Priority | Automation |
 |---|---|---|---|---|
 | IC-1, IC-3, IC-5 | Component integration | [DEV] Fulfillment | high | automated |
+| IC-1, IC-3, IC-5 | Envtest | [DEV] VMaaS | high | automated |
 | IC-1, IC-3, IC-5 | E2E | [QE] VMaaS | high | automated |
-
-**Coverage split:** DEV checks the accepted ID and that tracking alone does not change the configuration hash or start a job. QE checks the visible result in the deployed resize suite.
 
 **Preconditions:** Two distinct canonical InstanceTypes resolve to the same resources. One is already applied.
 
-**Steps:** Select the second type using Update; observe the new operation and the eventual result.
+**Fulfillment component integration:** Select the second type using Update. Verify that Fulfillment saves the desired type and allocates a different `RESIZE` ID. Supply confirmation that the target is satisfied without a new job. Get returns `COMPLETED` for that ID with a time at or after its own request.
 
-**Expected:** The desired type changes, a different `RESIZE` ID is allocated, and its verified no-job convergence is `COMPLETED` with a time at or after its own request. The fixture records no extra job caused solely by status tracking. Verify that accepting the new operation ID for the equal-resource resize leaves the desired configuration hash unchanged.
+**Operator Envtest:** With a successful provision job already recorded, update the hub VM with the second type and its new operation ID. Run reconciliation with a test AAP endpoint that records launch requests. Verify that the desired configuration hash and launch count stay unchanged.
+
+**E2E:** Select the second type in the deployed resize suite and check that the new resize result is visible as completed.
 
 #### TC-FR3-04: Controlled records retain finished results for both kinds (parameterized)
 
@@ -466,7 +468,7 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 | Create condition | Expected |
 |---|---|
-| Provider networking enabled, pool has capacity | The VM, pool reservation, pending ExternalIP, and two distinct waiting operation IDs commit together. No attachment exists yet. |
+| Provider networking enabled, pool has capacity | The VM, pool reservation, pending ExternalIP, and two distinct waiting operation IDs commit together. The private IP record holds the same setup ID and `requested_at` as the VM entry. No attachment exists yet. |
 | Provider networking enabled, no pool has capacity | Create returns the existing error. No VM record, operation entry, or ExternalIP is stored and pool counts are unchanged. |
 | Provider networking disabled | The accepted VM has only `INITIAL_CONFIGURATION`. No ExternalIP, reservation, or External IP operation is created. |
 | Dry-run Create with automatic external access requested and pool capacity available | The response contains no operation entry or accepted operation ID. Fulfillment stores no VM, ExternalIP, or operation, and pool counts stay unchanged. |
@@ -603,9 +605,9 @@ These are planned feature checks. An existing entry point does not mean its OSAC
 
 | Component, tier, owner and boundary | Cases / ICs | Existing entry point and planned extension | Real versus controlled dependencies |
 |---|---|---|---|
-| Fulfillment, Component integration, DEV: save and merge status in PostgreSQL | FR2-04/05, FR3-02..04/06..08/10, FR4-04/05/08, FR6-06; IC-1, IC-5 | Extend `private_compute_instances_server_test.go` and `private_external_ip_attachments_server_test.go` under `fulfillment-service/internal/servers/`. From `fulfillment-service/`: `ginkgo run --timeout 10m internal/servers` per its AGENTS.md. Requires PostgreSQL testcontainer and container runtime. | Real server and DB with controlled compute, allocation, and attachment observations. Check acceptance, source handoff, version/tenant/target checks, and both report orders. No real AAP, KubeVirt, or authenticated cross-tenant routing. |
+| Fulfillment, Component integration, DEV: save and merge status in PostgreSQL | FR2-04/05, FR3-02..04/06..08/10, FR4-04/05/08, FR6-06; IC-1, IC-5 | Extend `private_compute_instances_server_test.go`, `private_external_ips_server_test.go`, and `private_external_ip_attachments_server_test.go` under `fulfillment-service/internal/servers/`. From `fulfillment-service/`: `ginkgo run --timeout 10m internal/servers` per its AGENTS.md. Requires PostgreSQL testcontainer and container runtime. | Real server and DB with controlled compute, allocation, and attachment observations. Check acceptance, source handoff, endpoint failure and recovery, version/tenant/target checks, and both report orders. No real AAP, KubeVirt, or authenticated cross-tenant routing. |
 | Operator, Unit, DEV: derive safe state and timing from job evidence | FR2-01, FR5-01, FR6-02/03/05; IC-5 | Extend `osac-operator/internal/networktask/engine_test.go`. From `osac-operator/`: `make test` (Makefile:76–77). | Real engine, controlled provider responses, clocks and Kubernetes client. No live API, DB or provider. |
-| Operator, Envtest, DEV: save and replay compute and networking observations | FR2-01/04/05, FR3-02/07/08, FR5-01, FR6-02..05; IC-5 | Extend the compute provision/feedback suites and `networking_attachments_test.go` and `networking_delete_feedback_test.go` under `osac-operator/internal/controller/`. From `osac-operator/`: `make test` prepares Envtest. | Real Kubernetes API/etcd and controllers with controlled AAP and Fulfillment responses. Check attempt phase, source timing, cleanup completion before finalizer removal, and conflict recovery. No Fulfillment database or real provider. |
+| Operator, Envtest, DEV: save and replay compute and networking observations | FR2-01/04/05, FR3-02/03/07/08, FR5-01, FR6-02..05; IC-5 | Extend `computeinstance_controller_test.go`, the compute feedback suite, `networking_attachments_test.go`, and `networking_delete_feedback_test.go` under `osac-operator/internal/controller/`. From `osac-operator/`: `make test` prepares Envtest. | Real Kubernetes API/etcd and controllers with controlled AAP and Fulfillment responses. Check attempt phase, source timing, unchanged hash and launch count for equal-resource resize, cleanup before finalizer removal, and conflict recovery. No Fulfillment database or real provider. |
 | Fulfillment, Component integration, DEV: authorized public API and CLI | FR1-01, FR4-01..04/07, FR5-01; IC-1, IC-4 | Extend `fulfillment-service/it/it_compute_instance_update_test.go` and its CLI siblings. From OSAC root: `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` (Makefile:1263–1307). Requires disposable Kind, local images and authenticated identities in same and different tenants/projects. | Real Fulfillment/PostgreSQL, Keycloak and CLI. The fixture supplies the status data. This does not establish parallel execution. |
 | Fulfillment/operator, Component integration, DEV: compute retry recovery and final failure into public List/Get | FR2-01, FR5-01, FR6-02/03; IC-1, IC-5 | Extend the existing OSAC-6008 retry and clearing case at `fulfillment-service/it/it_compute_instance_storage_handoff_test.go:142`, add a non-retryable failure case there, and extend its HTTP recorder under `it/testdata/compute_storage_aap.py`. Root: `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=compute-storage` (Makefile:1308–1311). Requires disposable Kind and current images/CRDs. Extend the recorder to return explicit queued state and Started/Finished times for these assertions. | Real Fulfillment, PostgreSQL, Kubernetes API, operator and feedback controller. The recorder supplies AAP responses and the fixture sets VM phases. No real AAP, KubeVirt or CSI. |
 | Operator/AAP, Contract, DEV: AAP observations that drive compute retry | FR2-01, FR6-02/03; IC-5 | Reuse `TestProvisionRetryAAPBoundary` and extend timing assertions where needed. From `osac-operator/`: `go test ./test/contract -run '^TestProvisionRetryAAPBoundary$' -count=1 -v` per `osac-operator/test/contract/README.md`. Opt-in, pinned fixture EE and project, trusted HTTPS and approved sandbox credentials/cleanup required. | Real AAP API and fixture playbook, in-memory Kubernetes, controlled clock. No Fulfillment or real guest/provider. A skip is not evidence. |
@@ -641,12 +643,12 @@ All five interface changes have planned cases. No existing installer phase prove
 
 | Metric | Count |
 |---|---:|
-| Total planned cases | 87 |
-| Critical | 60 |
+| Total planned cases | 88 |
+| Critical | 61 |
 | High | 16 |
 | Medium | 11 |
 | Low | 0 |
-| Automated | 87 |
+| Automated | 88 |
 | Manual | 0 |
 | Requirements with planned cases | 6 / 6 |
 | Interface changes with planned cases | 5 / 5 |
