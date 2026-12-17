@@ -3,9 +3,10 @@ title: storage-over-network-with-tenant-isolation
 authors:
   - yonibettan@redhat.com
 creation-date: 2026-12-14
-last-updated: 2026-12-14
+last-updated: 2026-12-17
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-8107
+  - https://redhat.atlassian.net/browse/OSAC-8104
 prd: "prd.md"
 see-also:
   - "/enhancements/OSAC-5073-storage-networking"
@@ -17,113 +18,107 @@ see-also:
 # Storage over network with tenant isolation
 
 OSAC binds each tenant's assigned storage data endpoints to that tenant's VirtualNetworks through a
-networking resource, and the networking controller makes only those reachable. Endpoints sit outside
-workload CIDRs, so tenant DHCP cannot issue them, and access is scoped by tenant identity, not source
-address. Array management stays provider-only, and a managed VM disk keeps its host-initiated
-connection in the attachment's tenant context. See [PRD](prd.md) for requirements.
+private Fulfillment resource, and the networking controller makes only those reachable. Reachability
+is scoped by tenant, VirtualNetwork and endpoint set, never by source address. Array management stays
+provider-only, and a managed VM disk's host-initiated session stays in its attachment's tenant
+context. See [PRD](prd.md); `[PRD: Rn]` uses the list in [testplan.md](testplan.md).
 
 ## High-Level Design
 
-The tenant keeps its existing attachment and `VirtualNetwork`/`Subnet` addresses. A provider-owned
-storage segment holds the tenant's endpoints. A `StorageAccess` binds one tenant VirtualNetwork to
-one assigned endpoint set; its networking controller establishes scoped forward and return
-reachability, reports readiness, and revokes it independently. The path admits only the assigned
-destinations and storage ports, cannot be bypassed through ordinary egress, and does not depend on
-tenant SecurityGroups. Because tenant CIDRs may overlap, both directions are keyed on the
-VirtualNetwork's routing domain, never on the client address. A tenant may have several endpoint
-sets from one or more backends; each `StorageAccess` covers only its own set.
+The tenant keeps its attachment and `VirtualNetwork`/`Subnet` addresses; a provider-owned storage
+segment holds its endpoints. `StorageAccess` is a private Fulfillment resource, a child of one
+VirtualNetwork carrying one exclusive endpoint set and projected to a hub CR reconciled by the
+networking controller. Networking reserves the handoff tag, storage subnet and gateway; Storage
+configures the array to match. Both directions key on the routing domain, never the client address,
+because tenant CIDRs overlap. Reachability stops at assigned data addresses, without a port allowlist,
+a tenant SecurityGroup dependency or a shared-egress route. Sets are never reused, and array-side
+prefixes and addresses are disjoint across active sets.
 
 One interactive diagram, the [Netris worked example](osac-8107-storage-fabric.html), shows one
-concrete fabric with the views All links, BMaaS, CaaS, VMaaS and Management API. It shows who
-opens each connection and where isolation is enforced, and it selects no mechanism.
+concrete fabric with All links, BMaaS, CaaS, VMaaS and Management API views; it selects no mechanism.
 
 ### Definitions
 
-- **Storage endpoint set**: the data addresses and ports one tenant may connect to for one backend,
-  assigned by Storage; not the array management address.
-- **`StorageAccess`**: an internal networking resource binding one tenant VirtualNetwork to one
-  endpoint set. Revocable without replacing the VirtualNetwork, its Subnets, or a workload NIC.
-- **Storage context**: the tenant-scoped network context of a host-initiated disk session.
+- **Routing domain**: one VirtualNetwork's separate routing space (EVPN IP-VRF, Netris VPC).
+- **Storage segment**: the L2 segment carrying one set's data addresses, tagged on the array trunk.
+- **Endpoint set**: the data addresses one tenant may use for one backend; never management.
+- **`StorageAccess`**: the private binding of one set to one VirtualNetwork; revocable alone.
+- **Storage context**: the per-attachment scope of a host-initiated disk session, never a field here.
+- **Assignment**: Storage's record of the set, tenant, VirtualNetwork and backend with a stable ID.
 
 ### Path Explanations
 
-- **BMaaS.** The host uses its single tenant NIC. Traffic to an assigned endpoint leaves its Subnet
-  through the VirtualNetwork's routing domain, which admits only that tenant's endpoints; replies
-  return in the same domain. The host never calls the management API. [Locked: D3]
-- **CaaS.** Managed volume creation is provider-side: a trusted controller calls the array API on
-  the tenant's behalf. The worker's CSI node plugin opens the data connection through the worker's
-  tenant VirtualNetwork; a pod mounting an existing NFS share directly needs no management call.
-  CSP-managed native CSI and OSAC CSI both start at the worker. [Locked: D4, D9]
-- **VMaaS, guest filesystem.** A guest NFS mount uses the VM's existing vNIC and VirtualNetwork,
-  in the tenant's routing domain. [Locked: D1, D4]
-- **VMaaS, virtual disk.** VMaaS creates the disk's DataVolume; with native CSI or OSAC CSI, the
-  shared worker's initiator opens the connection and KubeVirt presents a virtual disk. That
-  session runs in the attachment's storage context, so it reaches only the requesting tenant's
-  endpoints even when another tenant's VM shares the worker. [Locked: D1, D4]
-- **Management API.** Authorized OSAC automation and storage controllers reach the API over a
-  provider-only network and act within the requesting tenant's scope. A shared management endpoint
-  is allowed; tenant reachability is not. [Locked: D4, D9]
+- **BMaaS.** A single tenant NIC; traffic leaves the Subnet through the routing domain that admits only
+  that tenant's endpoints, and replies return in it. The host never calls management. [Locked: D4]
+- **CaaS.** A trusted controller calls the array API for the tenant; the worker's CSI node plugin
+  opens the data connection through its tenant VirtualNetwork, and a direct NFS mount needs no
+  management call. [Locked: D4, D9]
+- **VMaaS, guest storage.** A guest NFS mount uses the VM's vNIC and VirtualNetwork; the Fabric
+  Manager advertises the route into the VM-hosting cluster's domain over existing EVPN peering.
+  [Locked: D1]
+- **VMaaS, virtual disk.** The shared worker's initiator opens the DataVolume connection and KubeVirt
+  presents a virtual disk; it must reach only that tenant's endpoints even on a shared worker, and the
+  node-side primitive stays open. [Locked: D1] [Clarify: R1.Q4]
+- **Management API.** Authorized OSAC automation reaches the API on a provider-only path within the
+  tenant's scope; a shared endpoint is allowed, tenant reachability is not. [Locked: D4, D9]
 
 ### Roles and Handoff
 
-- **Cloud Infrastructure Admin** reserves the storage address space in provider IPAM, lists it in
-  `global.networking.excludedIpv4Cidrs`, and provides management reachability only to authorized
-  provider components.
-- **Cloud Provider Admin** registers the storage backend and tiers through the existing workflow
-  and prepares each tenant's endpoints on it; that array-side work is outside this feature.
-- **OSAC Storage team** supplies each tenant/backend association, the allowed endpoint set, and an
-  identity stable across retries and cleanup, preparing no endpoints itself.
-- **OSAC Networking team** owns the network handoff and the `StorageAccess` contract; its
-  controller automates provisioning, readiness, and revocation through the Fabric Manager.
-- **Tenant Admin** uses ordinary VirtualNetworks and Subnets and configures no storage routes.
+- **Cloud Infrastructure Admin** reserves storage space in provider IPAM, lists it in
+  `global.networking.excludedIpv4Cidrs`, supplies each backend's data uplinks and pools, and scopes
+  management reachability to provider components.
+- **Cloud Provider Admin** registers backends and tiers and prepares tenant endpoints, outside this
+  feature.
+- **OSAC Storage team** supplies each assignment (tenant, VirtualNetwork, backend, set, stable ID),
+  configures the array from the reserved handoff, and runs provider-side management operations.
+- **OSAC Networking team** owns the handoff and `StorageAccess`; its controller reconciles, reports
+  readiness and revokes.
+- **Tenant Admin** uses ordinary VirtualNetworks and configures no storage routes.
 
-Storage-network readiness is reported separately from storage setup, and only affected operations
-wait. Deletion revokes access without disturbing others; cleanup precedes segment and address reuse.
+The storage-setup flow ensures the binding: a managed request through its provisioning or CSI path,
+and direct NFS through Storage's assignment workflow, so a tenant mount only needs the route to exist.
 
 ### Guard Rails
 
-1. An assigned endpoint CIDR must be canonical and inside a configured `excludedIpv4Cidrs` range.
-2. Access is scoped by tenant, VirtualNetwork, and endpoint-set identity, never by source CIDR alone.
-3. `StorageAccess` spec is immutable; changing the endpoint set is delete and recreate.
-4. No tenant workload reaches a management endpoint, including through ordinary egress.
-5. A host-initiated disk session uses its attachment's storage context with no shared-route fallback.
-6. No storage path uses the VirtualNetwork's `NATGateway` or an `ExternalIP`/`ExternalIPAttachment`.
-7. One endpoint set's failure or revocation changes no other set's path or existing connection.
+1. Canonical addresses inside an `excludedIpv4Cidrs` range only; that setting excludes, not allocates.
+2. One set per binding; array-side prefixes and addresses never overlap, even within a tenant.
+3. Scope is tenant, VirtualNetwork and set identity, never source CIDR alone.
+4. Reachability stops at assigned data addresses; no tenant path reaches management, including egress.
+5. Shared tenant egress has no route to storage and providers must not add one.
+6. The binding is immutable; replacing a set recreates it only, never the VirtualNetwork or a NIC.
+7. One set's failure or revocation changes no other set's path or connection.
+8. Only the selected binding's readiness gates provisioning; disk sessions use the attachment context.
 
 ## API and Access Changes
 
 | Interface | Change | Permissions |
 |---|---|---|
-| IC-1 · Storage endpoint-assignment contract (existing or planned Storage interface) | Relied on, not added here. Must expose the tenant/backend association, allowed endpoint CIDRs and ports, and a stable identity. No new Fulfillment resource duplicates it. | Storage team and Cloud Provider Admin only. |
-| IC-2 · `StorageAccess` networking CRD, `apply_storage_access` / `delete_storage_access` tasks, `storageIsolation` capability | Added; one resource per VirtualNetwork and endpoint set, reconciled by its controller; NetworkClass records the derived capability. | Operator dispatches; Cloud Infrastructure Admin configures the manager. |
-| IC-3 · `excludedIpv4Cidrs` validation for `StorageAccess` creates | Changed; an endpoint CIDR outside every configured range is `INVALID_ARGUMENT`. | Operator-controlled installation setting. |
-| IC-4 · Tenant `StorageNetworkReady` condition and storage-dependent create gate | Added, distinct from `StorageReady`; a ComputeInstance whose disk uses an affected tier and a `Volume` create fail `FAILED_PRECONDITION` while that set is not ready, so a CaaS PVC stays Pending. | Same readers as existing storage readiness; no new tenant-wide view. |
-| IC-5 · Data-session binding for managed disks | Changed; networking provides the tenant storage context and the active CSI node path uses it for the actual session. | Internal; `osac.backend`/`osac.protocol` routing unchanged. |
+| IC-1 · Storage assignment contract | Relied on, not added here. Must supply tenant, VirtualNetwork, backend, the exact data endpoints and a stable identity. It stays the only assignment source; the binding records the network effect. | Storage team and Cloud Provider Admin only. |
+| IC-2 · Private `StorageAccess` binding, projected hub CR, `apply_storage_access` / `delete_storage_access`, `storage_isolation` | Added. One binding per VirtualNetwork and set; the networking controller owns CR status, feedback reports it, Fulfillment persists it; NetworkClass derives the capability. | Operator dispatches; Cloud Infrastructure Admin configures the manager. |
+| IC-3 · Endpoint validation | Changed; a non-canonical address, one outside every configured range, or a set that reuses another active set's prefixes or addresses is rejected before any fabric job. | Operator-controlled installation setting. |
+| IC-4 · Readiness and provisioning gate | Added. The flow provisioning a managed resource waits while the stored status of the exact set selected for its tier, backend and VirtualNetwork is not ready; a PVC is admitted and may stay pending. Existing storage-setup conditions are unchanged and no tenant-wide view is added. | Existing storage readers; tenant-safe reasons only. |
+| IC-5 · Data-session binding for managed disks | Changed; networking provides the tenant storage context and the active CSI node path uses it for the session. | Internal; `osac.backend`/`osac.protocol` routing unchanged. |
 
 ```yaml
-# Illustrative StorageAccess (IC-2): one per tenant VirtualNetwork and
-# assigned endpoint set. Spec is immutable; changing the set is delete
-# and recreate.
+# Illustrative StorageAccess (IC-2): one exclusive endpoint set bound to one
+# VirtualNetwork. The owner-reference is the VirtualNetwork API ID, not a
+# Kubernetes garbage-collection owner. Spec is immutable; changing the set is
+# delete and recreate of this binding only.
 apiVersion: osac.openshift.io/v1alpha1
 kind: StorageAccess
 metadata:
   name: tenant-a-vnet-prod-vast-set-1
   annotations:
     osac.openshift.io/tenant: tenant-a
+    osac.openshift.io/owner-reference: vn-2f7c9a
 spec:
-  # VirtualNetwork API ID; revoking access never replaces it, its
-  # Subnets, or a workload NIC.
   virtualNetwork: vn-2f7c9a
-  # Identity and endpoints come from the Storage assignment (IC-1);
-  # CIDRs are canonical and inside excludedIpv4Cidrs (IC-3).
   endpointSet:
     backend: vast
     id: tenant-a-vast-set-1
     endpoints:
-      - cidr: 10.24.8.0/24
-        ports:
-          - protocol: tcp
-            port: 2049
+      - address: 192.0.2.10
+      - address: 192.0.2.11
 status:
   conditions:
     - type: Ready
@@ -134,91 +129,101 @@ status:
 
 ## Observability
 
-`StorageAccess` conditions (`Ready`, reasons `Pending`, `Unsupported`, `Failed`, `Deleting`) and
-their message are administrator-visible; the Tenant condition reuses that vocabulary with a
-tenant-safe message. Where a resource already reports storage status, its network failure uses that
-surface. Network-task `status.jobs` already exposes attempts and retry times, and warning events
-name the rejected field or the missing capability.
+`StorageAccess` conditions (`Ready`; reasons `Pending`, `Unsupported`, `Failed`, `Deleting`),
+network-task `status.jobs` and warning events are administrator-visible; the management-cluster
+Tenant and the private Tenant API show the summary to provider admins. Tenant-facing status names a
+safe reason on the affected workload or volume, or a PVC provisioning event, with no fabric IDs,
+addresses or other tenants' state. `StorageReady` (the latched CSP-managed StorageClass milestone),
+`StorageBackendReady` and `ClusterStorageReady` keep their meaning and are not the binding signal.
+No new Prometheus metrics are added.
 
 ## Security
 
-Access is authorized by tenant, VirtualNetwork, and endpoint set, not address, so overlapping CIDRs
-and address reuse cannot grant access. `StorageAccess` is internal, and the manager receives only
-the assigned set. Management reachability is provider-only. The current VAST and Pure roles place a
-management endpoint and token in the target cluster; the isolated model forbids that path, so
-managed volume operations must run through trusted hub-side components. [Locked: D4, D9]
+OSAC-8104 requires tenant isolation **at the network level**, so reachability is a boundary. Tenants
+may share client addresses, and an array rule keyed on address or credentials cannot separate them
+once both reach an endpoint. Networking limits reachability and shared egress; Storage ensures an
+endpoint serves only the intended tenant and that no tenant-reachable endpoint serves management; the
+provider keeps management separate. Current VAST and Pure setups place a management credential and
+endpoint on the target cluster, and NetApp can use an SVM-scoped credential and management LIF; moving
+those to the trusted provider side where needed is a Storage-owned dependency, not work this document
+claims is done. [Locked: D4, D9]
 
 ## Scale
 
-Endpoint sets are per tenant and backend, so the object count is small. The first limits are the
-array's per-tenant endpoint capacity (for example, VAST's roughly 2,000 VIPs across pools) and the
-Fabric's routing-domain count. The design adds one path per VirtualNetwork and set, not per
-workload. [Locked: D7]
+Each active set uses one handoff tag on the applicable data uplinks, a reserved subnet and gateway,
+and its data addresses, held until both sides confirm cleanup. Usable configured tags are the first
+limit (802.1Q allows 4094 IDs, and real pools or arrays can be smaller), then provider IPAM and
+per-array endpoint capacity. Growth follows VirtualNetworks and sets, not disks. [Locked: D7]
 
 ## Upgrade and Compatibility
 
-This adds one networking resource; no existing field changes meaning. Provider-networking
-deployments must upgrade to a Fabric Manager declaring the new `storageIsolation` capability
-([Implementation](#implementation)), or storage-dependent creates fail `FAILED_PRECONDITION`.
-Other workloads are unaffected, and there is no phase-1 migration. [Locked: D8]
+This adds one private resource, its tasks and one capability; no field changes meaning. The manager
+registers `storage_isolation` in the fixed capability list, and NetworkClass records derived
+`status.storageIsolation`. A resolved NetworkClass cannot gain a capability in place: follow the
+accepted drain-and-replace procedure and install the updated registration before the new class
+resolves, or callers see `FAILED_PRECONDITION`. Provider networking disabled runs no new job or gate.
+There is no phase-1 tenant migration. [Locked: D8] [D16]
 
 ## Deployment
 
-The reserved range uses the existing `global.networking.excludedIpv4Cidrs`; no new required Helm
-value is added. Per-cluster manager prerequisites and endpoint preparation are documented in the
-installation guide, and tiers and templates are unchanged. [PRD: R7]
+The reserved range reuses `global.networking.excludedIpv4Cidrs`; the new operator-supplied values
+(per-backend array data uplinks, allowed tag range, storage address pools) are non-secret Fabric
+Manager settings delivered through the existing manager configuration channel, and tiers and
+templates are unchanged. Prerequisites and verification are documented in the installation, tenant
+and fabric-manager guides. [PRD: R7]
 
 ## Implementation
 
-- **New:** `StorageAccess` CRD, its networking controller and validation, and `storageIsolation`
-  with both fabric tasks in `networktask`, AAP role and contract text; Tenant
-  `StorageNetworkReady` projection; the storage-context plumbing consumed by the active CSI path.
-- **Changed:** NetworkClass capability derivation and gates; `osac-aap` vendor roles so a tenant
-  cluster needs no management API; `osac-operator` vendor provisioners for NetApp and Pure, which
-  R1 requires and the registry does not implement yet.
+- **New:** the private `StorageAccess` API, its reconciler and validation; the projected hub CR with
+  tenant and owner-reference annotations; `storage_isolation` with both fabric tasks in
+  `networktask`, the AAP role and contract text; the per-binding readiness gate; the storage-context
+  plumbing consumed by the active CSI path.
+- **Changed:** NetworkClass capability derivation and gates; manager registration and settings;
+  `osac-operator` vendor provisioners for NetApp and Pure, which R1 requires and the registry does
+  not implement yet. Fabric tasks carry the reserved handoff and own state by binding ID.
 
 ### Failure Handling and Recovery
 
 | Failure | What happens | Recovery | What the user sees |
 |---|---|---|---|
-| Manager lacks `storageIsolation` | `StorageAccess` not ready; storage-dependent creates rejected | Install or upgrade a capable manager | `FAILED_PRECONDITION` naming the missing capability |
-| Task fails retryably | Retries with existing backoff; condition pending | Automatic | Rejected create with a retryable reason |
-| `StorageAccess` deleted while in use | Delete waits for the dependency guard | Remove dependents first | Delete rejected with `FAILED_PRECONDITION` |
-| Wrong return path with overlapping CIDRs | Connection is accepted, replies are dropped | Provider fixes the segment path | I/O timeout on one tenant only |
+| Manager lacks `storage_isolation` | Binding not ready; provisioning waits | Drain, replace the NetworkClass, install a capable manager | `FAILED_PRECONDITION` naming the capability |
+| Task fails retryably | Retries with the existing backoff; condition pending | Automatic | Provisioning waits, retryable reason |
+| Binding deleted with tracked dependents | Accepted, reports `Deleting`, blocks new references, keeps the path | None; cleanup completes automatically | Pending delete; untracked mounts may lose access |
+| Wrong return path with overlapping clients | Connection is accepted, replies are dropped | Fix that segment's array return routing | I/O timeout on one tenant only |
 
 ### Gotchas
 
-- `excludedIpv4Cidrs` guards OSAC allocations only: it programs no DHCP or routes, does not check
-  Cluster pod/service CIDRs, and a storage range cannot be a tenant `Subnet`, which must sit inside
-  its VirtualNetwork CIDR.
-- A VirtualNetwork created after its tenant's endpoint sets must also receive their access.
-- A CaaS worker that is itself a VM uses its tenant vNIC for PVC data and the host path for its own
-  VM disk: two different sessions.
-- VMaaS keeps creating DataVolumes; OSAC CSI registration is triggered by the resulting PVC. Do not
-  gate on a Volume field that the native CSI path never reads.
+- `excludedIpv4Cidrs` programs no DHCP or routes, ignores Cluster pod/service CIDRs, and a storage range
+  cannot be a tenant `Subnet`, which must sit inside its VirtualNetwork CIDR.
+- A VirtualNetwork created after Storage assigned its set gets its own binding then; sets are not
+  pre-bound.
+- A CaaS worker that is itself a VM uses its tenant vNIC for PVC data and the host path for its disk.
+- Direct NFS mounts are invisible to the dependency guard, so revoking a binding stops them.
+- VMaaS keeps creating DataVolumes; do not gate on a Volume field the native CSI path never reads.
 
 ## Validation Strategy
 
-Unit: access-intent validation (canonical, inside a reserved range, immutable binding), capability
-derivation, readiness projection, create gates. Component integration: apply and remove access per
-VirtualNetwork and endpoint set, including one created afterwards, plus delete ordering. Contract:
-manager task input/result, AAP role, wire goldens. E2E on real backends: the nine combinations,
-identical tenant CIDRs, two tenants' VMs on one worker, denied management reachability, and
-readiness gating. [PRD: R1, R2, R4, R5] Cases are in [testplan.md](testplan.md).
+Unit: intent and assignment validation (canonical, reserved, disjoint sets, one source), capability
+derivation, readiness projection, gate selection. Component integration: apply, attest and remove a
+binding, a VirtualNetwork created afterwards, drain and revoke, and the task contract by stable ID.
+Contract: task input/result goldens, AAP role, wire compatibility. E2E on real backends: the nine
+combinations and coexistence, identical tenant CIDRs with correct returns, ordinary egress denial,
+routed guest reachability, shared-worker disk sessions, management denial and gating. Two items are
+dependencies, not results: native VAST and Pure return routing is validated during implementation if
+reviewers accept that split, and the Storage assignment interface plus native CSI gate point need
+Storage confirmation. [PRD: R1, R2, R4, R5] Cases are in [testplan.md](testplan.md).
 
 ## Alternatives
 
-- **Phase-1 NAT path.** No new API, but a shared NAT address per VirtualNetwork cannot isolate
-  tenants at the network level; software NAT caps throughput and flows (64k per address, 424 NFS
-  from privileged ports), and forbids jumbo frames, RDMA and pre-4.1 NFS. Rejected. [PRD: R2]
+- **Phase-1 NAT path.** A shared NAT address per VirtualNetwork cannot isolate tenants at the network
+  level, and software NAT caps throughput and flows and forbids jumbo frames, RDMA and pre-4.1 NFS.
+  Rejected. [PRD: R2]
 - **Peer tenant VirtualNetworks to a shared storage VPC.** Overlapping CIDRs would merge into one
   reachable set. Rejected.
 - **Per-tenant second NIC or storage VLAN.** BMaaS multi-NIC is out of scope and VMs would need a
   second attachment. Rejected. [Locked: D5]
-- **A Fulfillment endpoint resource or new `VirtualNetwork` fields.** Storage already owns the
-  tenant/backend assignment, so a second lifecycle would duplicate the source of truth; network
-  fields would also replace an immutable VirtualNetwork on every change. Rejected.
-- **Array exports, credentials, or volume mappings only.** Leaves the network path shared, which
+- **A second assignment source or array exports only.** A duplicate endpoint resource or new
+  `VirtualNetwork` fields would compete with IC-1, and array rules alone leave the path shared, which
   the PRD rejects. Rejected. [Locked: D1, D4]
 
 ## Tech debt management
@@ -227,30 +232,13 @@ None.
 
 ## Open questions
 
-### 1. Which node-side primitive binds a managed disk session to a tenant storage context?
-
-**Owner:** VMaaS/CSI and Networking. **Impact:** IC-5 and the shared-worker E2E case. The
-requirement is fixed; candidates are a per-attachment VRF/routing table, a per-attachment network
-namespace, or endpoint-scoped policy on the initiator.
-
-### 2. Do all three arrays return traffic in the segment/VRF the request arrived on when client CIDRs overlap?
-
-**Owner:** Storage team with the array vendors. **Impact:** R2 and the nine-combination matrix.
-Vendor documentation covers tenant selection by VIP pool, IPspace, and data VIP but not this
-return-path behavior.
-
-### 3. Which existing Storage interface supplies the tenant/backend endpoint assignment?
-
-**Owner:** Storage team. **Impact:** IC-1 and the `StorageAccess` inputs. The VAST preparation
-bundle proves a per-tenant data address exists; no committed multi-vendor contract was found.
-
 ---
 
 ## Provenance
 
 Authored: draft @ design 0.14.0 - 70405a6, workspace main @ 0f8cf13cd
-Final: revise @ design 0.14.0 - 70405a6, workspace main @ b582e7f57
+Final: respond @ design 0.14.0 - 70405a6, workspace feat/OSAC-8828 @ 7df4bf7c6
 
-> Context changed between draft and revise.
+> Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.14.0","ai_workflows":"70405a6","source_repo":"b582e7f57","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":172,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.14.0","ai_workflows":"70405a6","source_repo":"7df4bf7c6","source_repo_branch":"feat/OSAC-8828","commits_behind_main":0,"commits_ahead_main":232,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

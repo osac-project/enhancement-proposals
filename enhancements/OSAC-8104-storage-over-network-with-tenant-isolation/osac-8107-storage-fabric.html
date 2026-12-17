@@ -148,7 +148,9 @@
           <desc id="fabric-desc">One edge gateway connects to leaf-1 and leaf-2, which have a routed
             inter-leaf link. The OSAC OpenShift hub and CaaS worker bm-a1 connect to leaf-1. CaaS worker
             bm-a2, Tenant B's standalone server, and the storage array's management and data ports connect to leaf-2.
-            The hub hosts VM A and uses separate logical paths for guest traffic, host disk I/O and management.
+            The hub hosts VM A: guest storage traffic uses the tenant network, while the VM's virtual disk is
+            backed by a host-initiated connection that leaves the node's data interface. The guest's disk I/O
+            reaches QEMU locally and is not a second network hop.
             Tenant A and B have identical workload CIDRs but separate fabric routing tables.</desc>
 
           <!-- Physical links. The data paths use the same wires in distinct routing domains. -->
@@ -227,16 +229,17 @@
             <g id="vm-worker" data-flows="guest disk">
               <rect x="40" y="581" width="324" height="178" rx="7" class="fabric-box"/>
               <text x="53" y="605" class="label">OpenShift VM worker node · hv-1</text>
-              <text x="53" y="625" class="small" data-flows="disk">eth0: tagged 310 for host disk I/O (candidate)</text>
+              <text x="53" y="625" class="small" data-flows="disk">eth0: tagged 310 for host-initiated disk I/O (illustrative)</text>
               <text x="53" y="643" class="small" data-flows="guest">eth1: routed EVPN underlay · OVN VTEP</text>
               <g id="vm-pod" data-flows="guest disk">
                 <rect x="53" y="653" width="298" height="50" rx="5" class="a-box"/>
-                <text x="64" y="674" class="label">virt-launcher pod · QEMU container</text>
+                <text x="64" y="674" class="label">virt-launcher pod · QEMU</text>
                 <text x="64" y="692" class="mono">VM A guest · 10.200.0.10 · CUDN / VRF A</text>
               </g>
+              <text x="64" y="716" class="small" data-flows="disk">guest virtio disk → QEMU → host, local I/O</text>
               <g id="host-initiator" data-flows="disk">
-                <rect x="53" y="714" width="298" height="32" rx="5" class="disk-box"/>
-                <text x="64" y="735" class="mono">Host initiator · disk-A · 198.51.100.2</text>
+                <rect x="53" y="726" width="298" height="32" rx="5" class="disk-box"/>
+                <text x="64" y="747" class="mono">Host initiator · disk-A · 198.51.100.2</text>
               </g>
             </g>
           </g>
@@ -303,17 +306,17 @@
             </g>
             <g id="a-workload-endpoint" data-flows="guest caas">
               <rect x="1095" y="566" width="305" height="47" rx="6" class="a-box"/>
-              <text x="1107" y="586" class="label">A workload data · tagged VLAN 301</text>
+              <text x="1107" y="586" class="label">A tenant-network data · tagged VLAN 301</text>
               <text x="1107" y="604" class="mono">VIP 192.0.2.10 · gateway 192.0.2.1</text>
             </g>
             <g id="b-workload-endpoint" data-flows="bm">
               <rect x="1095" y="621" width="305" height="47" rx="6" class="b-box"/>
-              <text x="1107" y="641" class="label">B workload data · tagged VLAN 302</text>
+              <text x="1107" y="641" class="label">B tenant-network data · tagged VLAN 302</text>
               <text x="1107" y="659" class="mono">VIP 192.0.2.42 · gateway 192.0.2.33</text>
             </g>
             <g id="disk-endpoint" data-flows="disk">
               <rect x="1095" y="676" width="305" height="47" rx="6" class="disk-box"/>
-              <text x="1107" y="696" class="label">A VM block data · tagged VLAN 311</text>
+              <text x="1107" y="696" class="label">A VM disk data · tagged VLAN 311 (illustrative)</text>
               <text x="1107" y="714" class="mono">VIP 192.0.2.74 · gateway 192.0.2.65</text>
             </g>
           </g>
@@ -349,7 +352,7 @@
     },
     "vm-service": {
       paths: ["guest", "disk", "mgmt"],
-      description: "VMaaS: VM A runs in a virt-launcher pod on hv-1. Guest NFS uses eth1 and VRF A; managed disk I/O uses the candidate host initiator path on eth0 and disk-A. Provider controllers reach VMS separately."
+      description: "VMaaS: VM A runs in a virt-launcher pod on hv-1. Guest storage uses eth1 and VRF A to the tenant-network endpoint; the VM's virtual disk is backed by the host initiator on eth0 and disk-A, reached from QEMU locally rather than by a second network hop. Provider controllers reach VMS separately."
     },
     mgmt: {
       color: "--mgmt",
