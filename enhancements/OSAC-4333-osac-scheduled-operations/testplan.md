@@ -103,9 +103,10 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 1. Remove creator access and advance to a due minute.
 2. Revoke the grant before another occurrence.
 3. Pause before the authorization lock, commit revocation, then resume. In the reverse variant, hold the authorization lock during acceptance and start revocation.
-4. Make authorization state unavailable before acceptance.
+4. Commit acceptance, revoke the grant before status is recorded, then restart the scheduler and deliver qualifying feedback.
+5. Make authorization state unavailable before acceptance in a separate variant.
 
-**Expected results** Creator removal alone permits execution. When revocation wins, return FAILED with an authorization reason and no VM write. When acceptance wins, revocation waits and the accepted run can report its outcome. Unavailable authority blocks acceptance.
+**Expected results** Creator removal alone permits execution. When revocation wins, return FAILED with an authorization reason and no VM write. When acceptance wins, revocation waits. After restart, Get and status recovery still work with the scheduler identity, the accepted run reaches SUCCESS, and no second VM power write is accepted. Unavailable authority blocks new acceptance.
 
 #### TC-R2-03. Target deleted after schedule creation (IC-1, IC-4)
 
@@ -235,9 +236,10 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 1. Stop after materialization and before dispatch. Run revision cleanup, then restart while the due minute remains eligible.
 2. Create the due group and capture the prior VM strategy, power marker, and schedule progress. Crash before ComputeInstances.Update commits. Resume once while the minute is eligible and once after it expires.
 3. In separate variants, drop the VM Update response or crash before the due-group status update. Before recovery, supersede or delete the target in additional variants. Get the original group and its VM decision by key.
-4. Race schedule deletion against VM Update in both orders.
+4. Use two due Starts for one VM. Crash before and after their VM Update commits, then crash after only the first schedule status is updated. Check both decisions, statuses and cursors before restart.
+5. Race schedule deletion against VM Update in both orders.
 
-**Expected results** Cleanup preserves the revision and grant through dispatch. A pre-commit crash leaves the prior VM strategy and marker unchanged. The group remains recoverable, with MISSED after cutoff if it was never accepted. An accepted update leaves a durable decision even while group status and schedule progress are unchanged. Recovery restores status from that decision, advances progress after recording it, and sends no duplicate power change. A later write or target deletion preserves the evidence needed for recovery. Schedule deletion before acceptance blocks the write. An already accepted run can still report its outcome.
+**Expected results** Cleanup preserves the revision and grant through dispatch. A pre-commit crash leaves the prior VM strategy and marker unchanged. The group remains recoverable, with MISSED after cutoff if it was never accepted. An accepted update leaves a durable decision even while group status and schedule progress are unchanged. Recovery restores status from that decision, advances progress after recording it, and sends no duplicate power change. A later write or target deletion preserves the evidence needed for recovery. The VM transaction persists both member decisions together. After partial status projection, recovery completes the remaining schedule update and advances its cursor without a second power write. Schedule deletion before acceptance blocks the write. An already accepted run can still report its outcome.
 
 ### R7 Historical outcomes
 
@@ -249,11 +251,11 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 **Steps**
 
-1. In C, halt the relay, complete both runs and restore publication. Inject failure after send. In deployed cases complete two runs and reconnect.
-2. Fetch the latest schedule result and retrieve earlier ScheduledOperation snapshots through the history path selected in design review.
-3. Attempt to retrieve the same history as tenant B.
+1. In C, keep the 10:00 run pending, record the 10:01 run as MISSED and then finalize 10:00 with qualifying feedback. Read the schedule and capture its terminal Watch snapshot.
+2. Halt the relay, complete two runs and restore publication. Inject failure after send.
+3. Once Events maintainers confirm a replay contract, reconnect after two runs in A and V, retrieve their snapshots by schedule ID and repeat as tenant B.
 
-**Expected results** Latest result points to the second run. History returns both stable event IDs with association, UTC timestamps and applicable reasons. Apply the selected replay and retention contract to check completeness and duplicates. Relay retry keeps its event ID. Tenant B receives no outcomes.
+**Expected results** The late terminal snapshot shows 10:00 SUCCESS in last_completed_run and 10:01 MISSED in latest_run. The schedule still shows 10:01 as latest. Relay retry keeps its event ID. Once replay is defined, verify retrieval of both expected outcomes within retention, with schedule association, UTC timestamps and applicable reasons. Tenant B receives no outcomes.
 
 ## Gaps
 

@@ -62,7 +62,7 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 | ScheduledOperations.List (IC-1) | Add paged target filter and tenant inventory | Authorized tenant view |
 | ScheduledOperations.Update (IC-1) | Add field-mask update with version check | Schedule write, resulting action and delegation authority |
 | ScheduledOperations.Delete (IC-1) | Add deletion that cancels future dispatch | Schedule delete or tenant admin |
-| Private ComputeInstances.Get/Update (IC-1) | Read or resolve a group’s VM decision | Scheduler identity and live delegation for new decisions |
+| Private ComputeInstances.Get/Update (IC-1) | Read or resolve a group’s VM decision | Scheduler identity for recovery. Live delegation for new acceptance |
 | VM UI (IC-2) | Per-VM CRUD and latest run, plus tenant admin list | ScheduledOperations permissions |
 | CLI (IC-3) | Scheduled-operation CRUD and latest result | ScheduledOperations permissions |
 | ScheduledOperationDueGroups.Create/Get/Update (IC-1) | Store groups and reconcile their status | Authenticated scheduler |
@@ -70,7 +70,7 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 
 IC-1 covers R1–R6. IC-2 and IC-3 cover R1–R3. IC-4 covers R3–R7. R1–R7 are the local PRD trace references in the test plan.
 
-Update accepts action, cron and zone. Target is immutable. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions and Aborted for stale versions. Latest run is absent until the first occurrence. Terminal updates publish ScheduledOperation snapshots through existing Events Watch. Each snapshot carries the run result for that update.
+Update accepts action, cron and zone. Target is immutable. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions and Aborted for stale versions. Latest run follows occurrence order. A terminal update sets last_completed_run to the finalized occurrence, even when latest_run already shows a newer one. Events Watch publishes that ScheduledOperation snapshot.
 
 ## Observability
 
@@ -80,7 +80,7 @@ Measure due lag, outcomes by reason, completion latency and outbox age. Audit sc
 
 Delegation authority permits binding a tenant service account to the exact target and action. Schedule writes also require action permission. Audit the scheduler and service account separately. Creator departure leaves the grant eligible. [Locked: D5]
 
-Only a trusted scheduler can submit a group key. Within the existing VM Update request, serialize acceptance with authoritative grant changes and recheck live permissions. Use the grant for each effective revision. Keep prior grants usable while their revisions can dispatch. Explicit revocation takes effect immediately in Fulfillment. Fail closed if authority cannot be verified.
+The authenticated scheduler can recover stored decisions and update their status after grant revocation. Recovery cannot accept new VM intent. Within the existing VM Update request, serialize acceptance with authoritative grant changes and recheck live permissions. Use the grant for each effective revision. Keep prior grants usable while their revisions can dispatch. Explicit revocation takes effect immediately in Fulfillment. Fail closed if authority cannot be verified.
 
 ## Scale
 
@@ -143,7 +143,8 @@ enum ScheduledOperationState {
   SCHEDULED_OPERATION_STATE_MISSED = 4;
 }
 message ScheduledOperationStatus {
-  ScheduledOperationRun latest_run = 1; // Absent before the first occurrence.
+  ScheduledOperationRun latest_run = 1; // Latest occurrence by due order.
+  ScheduledOperationRun last_completed_run = 2; // Most recently finalized occurrence, including skips.
 }
 message ScheduledOperationRun {
   ScheduledOperationState state = 1;
@@ -154,7 +155,7 @@ message ScheduledOperationRun {
 }
 ```
 
-Keep each VM decision readable until the due-group status acknowledges it, including after a newer power write or target deletion. Treat an identical group-key retry as a read of the durable decision. The scheduler uses only gRPC and resumes status updates without submitting the VM write again.
+Commit all member decisions in one VM Update. Keep them readable until due-group status acknowledges them, including after a newer power write or target deletion. Treat an identical group-key retry as a read of the durable decision. The scheduler uses only gRPC and resumes status updates without submitting the VM write again.
 
 ### Failure Handling and Recovery
 
@@ -163,7 +164,7 @@ Keep each VM decision readable until the due-group status acknowledges it, inclu
 | Worker unavailable past cutoff | No new VM intent | Record missed occurrence and advance progress | MISSED |
 | Group Create succeeds, VM Update aborts | Prior VM state unchanged | Re-evaluate while eligible, else record MISSED | No partial VM write |
 | VM Update succeeds, reply or status write fails | VM decision remains readable | Restore group and schedule status by key | One accepted action |
-| Grant revoked or target deleted | Block new acceptance | Record reason | FAILED |
+| Grant revoked or target deleted | Block new acceptance | Record failure or recover prior acceptance | FAILED for a blocked action |
 | Completion evidence absent | Apply completion policy | Finalize at cutoff | FAILED with expected state |
 | Event delivery interrupted | Status remains readable | Apply Events recovery contract | Latest result available |
 
@@ -211,13 +212,13 @@ Fulfillment maintainers need to confirm how private VM decision records stay rea
 
 ### Events history
 
-Confirm how tenants retrieve earlier snapshots, including retention and access after deletion. Current Watch excludes events emitted while disconnected. [Events Watch contract](https://github.com/osac-project/osac/blob/main/proto/public/osac/public/v1/events_service.proto)
+Ask Events maintainers whether existing Watch can support replay of missed outcomes with tenant filtering, retention and access after deletion. The current contract excludes disconnected delivery. [Events Watch contract](https://github.com/osac-project/osac/blob/main/proto/public/osac/public/v1/events_service.proto)
 
 ---
 
 ## Provenance
 
-Authored: revise [manual] @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond, respond, respond, revise
+Authored: respond @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
+Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond, respond, respond, revise, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
