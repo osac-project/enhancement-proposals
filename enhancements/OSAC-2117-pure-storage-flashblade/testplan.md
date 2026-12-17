@@ -130,12 +130,12 @@ Use the design's `flashblade-east` backend ID and `acme` assignment. Add `beta` 
 | --- | --- | --- |
 | IC-2 | critical | manual |
 
-**Preconditions.** The Acme and Beta fixtures exist in deployed Fulfillment and Vault. Configure an operator API identity, a platform AAP administrator and an ordinary AAP identity. Record the AAP, playbook and execution environment revisions.
+**Preconditions.** The Acme and Beta fixtures exist in deployed Fulfillment and Vault. Configure an operator API identity, a platform AAP administrator and an ordinary AAP identity. Record AAP/playbook/EE revisions and confirm Pure storage templates use a 3600-second timeout.
 
 1. Pause Pure dispatch for rollout and resume once the new templates match the operator. Run the storage backend, class and VM just-in-time paths for Acme.
 2. From the trusted test launch, substitute Beta's Secret ID in the Acme job. As the ordinary identity, attempt launch, relaunch and editing.
 3. Update Acme's token in place and relaunch its completed job as the administrator.
-4. In the lab, hold a synthetic tenant's run at the controlled FlashBlade endpoint. The storage backend template serializes its jobs. Onboard a fresh tenant and wait until its operator-launched job queues behind the first run.
+4. In the lab, hold a synthetic tenant's run at the controlled FlashBlade endpoint. The storage backend template serializes jobs. Queue another tenant. Use a 2-minute test override to verify AAP fails a timed-out job and starts the queued job; restore 3600 seconds. Separately cancel a held job through AAP and verify the queue advances.
 5. Change only the queued tenant's Secret NFS endpoint. Release the first run and verify the queued job fails with the endpoint mismatch. Restore the valid endpoint and set a fresh token under the same ID. After the queued job is terminal, expect the operator to submit the current version at the next poll; AAP may queue its execution behind another active job. Inspect the provider recorder, AAP responses, job data, events and artifacts.
 
 **Expected.** No assignment-format jobs launch during the pause. After resuming, they use only the updated templates. A cross-tenant ID and a native relaunch fail before provider calls or runtime writes. The fresh operator dispatch uses the corrected token. No token is visible in responses, launch and job data, output, events, artifacts, operator errors or status. The ordinary identity is denied launch, relaunch and editing.
@@ -168,9 +168,9 @@ Each CLaaS controller Secret records its own source ID and its route records the
 1. Run the Acme refresh with its tenant name and backend ID. Repeat it with the same source token.
 2. Try a nonempty invalid token and return unauthorized from the read-only authentication request. Repeat with a wrong backend ID, Beta's source ID, a different Realm or NFS endpoint, a deleting tenant, a reused tenant name with a new UID, and a missing controller Secret.
 3. Change the runtime Secret version before the first write. Verify the retry revalidates the original UID. Repeat with three version conflicts, deletion and a same-name replacement using a different UID.
-4. Change the source revision or route after authentication but before the pre-write recheck. After a valid candidate is patched, change the source revision before post-patch verification and confirm guarded rollback restores the previous token. Then make the Kubernetes API read-back fail or return a Secret whose UID, `APIToken` or bindings do not match. Verify token comparisons use the `hmac.compare_digest` helper without logging values. Verify rollback with the same Secret UID and candidate still present; repeat after replacing the Secret or changing `APIToken` so the resource-version guard fails. Separately, finish a setup run that read the old token after a successful refresh.
+4. Change the source revision or route after authentication but before the pre-write recheck. After a valid candidate is patched, change the source revision before post-patch verification and confirm guarded rollback restores the previous token. Then make the Kubernetes API read-back fail or return a Secret whose UID, `APIToken` or bindings do not match. Verify token comparisons use the `hmac.compare_digest` helper without logging values. Verify rollback with the same Secret UID and candidate still present; repeat after replacing the Secret or changing `APIToken` so the resource-version guard fails. Confirm the refresh job fails, the replacement stays untouched and `StorageBackendReady` is unchanged. Restore the last-known-good source token and rerun only after checking current Secret UID and bindings. Separately, finish a setup run that read the old token after a successful refresh.
 
-**Expected.** A valid candidate gets one read-only auth request before the token-only patch. AAP reads back the same Secret UID, candidate token and tenant/backend/source bindings. Pre-auth assignment or route mismatches and missing Secrets cause zero FlashBlade calls. If a source or route revision changes after auth, allow that read-only request but no provisioning mutation. A stale pre-write check causes zero Secret writes. A source revision change after patch fails post-write verification and conditionally restores the prior token. An unauthorized candidate leaves the prior token in place. Three version conflicts exhaust the retry budget. A read-back failure conditionally restores the prior token only when UID and candidate-value checks pass; otherwise it leaves the Secret untouched and reports a redacted failure. A ready tenant stays `StorageBackendReady=True` after rejected auth or successful rollback. Incomplete onboarding stays not ready. Token comparisons use the constant-time helper. Late setup preserves the refreshed token. Beta's resources stay intact. FlashBlade receives no mutation. TC-R4-04 separately qualifies CSI reload; keep the old token valid until it passes.
+**Expected.** A valid candidate gets one read-only auth request before the token-only patch. AAP reads back the same Secret UID, candidate token and tenant/backend/source bindings. Pre-auth assignment or route mismatches and missing Secrets cause zero FlashBlade calls. If a source or route revision changes after auth, allow that read-only request but no provisioning mutation. A stale pre-write check causes zero Secret writes. A source revision change after patch fails post-write verification and conditionally restores the prior token. An unauthorized candidate leaves the prior token in place. Three version conflicts exhaust the retry budget. A read-back failure rolls back only when UID and candidate-value checks pass; otherwise it leaves the Secret untouched and fails the job. The replacement Secret remains intact and `StorageBackendReady` stays unchanged. The admin checks UID/bindings/source revision and uses the last-known-good source token before a fresh refresh. A ready tenant stays `StorageBackendReady=True` after rejected auth or successful rollback. Incomplete onboarding stays not ready. Token comparisons use the constant-time helper. Late setup preserves the refreshed token. Beta's resources stay intact. FlashBlade receives no mutation. TC-R4-04 separately qualifies CSI reload; keep the old token valid until it passes.
 
 #### TC-R3-04 — Authorized refresh reads the new token from deployed SecretsService
 
@@ -215,19 +215,21 @@ Each CLaaS controller Secret records its own source ID and its route records the
 
 **Expected.** Each PVC binds to its tenant's class and each file returns only its own bytes. The platform credential is inaccessible to both tenant identities. Cleanup removes each test allocation from the correct Realm.
 
-#### TC-R4-03 — VMaaS tenant can boot and use an additional disk on Pure
+#### TC-R4-03 — VMaaS tenant can boot, use a disk and rotate its token
 
 | Interface change | Priority | Automation |
 | --- | --- | --- |
 | IC-3 | critical | manual |
 
-**Preconditions.** Acme's assignment exists. The target VM cluster has no class mapping for `pure-nfs` or `pure-silver`. Use a bootable disk image and a guest with SSH access.
+**Preconditions.** Acme's assignment exists. The target VM cluster has no class mapping for `pure-nfs` or `pure-silver`. Use a bootable disk image, guest SSH access, distinct valid FlashBlade tokens for the same Realm, and an admin who can inspect the array audit.
 
 1. Request and start a VM with a 20 GiB boot disk on `pure-nfs` and a 2 GiB additional disk on `pure-silver`. Allow up to 15 minutes for class creation and guest boot.
 2. Inspect the boot and additional DataVolumes for their resolved classes. Format and mount the empty additional disk and read back `pure-acme-vm` from `probe.txt`.
-3. Try to read the referenced CSI Secret as the tenant admin and workload identities. Delete the test VM and its volumes after verification.
+3. Update the source token. Rerun class create/repair for Acme and its backend; verify the native CSI Secret refresh without exposing its token. Keep the first FlashBlade token valid.
+4. Create/attach a disk, write/read data and check the array audit under the replacement identity. Revoke the first token only after these checks pass, then repeat a disk operation.
+5. Try to read the referenced CSI Secret as the tenant admin and workload identities. Delete the test VM and its volumes after verification.
 
-**Expected.** The compute job creates both classes. The VM boots from its selected class and the additional disk returns the expected bytes. The authorized runtime can read the CSI Secret and both tenant identities are denied.
+**Expected.** The compute job creates both classes. The VM boots from its selected class and the additional disk returns the expected bytes. Class repair updates the bound CSI Secret. Disk use succeeds under the replacement identity after revocation, and the array audit confirms it. The authorized runtime can read the CSI Secret; both tenant identities are denied. If verification fails, keep the first token active, restore it in the source and rerun repair.
 
 #### TC-R4-04 — Running CLaaS controller uses the rotated token
 
