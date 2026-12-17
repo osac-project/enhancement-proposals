@@ -19,8 +19,8 @@ infrastructure services the installer deploys — Keycloak, OpenBao,
 Postgres, Kafka — run on their platform defaults (TLS 1.2), and nothing
 in CI checks any of it: a regression that silently lowers a TLS floor
 would ship unnoticed. For deployments that point OSAC at customer-managed
-Keycloak, OpenBao, or Postgres instances, the TLS versions our clients
-require exist only as undocumented behavior in code.
+Keycloak, OpenBao, Postgres, or Kafka instances, the TLS versions our
+clients require exist only as undocumented behavior in code.
 
 If this is not addressed, OSAC carries a split security posture that is
 invisible to the people accountable for it, and the platform cannot
@@ -89,9 +89,10 @@ clients require, and where are the exceptions?"
 ### Platform engineer (deployment with external services)
 
 - As a platform engineer deploying OSAC against customer-managed
-  Keycloak, OpenBao, or Postgres, I want the TLS requirement those
-  instances must meet stated in the deployment documentation, so that
-  I can check compatibility before the handshake fails in production.
+  Keycloak, OpenBao, Postgres, or Kafka, I want the TLS requirement
+  those instances must meet stated in the deployment documentation, so
+  that I can check compatibility before the handshake fails in
+  production.
 - As a platform engineer provisioning bare metal, I want the BMC and
   Netbox clients' TLS behavior to be an enumerated exception (or a
   configurable minimum) rather than an accidental default, so that
@@ -175,7 +176,7 @@ clients require, and where are the exceptions?"
   reject TLS below the floor; tenant login and the platform's own
   client traffic continue to work.
 - Deployment documentation states the minimum TLS a customer-managed
-  Keycloak, OpenBao, or Postgres instance must offer.
+  Keycloak, OpenBao, Postgres, or Kafka instance must offer.
 - Provisioning against a BMC appliance that cannot negotiate the floor
   either continues to work through the documented exception or fails
   with an actionable message — per the recorded exception decision.
