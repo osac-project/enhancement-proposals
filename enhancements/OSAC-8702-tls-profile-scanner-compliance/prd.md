@@ -43,7 +43,8 @@ clients require, and where are the exceptions?"
   the implicit requirements that exist in code today.
 - A TLS scanner step in CI that runs against a test installation,
   fails the build when an OSAC endpoint falls below the floor, and
-  retains its results as evidence.
+  retains its results as evidence (a scan report archived as a CI
+  artifact attached to the pipeline run).
 - A recorded decision on whether OSAC honors the OpenShift cluster TLS
   security profile or enforces its own fixed floor, with the reasoning
   and its consequences written down.
@@ -112,9 +113,19 @@ clients require, and where are the exceptions?"
   becomes an enumerated exception rather than a blocker.
 - Real-world BMC firmware and Netbox appliances in the field include
   TLS 1.2-only implementations; the exception policy exists for them.
-- The cluster-profile question resolves to a fixed floor (OCP's own
-  Intermediate profile permits TLS 1.2, below our existing line), but
-  the decision is recorded, not assumed.
+
+## Decisions
+
+- **Fixed floor vs OpenShift cluster profile.** OSAC enforces its own
+  fixed floor (TLS 1.3) rather than honoring the cluster TLS security
+  profile. Reasoning: OCP's own Intermediate profile permits TLS 1.2,
+  which is below the line fulfillment-service already enforces, so
+  inheriting the cluster profile could silently lower our floor; a
+  fixed floor is also what makes the CI scanner's pass/fail rule
+  stable across clusters. Consequence: deployments on clusters
+  pinned to a stricter profile are unaffected, and deployments that
+  cannot offer TLS 1.3 everywhere must use the exception policy
+  rather than the cluster profile to express it.
 
 ## Dependencies
 
@@ -133,9 +144,13 @@ clients require, and where are the exceptions?"
 
 - A person with no source-code access can state OSAC's TLS floor and
   every exception to it from the published documentation alone.
+- The fixed-floor-vs-cluster-profile decision is recorded in the
+  deployment documentation with its reasoning and consequences, not
+  left implicit in code.
 - A CI run against a test installation scans the platform's TLS
-  endpoints; the scan result is retained as evidence, and a deliberate
-  below-floor endpoint fails the build.
+  endpoints; the scan report is archived as a CI artifact attached to
+  the pipeline run (retained per the pipeline's artifact retention
+  policy), and a deliberate below-floor endpoint fails the build.
 - The bundled Keycloak, OpenBao, Postgres, and Kafka in a fresh install
   reject TLS below the floor; tenant login and the platform's own
   client traffic continue to work.
