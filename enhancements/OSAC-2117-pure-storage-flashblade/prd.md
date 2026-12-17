@@ -8,11 +8,12 @@
 
 ## Problem Statement
 
-OSAC supports only VAST as a file storage backend. Datacenters running Pure Storage FlashBlade hardware cannot provision tenant-isolated NFS storage through OSAC, forcing manual configuration outside the platform. Without FlashBlade support, OSAC cannot offer self-service file storage in Pure-equipped datacenters, limiting its viability as a multi-provider sovereign cloud platform.
+Pure FlashBlade NFS support is being delivered in OSAC 0.6 through the existing CLaaS and VMaaS paths. Its Realm and credential setup does not yet use a SecretsService assignment for each tenant and backend. OSAC 0.7 replaces dynamic Realm checkout with those assignments while preserving both runtime paths.
 
 ## In Scope
 
-- Tenant-isolated Pure FlashBlade NFS for CaaS and VMaaS, from onboarding through offboarding, using admin-prepared Realm assignments.
+- OSAC 0.7 replaces dynamic Realm pooling. The Cloud Provider Admin assigns a Realm and credential per tenant/backend for Pure NFS across existing CLaaS and VMaaS paths, from onboarding through offboarding. [User]
+- Stretch goal: Refresh the CLaaS runtime token after an assignment update. This is not a 0.7 release gate. [OSAC-6222]
 - Administrator guidance for Realm assignment and network prerequisites. User guidance for finding and using Pure storage.
 
 ## Out of Scope
@@ -24,14 +25,15 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 - SafeMode snapshots and immutable storage — separate effort
 - BMaaS and MaaS services
 - Dedicated admin UI for realm assignment or storage backend registration.
-- Shared realm pool management and creation or deletion of FlashBlade realms through the onboarding workflow.
+- Shared Realm pool management and Realm creation or deletion through the onboarding workflow.
+- Changing the existing VMaaS PX-CSI credential source or creating a tenant-scoped PX-CSI Secret from the assignment is separate work.
 - Migration to each tenant's platform-only project and owner-checked AAP access follows the Core work and storage integration. [OSAC-5308](https://redhat.atlassian.net/browse/OSAC-5308) · [OSAC-8415](https://redhat.atlassian.net/browse/OSAC-8415)
 
 ## User Stories
 
 ### Cloud Infrastructure Admin
 
-- As a Cloud Infrastructure Admin, I want to prepare FlashBlade realms and issue realm-scoped credentials, so that tenant storage can be provisioned with access limited to the assigned realm.
+- As a Cloud Infrastructure Admin, I want to prepare FlashBlade Realms and issue Realm-scoped credentials, so that tenant storage can be provisioned with access limited to the assigned Realm.
 
 ### Cloud Provider Admin
 
@@ -39,9 +41,9 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 
 - As a Cloud Provider Admin, I want tenant onboarding to automatically provision isolated NFS storage on Pure FlashBlade, so that tenants receive file storage without manual configuration.
 
-- As a Cloud Provider Admin, I want tenant offboarding to clean up tenant storage resources, so that tenant data or access state is cleared before any realm reuse.
+- As a Cloud Provider Admin, I want tenant offboarding to clean up tenant storage resources, so that tenant data or access state is cleared before any Realm reuse.
 
-- As a Cloud Provider Admin, I want to record one Realm assignment per tenant and backend before onboarding, so that all Pure NFS tiers on that backend use the tenant’s assigned Realm. Only authorized platform identities can access its credential.
+- As a Cloud Provider Admin, I want to create a Realm and credential assignment for each tenant and backend in SecretsService, so that Pure tiers use the intended Realm and credential. I own creating and deleting these assignments. Only authorized platform identities can access the credential. [User]
 
 - As a Cloud Provider Admin, I want an actionable error when the assignment is missing or invalid, so that I can correct it and see storage become ready on retry. Blocked attempts leave FlashBlade resources intact and keep credentials private.
 
@@ -53,25 +55,24 @@ OSAC supports only VAST as a file storage backend. Datacenters running Pure Stor
 
 ## Assumptions
 
-- Datacenter administrators prepare FlashBlade Realms with capacity and network constraints and assign each Realm on an array to one tenant.
+- Pure administrators prepare each Realm, capacity, network access, and a Realm-scoped token before onboarding.
 - Workload clusters that consume Pure storage have network connectivity to both the FlashBlade management API and the NFS data network. This connectivity is established outside OSAC by datacenter and Pure administrators.
-- Coordination between OSAC administrators and Pure Storage administrators is required for initial setup — Realm creation, network configuration, and credential provisioning happen outside OSAC.
-- The realm lifecycle after tenant offboarding is tracked separately in [OSAC-8560](https://redhat.atlassian.net/browse/OSAC-8560).
-- VM and cluster workloads use their existing storage provisioning paths.
+- The Realm lifecycle after tenant offboarding is tracked separately in [OSAC-8560](https://redhat.atlassian.net/browse/OSAC-8560).
+- The Cloud Provider Admin keeps assignment deletion in its existing offboarding sequence. Deleting the assignment alone does not trigger OSAC teardown. [User]
 
 ## Dependencies
 
-- Pure Storage administrators prepare Realms, network connectivity, and delegated credentials before OSAC provisions Pure storage.
+- Pure administrators provide the Realm-scoped token and working network paths before the Cloud Provider Admin creates the SecretsService assignment.
 
 ---
 
 ## Provenance
 
 Authored: revise @ prd 0.13.0 - 49da173, workspace main @ 789b85485
-Final: revise @ prd 0.13.0 - 88d2544, workspace main @ 845f56531 (2 behind origin/main)
+Final: manual-edit [manual] @ prd 0.13.1 - 0e66d1b, workspace main @ cb24d415c (26 behind origin/main)
 
-> Context changed between revise and revise.
+> Context changed between revise and manual-edit.
 
 > This document's phase history does not include an initial /draft — structure was not verified against the template from origin.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"845f56531","source_repo_branch":"main","commits_behind_main":2,"commits_ahead_main":0,"main_ref":"main","phases":["revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":true} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"0e66d1b","source_repo":"cb24d415c","source_repo_branch":"main","commits_behind_main":26,"commits_ahead_main":0,"main_ref":"main","phases":["revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":true} -->
