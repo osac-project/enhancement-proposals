@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OSAC-8107 · Tenant-isolated storage fabric</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: #f4f6f9;
+      --card: #fff;
+      --ink: #192338;
+      --muted: #4f5f74;
+      --line: #d4dce8;
+      --wire: #718198;
+      --fabric: #edf1f6;
+      --a: #214fb5;
+      --a-bg: #edf3ff;
+      --b: #17634b;
+      --b-bg: #e8f6f0;
+      --mgmt: #136775;
+      --mgmt-bg: #e9f6f8;
+      --disk: #6741aa;
+      --disk-bg: #f3ecff;
+      --edge: #8a5318;
+      --edge-bg: #fff3e1;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #121822;
+        --card: #1b2432;
+        --ink: #edf1f9;
+        --muted: #bdc9da;
+        --line: #39475d;
+        --wire: #9eacc1;
+        --fabric: #243144;
+        --a: #9dbaff;
+        --a-bg: #202f50;
+        --b: #8ce1bd;
+        --b-bg: #20392f;
+        --mgmt: #8edbe6;
+        --mgmt-bg: #1c3840;
+        --disk: #c9adff;
+        --disk-bg: #36284e;
+        --edge: #ffcc8b;
+        --edge-bg: #3c2f24;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.55 system-ui, sans-serif; }
+    main { max-width: 1500px; margin: auto; padding: 2rem clamp(14px, 3vw, 40px) 3rem; }
+    header { max-width: 88ch; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(1.75rem, 3.5vw, 2.6rem); line-height: 1.12; margin-block: .35rem .65rem; }
+    h2 { font-size: 1.28rem; margin-bottom: .6rem; }
+    h3 { font-size: 1rem; margin-bottom: .3rem; }
+    a { color: var(--a); }
+    code { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: .92em; }
+    .kicker, .pill { font-size: .76rem; font-weight: 750; letter-spacing: .075em; text-transform: uppercase; }
+    .kicker, .subtle, figcaption { color: var(--muted); }
+    .panel { margin-top: 1.25rem; padding: 1.1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+    .scroll { overflow-x: auto; }
+    .tools, .legend { display: flex; flex-wrap: wrap; gap: .45rem .8rem; }
+    .tools { margin: .75rem 0 .5rem; }
+    .tools button {
+      background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 20px;
+      padding: .32rem .8rem; font: inherit; font-size: .87rem; cursor: pointer;
+    }
+    .tools button[aria-pressed="true"] { border-color: var(--a); background: var(--a-bg); color: var(--a); font-weight: 700; }
+    :focus-visible { outline: 2px solid var(--a); outline-offset: 3px; }
+    .trace-caption { min-height: 3.1em; padding: .5rem .75rem; background: var(--fabric); border-radius: 7px; }
+    .legend { margin: .75rem 0; color: var(--muted); font-size: .84rem; }
+    .legend span { display: inline-flex; gap: .35rem; align-items: center; }
+    .legend i { display: inline-block; width: 1.3rem; height: 0; border-top: 3px solid; }
+    .legend .dashed { border-top-style: dashed; }
+    .a-ink { color: var(--a); }
+    .b-ink { color: var(--b); }
+    .mgmt-ink { color: var(--mgmt); }
+    .disk-ink { color: var(--disk); }
+    .edge-ink { color: var(--edge); }
+    figure { margin: .5rem 0 0; }
+    svg { display: block; width: 100%; min-width: 1060px; height: auto; }
+    svg text { fill: var(--ink); font: 14px system-ui, sans-serif; }
+    svg .title { font-size: 19px; font-weight: 750; }
+    svg .label { font-weight: 700; }
+    svg .small { font-size: 12px; fill: var(--muted); }
+    svg .mono { font: 12px ui-monospace, "SFMono-Regular", Consolas, monospace; }
+    svg .stack { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+    svg .fabric-box { fill: var(--fabric); stroke: var(--wire); stroke-width: 1.5; }
+    svg .a-box { fill: var(--a-bg); stroke: var(--a); }
+    svg .b-box { fill: var(--b-bg); stroke: var(--b); }
+    svg .mgmt-box { fill: var(--mgmt-bg); stroke: var(--mgmt); }
+    svg .disk-box { fill: var(--disk-bg); stroke: var(--disk); }
+    svg .edge-box { fill: var(--edge-bg); stroke: var(--edge); }
+    svg .outline { stroke-width: 1.5; }
+    svg .link { --link-color: var(--wire); fill: none; stroke: var(--link-color); stroke-width: 2; stroke-linejoin: round; }
+    svg .underlay { stroke-dasharray: 7 4; }
+    svg .link-a { --link-color: var(--a); }
+    svg .link-b { --link-color: var(--b); }
+    svg .link-mgmt { --link-color: var(--mgmt); }
+    svg .link-edge { --link-color: var(--edge); }
+    svg .link-disk { --link-color: var(--disk); }
+    svg .is-dim { opacity: .16; }
+    svg .is-dim .is-dim { opacity: 1; }
+    svg .link.is-active { stroke: var(--trace, var(--link-color)); stroke-width: 4.5; }
+    svg .socket { fill: var(--card); stroke: var(--wire); stroke-width: 1.25; }
+    svg .socket-label { font-size: 11px; font-weight: 700; }
+    figcaption { font-size: .88rem; margin-top: .55rem; }
+    footer { margin-top: 1rem; font-size: .86rem; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="kicker">OSAC-8107 · Connectivity &amp; Fabric · Netris example</p>
+    <h1>Tenant-isolated storage on a two-leaf fabric</h1>
+    <p class="subtle">One fabric gateway, two leaves, a bare-metal CaaS cluster, a separate bare-metal server,
+      and one VM on the OSAC-managed OpenShift hub. Tenant A and Tenant B reuse the same workload CIDR.
+      Addresses, VLANs and VNIs are examples; this is a proposed topology, not a deployed validation.</p>
+  </header>
+
+  <section class="panel" aria-labelledby="wiring-heading">
+    <h2 id="wiring-heading">Physical wiring and traffic paths</h2>
+    <div id="path-controls" hidden>
+      <div class="tools" role="group" aria-label="Fabric views">
+        <button type="button" data-select="all" aria-pressed="true">All links</button>
+        <button type="button" data-select="bm" aria-pressed="false">BMaaS</button>
+        <button type="button" data-select="caas-service" aria-pressed="false">CaaS</button>
+        <button type="button" data-select="vm-service" aria-pressed="false">VMaaS</button>
+        <button type="button" data-select="mgmt" aria-pressed="false">Management API</button>
+      </div>
+    </div>
+    <p class="trace-caption" id="path-caption" aria-live="polite">Full fabric view. Select a service or path to
+      keep its resources and links in focus. Storage does not traverse the fabric gateway.</p>
+    <div class="legend" aria-label="Link legend">
+      <span><i class="a-ink"></i> Tenant A access</span>
+      <span><i class="b-ink"></i> Tenant B access</span>
+      <span><i class="mgmt-ink"></i> Provider management</span>
+      <span><i class="disk-ink"></i> Node management + disk handoff</span>
+      <span><i class="dashed"></i> Routed fabric / multi-VLAN array trunk</span>
+      <span><i class="edge-ink"></i> Edge uplink</span>
+    </div>
+    <figure id="fabric-drawing">
+      <div class="scroll" tabindex="0" aria-label="Scrollable fabric diagram">
+        <svg viewBox="0 0 1440 812" role="img" aria-labelledby="fabric-title fabric-desc"
+             xmlns="http://www.w3.org/2000/svg">
+          <title id="fabric-title">Physical wiring of the OSAC storage fabric</title>
+          <desc id="fabric-desc">One edge gateway connects to leaf-1 and leaf-2, which have a routed
+            inter-leaf link. The OSAC OpenShift hub and CaaS worker bm-a1 connect to leaf-1. CaaS worker
+            bm-a2, Tenant B's standalone server, and the storage array's management and data ports connect to leaf-2.
+            The hub hosts VM A: guest storage traffic uses the tenant network, while the VM's virtual disk is
+            backed by a host-initiated connection that leaves the node's data interface. The guest's disk I/O
+            reaches QEMU locally and is not a second network hop.
+            Tenant A and B have identical workload CIDRs but separate fabric routing tables.</desc>
+
+          <!-- Physical links. The data paths use the same wires in distinct routing domains. -->
+          <path class="link link-edge" data-flows="context" d="M628 146 V184 H334 V222"/>
+          <path class="link link-edge" data-flows="context" d="M812 146 V184 H1106 V222"/>
+          <path class="link underlay" data-flows="mgmt guest disk caas" d="M554 274 H886"/>
+          <path class="link link-disk" data-flows="mgmt disk" d="M248 340 V373 H108 V432"/>
+          <path class="link underlay" data-flows="guest" d="M343 340 V397 H302 V432"/>
+          <path class="link link-a" data-flows="caas" d="M470 340 V382 H514 V432"/>
+          <path class="link link-a" data-flows="caas" d="M932 340 V382 H737 V432"/>
+          <path class="link link-b" data-flows="bm" d="M999 340 V397 H960 V432"/>
+          <path class="link link-mgmt" data-flows="mgmt" d="M1070 340 V377 H1147 V432"/>
+          <path class="link underlay" data-flows="guest disk caas bm" d="M1142 340 V361 H1283 V432"/>
+          <path class="link underlay" data-flows="guest disk caas bm" d="M1212 340 V349 H1360 V432"/>
+
+          <!-- The edge is one device. Each storage VLAN gateway is a leaf SVI, not another appliance. -->
+          <g id="edge-gateway" data-flows="context">
+            <rect x="568" y="56" width="304" height="90" rx="12" class="edge-box outline"/>
+            <text x="720" y="94" text-anchor="middle" class="title">Fabric gateway</text>
+            <text x="720" y="119" text-anchor="middle" class="small">Shown for topology only · not on a storage path</text>
+          </g>
+
+          <g id="leaf-1" data-flows="mgmt guest disk caas">
+            <rect x="194" y="222" width="360" height="118" rx="10" class="fabric-box"/>
+            <text x="214" y="250" class="title">leaf-1</text>
+            <text x="214" y="275" class="small">Fabric leaf / VTEP</text>
+            <text x="214" y="297" class="mono">VRFs:</text>
+            <text x="265" y="297" class="mono" data-flows="mgmt">provider</text>
+            <text x="336" y="297" class="mono" data-flows="guest caas">A</text>
+            <text x="357" y="297" class="mono" data-flows="disk">disk-A</text>
+          </g>
+          <g id="leaf-2" data-flows="mgmt guest disk caas bm">
+            <rect x="886" y="222" width="360" height="118" rx="10" class="fabric-box"/>
+            <text x="906" y="250" class="title">leaf-2</text>
+            <text x="906" y="275" class="small">Fabric leaf / VTEP · array attachment</text>
+            <text x="906" y="297" class="mono">VRFs:</text>
+            <text x="957" y="297" class="mono" data-flows="mgmt">provider</text>
+            <text x="1028" y="297" class="mono" data-flows="guest caas">A</text>
+            <text x="1049" y="297" class="mono" data-flows="bm">B</text>
+            <text x="1070" y="297" class="mono" data-flows="disk">disk-A</text>
+          </g>
+          <g data-flows="mgmt guest disk caas">
+            <text x="720" y="260" text-anchor="middle" class="label">Routed inter-leaf link</text>
+            <text x="720" y="297" text-anchor="middle" class="small">BGP EVPN · VXLAN across the fabric</text>
+          </g>
+
+          <g text-anchor="middle">
+            <text x="248" y="329" class="socket-label" data-flows="mgmt disk">swp1</text>
+            <text x="343" y="329" class="socket-label" data-flows="guest">swp2</text>
+            <text x="470" y="329" class="socket-label" data-flows="caas">swp3</text>
+            <text x="932" y="329" class="socket-label" data-flows="caas">swp1</text>
+            <text x="999" y="329" class="socket-label" data-flows="bm">swp2</text>
+            <text x="1070" y="329" class="socket-label" data-flows="mgmt">swp3</text>
+            <text x="1142" y="329" class="socket-label" data-flows="guest disk caas bm">swp4</text>
+            <text x="1212" y="329" class="socket-label" data-flows="guest disk caas bm">swp5</text>
+          </g>
+
+          <!-- OSAC cluster boundary: the VTEP is at the hypervisor, not inside VM A. -->
+          <g id="osac-hub" data-flows="mgmt guest disk caas-control">
+            <rect x="22" y="432" width="360" height="346" rx="12" class="stack"/>
+            <g data-flows="mgmt disk">
+              <rect x="80" y="421" width="56" height="23" rx="5" class="socket"/>
+              <text x="108" y="437" text-anchor="middle" class="socket-label">eth0</text>
+            </g>
+            <g data-flows="guest">
+              <rect x="274" y="421" width="56" height="23" rx="5" class="socket"/>
+              <text x="302" y="437" text-anchor="middle" class="socket-label">eth1</text>
+            </g>
+            <text x="40" y="475" class="title">OSAC-managed OpenShift hub</text>
+            <text x="40" y="495" class="small">Provider control plane + KubeVirt VM hosting</text>
+            <g id="hub-control" data-flows="mgmt caas-control">
+              <rect x="40" y="511" width="324" height="59" rx="7" class="mgmt-box"/>
+              <text x="53" y="534" class="label" data-flows="mgmt">OSAC / AAP / trusted CSI controllers</text>
+              <text x="53" y="554" class="small" data-flows="caas-control">CaaS A hosted control plane</text>
+            </g>
+            <g id="vm-worker" data-flows="guest disk">
+              <rect x="40" y="581" width="324" height="178" rx="7" class="fabric-box"/>
+              <text x="53" y="605" class="label">OpenShift VM worker node · hv-1</text>
+              <text x="53" y="625" class="small" data-flows="disk">eth0: tagged 310 for host-initiated disk I/O (illustrative)</text>
+              <text x="53" y="643" class="small" data-flows="guest">eth1: routed EVPN underlay · OVN VTEP</text>
+              <g id="vm-pod" data-flows="guest disk">
+                <rect x="53" y="653" width="298" height="50" rx="5" class="a-box"/>
+                <text x="64" y="674" class="label">virt-launcher pod · QEMU</text>
+                <text x="64" y="692" class="mono">VM A guest · 10.200.0.10 · CUDN / VRF A</text>
+              </g>
+              <text x="64" y="716" class="small" data-flows="disk">guest virtio disk → QEMU → host, local I/O</text>
+              <g id="host-initiator" data-flows="disk">
+                <rect x="53" y="726" width="298" height="32" rx="5" class="disk-box"/>
+                <text x="64" y="747" class="mono">Host initiator · disk-A · 198.51.100.2</text>
+              </g>
+            </g>
+          </g>
+
+          <!-- Hosted CaaS control plane is at the hub; only its workers are in this group. -->
+          <g id="caas-workers" data-flows="caas">
+            <rect x="404" y="432" width="437" height="346" rx="12" class="stack"/>
+            <rect x="486" y="421" width="56" height="23" rx="5" class="socket"/>
+            <text x="514" y="437" text-anchor="middle" class="socket-label">eth0</text>
+            <rect x="709" y="421" width="56" height="23" rx="5" class="socket"/>
+            <text x="737" y="437" text-anchor="middle" class="socket-label">eth0</text>
+            <text x="422" y="475" class="title">CaaS guest cluster · Tenant A</text>
+            <text x="422" y="495" class="small">Bare-metal workers · one untagged tenant NIC each</text>
+            <rect x="422" y="511" width="193" height="142" rx="7" class="a-box"/>
+            <text x="435" y="539" class="label">bm-a1</text>
+            <text x="435" y="562" class="mono">10.200.8.11/20</text>
+            <text x="435" y="584" class="small">leaf-1 swp3 · access 201</text>
+            <text x="435" y="605" class="small">CSI node plugin → A VIP</text>
+            <rect x="630" y="511" width="193" height="142" rx="7" class="a-box"/>
+            <text x="643" y="539" class="label">bm-a2</text>
+            <text x="643" y="562" class="mono">10.200.8.12/20</text>
+            <text x="643" y="584" class="small">leaf-2 swp1 · access 201</text>
+            <text x="643" y="605" class="small">CSI node plugin → A VIP</text>
+            <text x="422" y="690" class="small">PVC I/O starts at the worker.</text>
+            <text x="422" y="712" class="small">Direct pod NFS exits on the same tenant network.</text>
+            <text x="422" y="734" class="small">No direct array management from the guest cluster.</text>
+          </g>
+
+          <g id="standalone-bm" data-flows="bm">
+            <rect x="863" y="432" width="194" height="346" rx="12" class="b-box outline"/>
+            <rect x="932" y="421" width="56" height="23" rx="5" class="socket"/>
+            <text x="960" y="437" text-anchor="middle" class="socket-label">eth0</text>
+            <text x="878" y="475" class="title">Standalone BM</text>
+            <text x="878" y="498" class="label">Tenant B · bm-b1</text>
+            <text x="878" y="526" class="mono">10.200.8.11/20</text>
+            <text x="878" y="550" class="small">Same IP as bm-a1</text>
+            <text x="878" y="570" class="small">Different routing table</text>
+            <text x="878" y="606" class="small">leaf-2 swp2</text>
+            <text x="878" y="626" class="small">Access VLAN 202</text>
+            <text x="878" y="646" class="small">One untagged NIC</text>
+            <text x="878" y="688" class="mono">Own VIP: 192.0.2.42</text>
+            <text x="878" y="710" class="small">A VIP and VMS denied</text>
+          </g>
+
+          <g id="storage-array" data-flows="mgmt guest disk caas bm">
+            <rect x="1078" y="432" width="340" height="346" rx="12" class="stack"/>
+            <g data-flows="mgmt">
+              <rect x="1111" y="421" width="72" height="23" rx="5" class="socket"/>
+              <text x="1147" y="437" text-anchor="middle" class="socket-label">VMS port</text>
+            </g>
+            <g data-flows="guest disk caas bm">
+              <rect x="1247" y="421" width="72" height="23" rx="5" class="socket"/>
+              <text x="1283" y="437" text-anchor="middle" class="socket-label">CNode 1</text>
+              <rect x="1324" y="421" width="72" height="23" rx="5" class="socket"/>
+              <text x="1360" y="437" text-anchor="middle" class="socket-label">CNode 2</text>
+              <text x="1095" y="750" class="small">CNode data trunks · no workload DHCP</text>
+            </g>
+            <text x="1095" y="475" class="title">Storage array</text>
+            <text x="1095" y="495" class="small">One array · separate management and data ports</text>
+            <g id="vms-endpoint" data-flows="mgmt">
+              <rect x="1095" y="511" width="305" height="47" rx="6" class="mgmt-box"/>
+              <text x="1107" y="531" class="label">VMS management · access VLAN 110</text>
+              <text x="1107" y="549" class="mono">10.10.20.50 · provider only</text>
+            </g>
+            <g id="a-workload-endpoint" data-flows="guest caas">
+              <rect x="1095" y="566" width="305" height="47" rx="6" class="a-box"/>
+              <text x="1107" y="586" class="label">A tenant-network data · tagged VLAN 301</text>
+              <text x="1107" y="604" class="mono">VIP 192.0.2.10 · gateway 192.0.2.1</text>
+            </g>
+            <g id="b-workload-endpoint" data-flows="bm">
+              <rect x="1095" y="621" width="305" height="47" rx="6" class="b-box"/>
+              <text x="1107" y="641" class="label">B tenant-network data · tagged VLAN 302</text>
+              <text x="1107" y="659" class="mono">VIP 192.0.2.42 · gateway 192.0.2.33</text>
+            </g>
+            <g id="disk-endpoint" data-flows="disk">
+              <rect x="1095" y="676" width="305" height="47" rx="6" class="disk-box"/>
+              <text x="1107" y="696" class="label">A VM disk data · tagged VLAN 311 (illustrative)</text>
+              <text x="1107" y="714" class="mono">VIP 192.0.2.74 · gateway 192.0.2.65</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <figcaption>The two leaves are VTEPs, with no spine in this example. The edge device is the only standalone
+        gateway; the IP gateways for the storage VLANs are logical interfaces on leaf-2. The hub box shows one
+        representative VM worker, not the full hub inventory. Both CNodes share leaf-2 for this illustration.</figcaption>
+    </figure>
+  </section>
+
+  <footer class="subtle">
+    Adapted from an internal wiring sketch.
+    The major change is the worker disk path: it no longer uses a shared management-to-storage route.
+    Scope: <a href="https://redhat.atlassian.net/browse/OSAC-8107">OSAC-8107</a> /
+    <a href="https://github.com/osac-project/enhancement-proposals/pull/592">OSAC-8104 requirements</a>.
+  </footer>
+</main>
+
+<script>
+  const controls = document.querySelector("#path-controls");
+  const drawing = document.querySelector("#fabric-drawing");
+  const caption = document.querySelector("#path-caption");
+  const views = {
+    all: { description: caption.textContent.replace(/\s+/g, " ").trim() },
+    bm: {
+      color: "--b",
+      description: "BMaaS: bm-b1 uses its one NIC → leaf-2 access VLAN 202 → VRF B → B’s VIP on VLAN 302. Replies use B’s gateway. No hub, array management, or NAT in this data path."
+    },
+    "caas-service": {
+      paths: ["caas", "mgmt", "caas-control"],
+      description: "CaaS: the hosted control plane is on the hub and trusted provider controllers handle VMS calls. The two bare-metal workers use VRF A for PVC data or direct NFS to A’s VIP on VLAN 301."
+    },
+    "vm-service": {
+      paths: ["guest", "disk", "mgmt"],
+      description: "VMaaS: VM A runs in a virt-launcher pod on hv-1. Guest storage uses eth1 and VRF A to the tenant-network endpoint; the VM's virtual disk is backed by the host initiator on eth0 and disk-A, reached from QEMU locally rather than by a second network hop. Provider controllers reach VMS separately."
+    },
+    mgmt: {
+      color: "--mgmt",
+      description: "Hub controllers → eth0 / provider VRF → leaf-1 → leaf-2 → VMS management port. Tenant networks cannot use this path."
+    }
+  };
+  const elements = drawing.querySelectorAll("[data-flows]");
+  const buttons = controls.querySelectorAll("[data-select]");
+  controls.hidden = false;
+
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      const selected = button.dataset.select;
+      const { color, description, paths = [selected] } = views[selected];
+      const showAll = selected === "all";
+      if (color) drawing.style.setProperty("--trace", `var(${color})`);
+      else drawing.style.removeProperty("--trace");
+      caption.textContent = description;
+      for (const item of buttons) item.setAttribute("aria-pressed", String(item === button));
+      for (const element of elements) {
+        const related = element.dataset.flows.split(" ").some(path => paths.includes(path));
+        element.classList.toggle("is-active", !showAll && related);
+        element.classList.toggle("is-dim", !showAll && !related);
+      }
+    });
+  }
+</script>
+</body>
+</html>
