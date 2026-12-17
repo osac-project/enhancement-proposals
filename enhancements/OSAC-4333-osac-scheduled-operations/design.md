@@ -34,7 +34,7 @@ Handlers provide target checks, conflict decisions, acceptance, and completion e
 
 1. Poll due schedules using database time. Evaluate five-field cron with IANA zones. Record skipped gap matches as MISSED before arbitration, retaining their civil minute and the transition UTC minute. Execute repeated local minutes at their first UTC instant. [Locked: D3]
 2. Lock each tenant and action group. Read every due occurrence in that UTC minute. Edits take effect in the next minute. Retain prior revisions until their due occurrences are materialized. Recheck deletion and lock authorization state as specified under Security.
-3. Missing targets or unverifiable grants yield FAILED. Arbitrate authorized matches and commit their decisions and cursor advances while the authorization locks are held.
+3. After acquiring all dispatch locks, check the current database clock at the acceptance decision. Use a wall-clock reading taken after lock acquisition. An occurrence outside its eligible UTC minute becomes MISSED and cannot dispatch. Missing targets or unverifiable grants yield FAILED. Arbitrate authorized matches and commit their decisions and cursor advances while the authorization locks are held.
 4. Pass a stable execution ID to the handler. Commit acceptance with the intent when both share storage. A separate service must reconcile uncertain acceptance by execution ID. Resume observation after recovery without repeating an accepted action.
 5. Serialize completion, supersession and timeout. Commit the terminal outcome and its event together.
 
@@ -86,7 +86,7 @@ Measure due lag, terminal outcomes by reason, completion latency and event outbo
 
 Authorize schedule writes, target actions, and delegation separately. The internal dispatch path authenticates the worker and evaluates the tenant's managed principal, role assignments, and exact target-action grant. Fulfillment PostgreSQL is authoritative for this scheduled-dispatch state. Audit the worker and delegated identity separately. Use existing tenancy and attribution, and store only identity references on schedules. Creator departure leaves delegated authority eligible. [Locked: D5]
 
-Dispatch locks an authorization row per tenant and principal, in stable order for groups with several principals. Read current permissions under those locks. Hold them through conflict arbitration and the VM intent commit. All Fulfillment mutations that can invalidate this authorization acquire the same locks and update the affected state before commit. A revocation that commits first blocks acceptance. An action accepted first can still report its outcome.
+Dispatch locks an authorization row per tenant and principal, in stable order for groups with several principals. Read current permissions under those locks. Resolve each occurrence’s exact target-action grant from its effective schedule revision. An action-changing edit retains the earlier revision’s grant while that revision can still dispatch. Explicit revocation blocks use of that grant immediately. Hold them through conflict arbitration and the VM intent commit. All Fulfillment mutations that can invalidate this authorization acquire the same locks and update the affected state before commit. A revocation that commits first blocks acceptance. An action accepted first can still report its outcome.
 
 Fail closed if the required authorization state cannot be confirmed. Record FAILED with a permission reason if a safe outcome write is available, or record it when persistence recovers. Never accept an action from a stale or unavailable authorization decision.
 
@@ -107,8 +107,8 @@ Deploy the worker with Fulfillment against shared PostgreSQL. Enable dispatch af
 | Record | Fields and constraints |
 | --- | --- |
 | Schedule | UUID, tenant, typed immutable target, action, cron, IANA zone, revision, due cursor, and creator/editor attribution |
-| Revision | Schedule ID, effective UTC minute, action, cron and zone |
-| Delegation | Tenant, schedule, principal, target, action and audit trail |
+| Revision | Schedule ID, effective UTC minute, action, cron, zone and grant reference |
+| Delegation | Grant ID, tenant, schedule, principal, target, action, revocation state and audit trail |
 | Occurrence | Unique schedule, zone and civil minute. Revision, UTC due, status, reason, execution reference and timestamps |
 | VM marker | Per-VM bigint sequence and acceptance timestamp |
 | Event and outbox | Stable event ID, tenant, schedule, terminal payload and publication state |
@@ -173,6 +173,6 @@ Query by schedule ID and authorize against stored event tenancy and visibility. 
 ## Provenance
 
 Authored: respond @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, revise, respond, respond
+Phases: draft, revise, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->

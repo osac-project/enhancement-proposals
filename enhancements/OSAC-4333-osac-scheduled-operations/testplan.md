@@ -36,7 +36,7 @@ For each entry surface, create a recurring Start on an existing VM, find it in t
 
 #### TC-R1-02. Reject invalid schedules and edits (IC-1)
 
-Submit invalid cron, a rate descriptor, an unknown zone, an unsupported action, a missing target and an edit to the VM ID. Verify InvalidArgument or NotFound as specified and verify no invalid change appears in a list. Race two edits using the same revision and verify the stale edit returns Aborted. Hold the worker before reading a Start due at 10:00 UTC. Edit to Stop at 10:00:10 UTC and resume before 10:01. Verify the 10:00 action is Start and the next matching minute uses Stop.
+Submit invalid cron, a rate descriptor, an unknown zone, an unsupported action, a missing target and an edit to the VM ID. Verify InvalidArgument or NotFound as specified and verify no invalid change appears in a list. Race two edits using the same revision and verify the stale edit returns Aborted. Hold the worker before reading a Start due at 10:00 UTC. Edit to Stop at 10:00:10 UTC and resume before 10:01. Verify the 10:00 action is Start under the retained Start grant and the next matching minute uses Stop. Repeat with explicit revocation of the retained Start grant before dispatch and verify FAILED with a permission reason and no Start write.
 
 #### TC-R1-03. Admin discovers schedules across VMs (IC-1, IC-2)
 
@@ -50,7 +50,7 @@ Try create and edit with schedule write only, target action only, and both permi
 
 #### TC-R2-02. Check current service identity at dispatch (IC-1, IC-4)
 
-Remove the creator from the tenant, advance to the next due minute and verify the authorized run still executes. Revoke the service identity's target grant before the following occurrence. Verify FAILED with an authorization reason in the latest result and event, with no VM write. For each race variant, restore the grant and verify it is active before dispatch. Pause the worker after its preliminary check, commit revocation, then release the worker to acquire its acceptance lock. Verify FAILED with a permission reason and no VM write. Restore and verify the grant again. Pause dispatch while it holds the authorization lock and start revocation. Verify revocation waits, then let acceptance commit and verify the action can report its outcome. Also simulate unavailable authorization state and verify that no action is accepted.
+Remove the creator from the tenant, advance to the next due minute and verify the authorized run still executes. Revoke the service identity's target grant before the following occurrence. Verify FAILED with an authorization reason in the latest result and event, with no VM write. For each race variant, restore the grant and verify it is active before dispatch. Pause the worker before it acquires its authorization lock, commit revocation, then resume dispatch. Verify FAILED with a permission reason and no VM write. Restore and verify the grant again. Pause dispatch while it holds the authorization lock and start revocation. Verify revocation waits, then let acceptance commit and verify the action can report its outcome. Also simulate unavailable authorization state and verify that no action is accepted.
 
 #### TC-R2-03. Target deleted after schedule creation (IC-1, IC-4)
 
@@ -70,7 +70,7 @@ In an IANA zone with DST, advance across a skipped local 02:30 and repeated loca
 
 #### TC-R4-02. Skip elapsed occurrences after worker downtime (IC-1, IC-4)
 
-Pause dispatch across two eligible minutes and resume after both expire. Verify MISSED outcomes with timestamps and reasons, no replayed writes, and normal dispatch at the next eligible minute.
+Pause dispatch across two eligible minutes and resume after both expire. Verify MISSED outcomes with timestamps and reasons, no replayed writes, and normal dispatch at the next eligible minute. In another run, hold a dispatch lock across the end of the due UTC minute. Release the lock and verify MISSED with no action accepted.
 
 ### R5 VM completion
 
