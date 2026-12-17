@@ -80,7 +80,7 @@ and direct NFS through Storage's assignment workflow, so a tenant mount only nee
 
 ### Guard Rails
 
-1. Canonical addresses inside an `excludedIpv4Cidrs` range only; that setting excludes, not allocates.
+1. Canonical addresses inside the set's reserved subnet and an `excludedIpv4Cidrs` range only; that setting excludes, not allocates.
 2. One set per binding; array-side prefixes and addresses never overlap, even within a tenant.
 3. Scope is tenant, VirtualNetwork and set identity, never source CIDR alone.
 4. Reachability stops at assigned data addresses; no tenant path reaches management, including egress.
@@ -95,7 +95,7 @@ and direct NFS through Storage's assignment workflow, so a tenant mount only nee
 |---|---|---|
 | IC-1 · Storage assignment contract | Relied on, not added here. Must supply tenant, VirtualNetwork, backend, the exact data endpoints and a stable identity. It stays the only assignment source; the binding records the network effect. | Storage team and Cloud Provider Admin only. |
 | IC-2 · Private `StorageAccess` binding, projected hub CR, `apply_storage_access` / `delete_storage_access`, `storage_isolation` | Added. One binding per VirtualNetwork and set; the networking controller owns CR status, feedback reports it, Fulfillment persists it; NetworkClass derives the capability. | Operator dispatches; Cloud Infrastructure Admin configures the manager. |
-| IC-3 · Endpoint validation | Changed; a non-canonical address, one outside every configured range, or a set that reuses another active set's prefixes or addresses is rejected before any fabric job. | Operator-controlled installation setting. |
+| IC-3 · Endpoint validation | Changed; a non-canonical address, one outside the set's reserved subnet and configured range, or a set that reuses another active set's prefixes or addresses is rejected before any fabric job. Storage and Networking agree the subnet before the assignment is accepted. | Operator-controlled installation setting. |
 | IC-4 · Readiness and provisioning gate | Added. The flow provisioning a managed resource waits while the stored status of the exact set selected for its tier, backend and VirtualNetwork is not ready; a PVC is admitted and may stay pending. Existing storage-setup conditions are unchanged and no tenant-wide view is added. | Existing storage readers; tenant-safe reasons only. |
 | IC-5 · Data-session binding for managed disks | Changed; networking provides the tenant storage context and the active CSI node path uses it for the session. | Internal; `osac.backend`/`osac.protocol` routing unchanged. |
 
@@ -241,4 +241,4 @@ Final: respond @ design 0.14.0 - 70405a6, workspace feat/OSAC-8828 @ 7df4bf7c6
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.14.0","ai_workflows":"70405a6","source_repo":"7df4bf7c6","source_repo_branch":"feat/OSAC-8828","commits_behind_main":0,"commits_ahead_main":232,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.14.0","ai_workflows":"70405a6","source_repo":"7df4bf7c6","source_repo_branch":"feat/OSAC-8828","commits_behind_main":0,"commits_ahead_main":232,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

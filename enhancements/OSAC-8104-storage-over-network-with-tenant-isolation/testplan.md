@@ -173,8 +173,9 @@ the binding does not modify the VirtualNetwork, its Subnets or a workload NIC.
 set A → 4. Confirm set B's readiness was never used to admit a request that selected set A.
 
 **Expected:** Step 2 provisions and connects through B while A is not ready. A's condition reports its
-own failure reason, and resolving A does not change B's path or interrupt its I/O. A managed request
-that selects set A waits even while set B is ready.
+own failure reason, and resolving A does not change B's path or interrupt its I/O. A `Volume` or
+ComputeInstance request that selects set A is rejected with `FAILED_PRECONDITION` even while set B is
+ready, and a CaaS PVC that selects set A is admitted and stays `Pending`, as in TC-R5-02.
 
 ### R3: Non-blocking onboarding
 
