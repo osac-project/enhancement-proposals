@@ -34,8 +34,8 @@ Handlers provide target checks, conflict decisions, acceptance, and completion e
 
 1. Poll due schedules using database time. Evaluate five-field cron with IANA zones. Record skipped gap matches as MISSED before arbitration, retaining their civil minute and the transition UTC minute. Execute repeated local minutes at their first UTC instant. [Locked: D3]
 2. Lock each tenant and action group. Read every due occurrence in that UTC minute. Edits take effect in the next minute. Choose the latest effective minute at or before the due minute, then the highest schedule version among revisions effective in that minute. Retain each revision and grant reference until all its due occurrences are recorded and none can still dispatch. Recheck deletion and lock authorization state as specified under Security.
-3. After acquiring all dispatch locks, check the current database clock at the acceptance decision. Use a wall-clock reading taken after lock acquisition. An occurrence outside its eligible UTC minute becomes MISSED and cannot dispatch. Missing targets or unverifiable grants yield FAILED. Arbitrate authorized matches and commit their decisions and cursor advances while the authorization locks are held.
-4. Pass a stable execution ID to the handler. For VM power, commit the desired run strategy, power marker, PENDING occurrence state, and cursor in one Fulfillment PostgreSQL transaction under the dispatch and authorization locks. Resume observation after recovery without repeating an accepted action. A handler using separate storage must reconcile uncertain acceptance by execution ID before it can be registered.
+3. After acquiring all dispatch locks, check the current database clock at the acceptance decision. Use a wall-clock reading taken after lock acquisition. An occurrence outside its eligible UTC minute becomes MISSED and cannot dispatch. Missing targets or unverifiable grants yield FAILED. Arbitrate authorized matches while the authorization locks are held. Carry the decisions into the transaction in step 4.
+4. Pass a stable execution ID to the handler. For VM power, commit occurrence decisions and cursor advances once in the same Fulfillment PostgreSQL transaction under the dispatch and authorization locks. When the group accepts an action, include the desired run strategy, power marker, and PENDING occurrence state in that commit. Resume observation after recovery without repeating an accepted action. A handler using separate storage must reconcile uncertain acceptance by execution ID before it can be registered.
 5. Serialize completion, supersession and timeout. Commit the terminal outcome and its event together.
 
 ### VM power integration for 0.7
@@ -120,7 +120,7 @@ Public protobuf uses a typed target reference, action string, int64 version and 
 | Failure | Behavior | Recovery | User-visible result |
 | --- | --- | --- | --- |
 | Worker unavailable past due minute | Expired occurrence cannot dispatch | Advance cursor and record missed | MISSED |
-| Acceptance transaction aborts | Intent and acceptance roll back | Re-evaluate within eligible minute | No partial action |
+| Dispatch transaction aborts | Prior VM state, marker, and cursor remain unchanged. No new occurrence decision commits | Re-evaluate within the eligible minute or record MISSED after expiry | No partial action or skipped cursor |
 | Worker crashes after acceptance | Execution reference persists | Resume observation | Eventual terminal result |
 | Revoked grant or deleted target | Block dispatch | Recheck at next due occurrence | FAILED with reason |
 | Missing completion evidence | Apply selected window policy | Finalize once at window close | FAILED with expected state |
@@ -173,6 +173,6 @@ Query by schedule ID and authorize against stored event tenancy and visibility. 
 ## Provenance
 
 Authored: respond @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, revise, respond, respond, respond, respond, respond
+Phases: draft, revise, respond, respond, respond, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
