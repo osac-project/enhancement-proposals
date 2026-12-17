@@ -151,6 +151,21 @@ clients require, and where are the exceptions?"
   endpoints; the scan report is archived as a CI artifact attached to
   the pipeline run (retained per the pipeline's artifact retention
   policy), and a deliberate below-floor endpoint fails the build.
+- OSAC's *clients* are held to the floor too, and not only by
+  assertion: an endpoint scan does not prove client behavior, so each
+  OSAC client (operators' webhook and metrics clients, fulfillment
+  clients, the CSI driver's and Kafka clients, the bare-metal BMC and
+  Netbox clients) is shown — via its own tests or recorded scan
+  evidence — to reject a below-floor peer, or is an enumerated
+  exception. A client with no evidence and no exception entry fails
+  the review, exactly as an endpoint would.
+- For every TLS hop in the platform, the component that *enforces* the
+  floor is named with evidence: the Gateway listeners' TLS
+  configuration on the ingress path, the Gateway-to-backend TLS
+  policy for the connection behind the Gateway, and each service's own
+  listener config where OSAC terminates TLS directly. Each hop either
+  has scan evidence at the floor or an explicit exception entry — no
+  hop is covered by silence.
 - The bundled Keycloak, OpenBao, Postgres, and Kafka in a fresh install
   reject TLS below the floor; tenant login and the platform's own
   client traffic continue to work.
