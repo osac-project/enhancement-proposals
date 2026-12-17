@@ -161,8 +161,10 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 1. Pause dispatch over two complete due minutes and restart.
 2. In another run hold a dispatch lock across the cutoff and release it after the due minute.
+3. Pause before the final guarded intent write until the due minute ends. Repeat with the write before cutoff and release the commit after cutoff.
 
-**Expected results** Elapsed occurrences are MISSED with UTC due times and no writes. The next eligible minute can dispatch normally.
+**Expected results** Elapsed occurrences are MISSED with UTC due times and no writes. The next eligible minute can dispatch normally. The late guarded write records MISSED with no VM intent. The timely write commits one accepted action and advances the cursor even when commit finishes after cutoff.
+
 
 ### R5 VM completion
 

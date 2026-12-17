@@ -27,7 +27,7 @@ flowchart LR
 
 1. The scheduler lists schedules on startup, computes a calendar and sets timers. Schedule changes trigger recalculation. Re-list on stream disconnect and use durable occurrence cursors to recover work.
 2. Evaluate five-field cron in IANA zones. Record gap matches as MISSED before arbitration. Execute folded minutes at their first UTC instant. Select the latest effective revision, breaking minute ties by version. Retain revisions and grant references while their occurrences can dispatch. [Locked: D3]
-3. Submit the due group over private gRPC. Fulfillment verifies group completeness, revision, deletion and live grants. After server-side locking, check database wall time. Expired occurrences become MISSED. Missing targets and unverifiable grants yield FAILED.
+3. Submit the due group over private gRPC. Fulfillment verifies group completeness, revision, deletion and live grants. After locking, enforce eligibility in the final guarded intent write using database wall time. A write at or after cutoff yields MISSED. A timely write counts if committed, even after cutoff. Missing targets and unverifiable grants yield FAILED.
 4. Proposed VM write boundary: Fulfillment commits grouped decisions, cursors, and any accepted VM intent, power marker and PENDING states in one transaction. A stable execution ID permits ambiguous-response recovery. Resume observation of accepted work without dispatching again.
 5. Route VM feedback through Fulfillment. Serialize completion, supersession and timeout. Persist terminal outcomes and their event intent together.
 
@@ -209,6 +209,6 @@ Confirm whether existing Events Watch has a supported replay path. The checked-i
 ## Provenance
 
 Authored: respond @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond
+Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
