@@ -233,10 +233,10 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 **Steps**
 
 1. Stop after materialization and before dispatch. Run revision cleanup, then restart while the due minute remains eligible.
-2. Capture the VM strategy, power marker, schedule cursor and occurrence state before dispatch. In separate runs, crash just before and just after the VM acceptance transaction commits. Compare the persisted values before restarting. Repeat pre-commit recovery after the due minute expires.
+2. Capture the VM strategy, power marker, schedule cursor and occurrence state before dispatch. Under the proposed due-group Create contract, crash just before and just after its request transaction commits in separate runs. After an ambiguous response, Get the same due-group key before retrying. Compare the persisted values before restarting. Repeat pre-commit recovery after the due minute expires.
 3. Race schedule deletion against acceptance in both orders.
 
-**Expected results** Cleanup preserves the revision and grant until dispatch no longer needs them. The recovered occurrence uses its recorded revision. A pre-commit crash leaves the prior strategy, marker, cursor and occurrence state unchanged. Recovery can still find the occurrence and records MISSED if its due minute expired. A post-commit crash leaves the new strategy, marker, cursor advance and PENDING occurrence state recorded together. Recovery resumes observation without accepting the action again. Deletion prevents future writes and preserves already accepted outcomes.
+**Expected results** Cleanup preserves the revision and grant until dispatch no longer needs them. The recovered occurrence uses its recorded revision. A pre-commit crash leaves the prior strategy, marker, cursor and occurrence state unchanged. Recovery can still find the occurrence and records MISSED if its due minute expired. A post-commit crash leaves the new strategy, marker, cursor advance and PENDING occurrence state recorded together. Get returns the committed acceptance after restart and recovery resumes observation without accepting the action again. Deletion prevents future writes and preserves already accepted outcomes.
 
 ### R7 Historical outcomes
 

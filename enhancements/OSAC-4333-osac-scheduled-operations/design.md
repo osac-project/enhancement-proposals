@@ -25,11 +25,11 @@ flowchart LR
   API --> Events["OSAC Events"]
 ```
 
-1. The scheduler lists schedules on startup, computes a calendar and sets timers. Schedule changes trigger recalculation. Re-list on stream disconnect and use durable occurrence cursors to recover work.
+1. The scheduler lists schedules on startup, computes a calendar and sets timers. Schedule changes trigger recalculation. On reconnect, re-list and resume from each schedule’s last accounted UTC minute in private status.
 2. Evaluate five-field cron in IANA zones. Record gap matches as MISSED before arbitration. Execute folded minutes at their first UTC instant. Select the latest effective revision, breaking minute ties by version. Retain revisions and grant references while their occurrences can dispatch. [Locked: D3]
-3. Submit the due group over private gRPC. Fulfillment verifies group completeness, revision, deletion and live grants. After locking, enforce eligibility in the final guarded intent write using database wall time. A write at or after cutoff yields MISSED. A timely write counts if committed, even after cutoff. Missing targets and unverifiable grants yield FAILED.
-4. Proposed VM write boundary: Fulfillment commits grouped decisions, cursors, and any accepted VM intent, power marker and PENDING states in one transaction. A stable execution ID permits ambiguous-response recovery. Resume observation of accepted work without dispatching again.
-5. Route VM feedback through Fulfillment. Serialize completion, supersession and timeout. Persist terminal outcomes and their event intent together.
+3. Create a private ScheduledOperationDueGroup over gRPC. Fulfillment verifies group completeness, revision, deletion and live grants. After locking, enforce eligibility in the final guarded intent write using database wall time. A write at or after cutoff yields MISSED. A timely write counts if committed, even after cutoff. Missing targets and unverifiable grants yield FAILED.
+4. Proposed Create boundary: one request transaction commits due-group decisions, schedule progress and any accepted VM intent, power marker and PENDING status. On an ambiguous response, Get by the stable group key before retrying. Resume observation of accepted work.
+5. Consume VM feedback through Fulfillment and complete the run using a versioned status update. Serialize completion, supersession and timeout. Fulfillment publishes the resulting object-change event.
 
 ### VM power integration for 0.7
 
@@ -42,6 +42,7 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 ### Definitions
 
 - An occurrence is one evaluated cron match, including a skipped civil minute.
+- A due group contains the occurrences for one target and UTC minute. For example, two Starts and one Stop due on the same VM at 10:00 form one group.
 - Acceptance is the durable commit of action intent and its execution reference.
 
 ### Guard Rails
@@ -64,12 +65,12 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 | ComputeInstances.Update (IC-1) | Record accepted power marker | Existing VM update permission |
 | VM UI (IC-2) | Per-VM CRUD and latest run, plus tenant admin list | ScheduledOperations permissions |
 | CLI (IC-3) | Scheduled-operation CRUD and latest result | ScheduledOperations permissions |
-| Private dispatch (IC-1) | Proposed grouped conditional write | Authenticated scheduler and current delegated authority |
+| ScheduledOperationDueGroups.Create/Get (IC-1) | Private resource CRUD for grouped decisions and recovery | Authenticated scheduler and current delegated authority |
 | Events Watch (IC-4) | Emit ScheduledOperation snapshots on terminal outcomes | Existing Events visibility |
 
 IC-1 covers R1–R6. IC-2 and IC-3 cover R1–R3. IC-4 covers R3–R7. R1–R7 are the local PRD trace references in the test plan.
 
-Update accepts action, cron and zone. Target is immutable. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions and Aborted for stale versions. Latest run is absent until the first occurrence. Each terminal event carries a ScheduledOperation snapshot whose latest_run describes that occurrence, even when the active schedule already shows a newer run.
+Update accepts action, cron and zone. Target is immutable. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions and Aborted for stale versions. Latest run is absent until the first occurrence. Terminal updates publish ScheduledOperation snapshots through existing Events Watch. Each snapshot carries the run result for that update.
 
 ## Observability
 
@@ -89,63 +90,73 @@ Index due UTC minute and action group. Process bounded batches across groups. Tr
 
 ## Upgrade and Compatibility
 
-Apply additive PostgreSQL migrations first. Existing VMs acquire power markers on their first explicit accepted write. Roll out Fulfillment write and operator feedback support before dispatch and gate mixed versions on their readiness. Existing VM APIs and metering continue. Follow the UI pinned binding procedure. Scheduling has no separate charge.
+Apply additive migrations first. Existing VMs gain a marker on their first accepted power write. Gate dispatch on API and feedback readiness. Preserve VM APIs and metering, and follow the UI pinned bindings procedure. Scheduling has no separate charge.
 
 ## Deployment
 
-Deploy the scheduler as a separate pod and subproject. It uses private gRPC and a schedule change stream, with no database credentials. Enable it after the API, migrations and VM feedback are ready.
+Deploy a separate scheduler pod and subproject using private gRPC and a change stream. Fulfillment alone has database credentials.
 
 ## Implementation
 
-Fulfillment’s gRPC server owns the PostgreSQL records below. The scheduler keeps its calendar in memory and reconstructs it through gRPC.
+Fulfillment owns persistence. Store scheduling inputs and results in resource spec and status. The scheduler rebuilds its calendar through gRPC.
 
 | Record | Fields and constraints |
 | --- | --- |
-| Schedule | UUID, tenant, typed immutable target, action, cron, IANA zone, revision, due cursor, and creator/editor attribution |
+| Schedule | Spec holds recurrence and action. Private status holds last accounted UTC minute and revision progress. Metadata holds tenant and attribution |
 | Revision | Schedule ID and monotonically increasing schedule version as the key, effective UTC minute, action, cron, zone and grant reference |
 | Delegation | Grant ID, tenant, schedule, principal, target, action, revocation state and audit trail |
-| Occurrence | Unique schedule, zone and civil minute. Revision, UTC due, status, reason, execution reference and timestamps |
+| Due group | Spec identifies tenant-scoped target, UTC due minute and member revisions. Status holds per-occurrence decisions, internal execution references and timestamps |
 | VM marker | Per-VM bigint sequence and acceptance timestamp |
-| Event and outbox | Stable event ID, tenant, schedule, terminal payload and publication state |
+| Event publication | ScheduledOperation status snapshot through the existing object-change path |
 
-Proposed public protobuf excerpt. CRUD follows existing object and field-mask conventions.
+Proposed public protobuf. Resolve the new ComputeInstanceReference by project and name to an immutable ID at creation.
 
 ```proto
 message ScheduledOperation {
-  string id = 1; // Stable server-assigned schedule ID.
-  Metadata metadata = 2; // Tenant, attribution and version.
-  ScheduledOperationSpec spec = 3; // Recurrence and delegated action.
-  ScheduledRun latest_run = 4; // Absent before the first occurrence.
+  string id = 1; // Server-assigned object ID.
+  Metadata metadata = 2;
+  ScheduledOperationSpec spec = 3;
+  ScheduledOperationStatus status = 4;
 }
 message ScheduledOperationSpec {
-  ActionTarget target = 1; // Immutable typed target.
-  string action = 2; // Registered action identifier.
+  ScheduledOperationTarget target = 1;
+  string action = 2; // Registered Start or Stop action in 0.7.
   string cron = 3; // Five-field civil-time expression.
   string time_zone = 4; // IANA zone.
-  string execution_identity_id = 5; // Managed tenant principal.
+  string service_account_id = 5; // Tenant account authorized at dispatch.
 }
-message ActionTarget {
-  string resource_type = 1; // Registered resource type.
-  string id = 2; // Immutable resource identifier.
+message ScheduledOperationTarget {
+  oneof value {
+    ComputeInstanceReference compute_instance = 1;
+  }
 }
-enum RunStatus {
-  RUN_STATUS_UNSPECIFIED = 0;
-  RUN_STATUS_PENDING = 1;
-  RUN_STATUS_SUCCESS = 2;
-  RUN_STATUS_FAILED = 3;
-  RUN_STATUS_MISSED = 4;
+message ComputeInstanceReference {
+  oneof value {
+    string id = 1;
+    ComputeInstanceLocalReference local = 2; // Name in the given project.
+  }
+  string project = 3;
 }
-message ScheduledRun {
-  string occurrence_id = 1; // Stable ID for one evaluated match.
-  RunStatus status = 2;
-  string reason = 3; // Failure or skip explanation.
-  google.protobuf.Timestamp due_at = 4; // UTC due time.
-  google.protobuf.Timestamp accepted_at = 5; // Set on acceptance.
-  google.protobuf.Timestamp completed_at = 6; // Set on finalization.
+enum ScheduledOperationState {
+  SCHEDULED_OPERATION_STATE_UNSPECIFIED = 0;
+  SCHEDULED_OPERATION_STATE_PENDING = 1;
+  SCHEDULED_OPERATION_STATE_SUCCESS = 2;
+  SCHEDULED_OPERATION_STATE_FAILED = 3;
+  SCHEDULED_OPERATION_STATE_MISSED = 4;
+}
+message ScheduledOperationStatus {
+  ScheduledOperationRun latest_run = 1; // Absent before the first occurrence.
+}
+message ScheduledOperationRun {
+  ScheduledOperationState state = 1;
+  string reason = 2; // Failure or skip explanation.
+  google.protobuf.Timestamp due_timestamp = 3;
+  google.protobuf.Timestamp accepted_timestamp = 4;
+  google.protobuf.Timestamp completed_timestamp = 5;
 }
 ```
 
-The proposed private DispatchDueGroup RPC takes a typed target, due UTC minute, occurrence IDs and schedule versions. It returns durable decisions and accepted execution references. Fulfillment rechecks all inputs against its records.
+Standard private Create and Get use a stable due-group key scoped by tenant, target and UTC minute. Fulfillment validates membership and inputs.
 
 ### Failure Handling and Recovery
 
@@ -198,17 +209,17 @@ Fulfillment authorization maintainers need to confirm which external identity or
 
 ### Fulfillment write boundary
 
-Can Fulfillment expose the proposed grouped conditional write? Independent CRUD calls would need an execution-ID recovery contract that also preserves authorization ordering.
+If Start commits and the scheduler crashes before recording it, the restarted worker needs proof that intent was accepted. Can due-group Create write both in its one request transaction? Separate CRUD calls need durable execution identity and authorization ordering.
 
 ### Events history
 
-Confirm whether existing Events Watch has a supported replay path. The checked-in contract excludes events emitted while disconnected. Agree on how to retrieve earlier schedule snapshots, including access after deletion and retention, before choosing an interface. [Events Watch contract](https://github.com/osac-project/osac/blob/main/proto/public/osac/public/v1/events_service.proto)
+Confirm how tenants retrieve earlier snapshots, including retention and access after deletion. Current Watch excludes events emitted while disconnected. [Events Watch contract](https://github.com/osac-project/osac/blob/main/proto/public/osac/public/v1/events_service.proto)
 
 ---
 
 ## Provenance
 
 Authored: respond @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond, respond
+Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
