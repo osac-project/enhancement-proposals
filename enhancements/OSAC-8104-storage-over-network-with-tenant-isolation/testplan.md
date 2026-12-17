@@ -83,12 +83,15 @@ does not satisfy the row, and a routed guest check (not just same-subnet L2) is 
 | IC-3 | medium | automated |
 
 **Steps:** 1. Create a `StorageAccess` whose endpoint set contains an address outside every configured
-`excludedIpv4Cidrs` range → 2. Create a set whose prefix or address overlaps an active set's array-side
-space, using a different VIP → 3. Repeat with a valid, disjoint set.
+`excludedIpv4Cidrs` range → 2. Repeat with an address equal to the set's reserved gateway → 3. Create a
+set whose prefix or address overlaps an active set's array-side space, using a different VIP → 4. Bind an
+endpoint set that is already bound to a different VirtualNetwork of the same tenant → 5. Repeat with a
+valid, disjoint, unbound set.
 
-**Expected:** Steps 1 and 2 are rejected before any fabric job starts, naming the offending address or
-the overlapping set, and store no binding. Step 3 creates the binding. Overlapping workload/VirtualNetwork
-CIDRs remain allowed.
+**Expected:** Steps 1–4 are rejected before any fabric job starts, naming the offending address, the
+gateway conflict, the overlapping set, or the existing binding, and store no second binding. Step 5
+creates the binding. Overlapping workload/VirtualNetwork CIDRs remain allowed, and a retry of an existing
+binding is not treated as a second assignment.
 
 ### R2: Data-path isolation
 
@@ -105,7 +108,9 @@ with a NATGateway present on A's VirtualNetwork.
 
 **Expected:** Steps 3 and 4 reach only the tenant's own endpoint; the other endpoint does not answer
 (timeout or reset). Step 5 also does not answer, and the array never observes A's NAT address for B's
-endpoint. No route from shared tenant egress reaches either endpoint.
+endpoint. No route from shared tenant egress reaches either endpoint. Separately, B reaches B's own
+endpoint and reads its test data but cannot read A's test data through B's endpoint, which checks the
+data-serving boundary rather than reachability alone.
 
 #### TC-R2-02: Two tenants' disks on one shared worker stay isolated
 
@@ -137,13 +142,15 @@ either endpoint. Live migration is a separate case, not covered by reattach.
 
 **Steps:** 1. Start continuous I/O for tenants A and B → 2. Delete A's `StorageAccess` → 3. Observe A's
 binding and B's I/O while A's tracked dependents are removed → 4. Delete tenant A → 5. Observe B's I/O
-and a new B mount.
+and a new B mount → 6. On a separate VirtualNetwork with a binding, delete the VirtualNetwork and observe
+the child binding finish before the routing domain is removed.
 
 **Expected:** Step 2 is accepted and reports `Deleting`; new references to A's binding are refused and
 the path stays for tracked users until they are gone, after which it is revoked automatically without a
 second delete. B's existing session continues uninterrupted and a new B mount succeeds; A's endpoints
 become unreachable. The tag, subnet and addresses are released for reuse only after both fabric and
-array cleanup complete. Direct, untracked NFS mounts may stop when the path is revoked.
+array cleanup complete. Direct, untracked NFS mounts may stop when the path is revoked. In step 6 the
+VirtualNetwork delete waits for its `StorageAccess` children, and any other tenant's I/O is unaffected.
 
 #### TC-R2-04: A `StorageAccess` binding is immutable
 
@@ -169,13 +176,14 @@ the binding does not modify the VirtualNetwork, its Subnets or a workload NIC.
 - One tenant with two VirtualNetworks, each bound to its own endpoint set, where one backend is made
   unavailable.
 
-**Steps:** 1. Leave set A pending or failing → 2. Create and use a workload backed by set B → 3. Resolve
-set A → 4. Confirm set B's readiness was never used to admit a request that selected set A.
+**Steps:** 1. Leave set A pending or failing → 2. Create and use a workload backed by set B → 3. While A
+is unready and B is ready, submit a `Volume`, a ComputeInstance and a CaaS PVC that each select A → 4.
+Resolve set A and retry each request → 5. Confirm B's I/O was unaffected throughout.
 
 **Expected:** Step 2 provisions and connects through B while A is not ready. A's condition reports its
-own failure reason, and resolving A does not change B's path or interrupt its I/O. A `Volume` or
-ComputeInstance request that selects set A is rejected with `FAILED_PRECONDITION` even while set B is
-ready, and a CaaS PVC that selects set A is admitted and stays `Pending`, as in TC-R5-02.
+own failure reason. In step 3 the `Volume` and ComputeInstance are rejected with `FAILED_PRECONDITION`
+even though B is ready, while the PVC is admitted and stays `Pending`, as in TC-R5-02. Step 4 succeeds
+once A is ready, and B's path and I/O are unchanged throughout.
 
 ### R3: Non-blocking onboarding
 
@@ -272,7 +280,7 @@ not throughput or connection-capacity evidence; R6 remains best effort with no n
 |---|---|---|---|---|
 | Intent validation, capability derivation, readiness projection, gate selection | [DEV] unit, Fulfillment + operator | `fulfillment-service` server suites; `osac-operator` `make test` | none | planned |
 | Fabric task input/result and AAP role | [DEV] contract, Networking | `internal/networktask/wire_golden_test.go`, `tests/contract/network-task`, AAP `tests/unit/test_network_task_wire_contract.py` | shared goldens in one change | planned |
-| Binding lifecycle and drain (TC-R2-03/04) | [DEV] component integration, Networking | Kind suite under `osac-installer` (`SUITE=operator`) | Kind cluster, manager ConfigMap | planned |
+| Binding lifecycle, drain and parent-delete ordering (TC-R2-03/04) | [DEV] component integration, Networking | Kind suite under `osac-installer` (`SUITE=operator`) | Kind cluster, manager ConfigMap | planned |
 | Nine combinations and coexistence (TC-R1-01) | [QE] E2E, Storage QE | `tests/e2e` storage journey, new per-backend cases | real VAST, NetApp IP path, Pure, fabric, workloads | blocked (NetApp IP path; lab not confirmed) |
 | Identical CIDRs, egress and management denial (TC-R2-01, TC-R4-01/02) | [QE] E2E, Networking QE | `tests/e2e/networking` + storage journey | Netris, real endpoints, NATGateway | planned |
 | Routed VM guest reachability (TC-R1-01 VMaaS rows) | [QE] lab check, Networking | Netris lab procedure with `cudn_evpn` | Netris, EVPN peering, VM hosting | planned (interop unverified) |
