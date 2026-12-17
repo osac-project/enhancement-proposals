@@ -50,7 +50,7 @@ Try create and edit with schedule write only, target action only, and both permi
 
 #### TC-R2-02. Check current service identity at dispatch (IC-1, IC-4)
 
-Remove the creator from the tenant, advance to the next due minute and verify the authorized run still executes. Revoke the service identity's target grant before the following occurrence. Verify FAILED with an authorization reason in the latest result and event, with no VM write. Pause dispatch after authorization and commit revocation first. Verify no VM write. Reverse the order and verify that the accepted write can report its own outcome.
+Remove the creator from the tenant, advance to the next due minute and verify the authorized run still executes. Revoke the service identity's target grant before the following occurrence. Verify FAILED with an authorization reason in the latest result and event, with no VM write. For each race variant, restore the grant and verify it is active before dispatch. Pause the worker after its preliminary check, commit revocation, then release the worker to acquire its acceptance lock. Verify FAILED with a permission reason and no VM write. Restore and verify the grant again. Pause dispatch while it holds the authorization lock and start revocation. Verify revocation waits, then let acceptance commit and verify the action can report its outcome. Also simulate unavailable authorization state and verify that no action is accepted.
 
 #### TC-R2-03. Target deleted after schedule creation (IC-1, IC-4)
 

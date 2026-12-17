@@ -33,8 +33,8 @@ The worker owns the occurrence lifecycle.
 Handlers provide target checks, conflict decisions, acceptance, and completion evidence.
 
 1. Poll due schedules using database time. Evaluate five-field cron with IANA zones. Record skipped gap matches as MISSED before arbitration, retaining their civil minute and the transition UTC minute. Execute repeated local minutes at their first UTC instant. [Locked: D3]
-2. Lock each tenant and action group. Read every due occurrence in that UTC minute. Edits take effect in the next minute. Retain prior revisions until their due occurrences are materialized. Recheck deletion and live authorization at dispatch.
-3. Missing targets or invalid grants yield FAILED. Arbitrate authorized matches and commit their decisions and cursor advances together.
+2. Lock each tenant and action group. Read every due occurrence in that UTC minute. Edits take effect in the next minute. Retain prior revisions until their due occurrences are materialized. Recheck deletion and lock authorization state as specified under Security.
+3. Missing targets or unverifiable grants yield FAILED. Arbitrate authorized matches and commit their decisions and cursor advances while the authorization locks are held.
 4. Pass a stable execution ID to the handler. Commit acceptance with the intent when both share storage. A separate service must reconcile uncertain acceptance by execution ID. Resume observation after recovery without repeating an accepted action.
 5. Serialize completion, supersession and timeout. Commit the terminal outcome and its event together.
 
@@ -57,6 +57,7 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 2. Commit VM action acceptance and occurrence state together.
 3. Serialize dispatch, manual power writes, and terminal decisions per VM.
 4. Persist terminal outcomes and their event IDs atomically.
+5. Serialize grant revocation and scheduled acceptance on the same authorization state.
 
 ## API and Access Changes
 
@@ -83,7 +84,11 @@ Measure due lag, terminal outcomes by reason, completion latency and event outbo
 
 ## Security
 
-Authorize schedule writes, target actions and delegation separately. Resolve live grants at dispatch. Use tenant annotations and existing attribution. Creator departure leaves delegated authority eligible. Keep credentials outside schedules and events. [Locked: D5]
+Authorize schedule writes, target actions, and delegation separately. The internal dispatch path authenticates the worker and evaluates the tenant's managed principal, role assignments, and exact target-action grant. Fulfillment PostgreSQL is authoritative for this scheduled-dispatch state. Audit the worker and delegated identity separately. Use existing tenancy and attribution, and store only identity references on schedules. Creator departure leaves delegated authority eligible. [Locked: D5]
+
+Dispatch locks an authorization row per tenant and principal, in stable order for groups with several principals. Read current permissions under those locks. Hold them through conflict arbitration and the VM intent commit. All Fulfillment mutations that can invalidate this authorization acquire the same locks and update the affected state before commit. A revocation that commits first blocks acceptance. An action accepted first can still report its outcome.
+
+Fail closed if the required authorization state cannot be confirmed. Record FAILED with a permission reason if a safe outcome write is available, or record it when persistence recovers. Never accept an action from a stale or unavailable authorization decision.
 
 ## Scale
 
@@ -157,7 +162,7 @@ VMaaS and Fulfillment maintainers need to confirm the evidence contract, deadlin
 
 ### Delegated dispatch
 
-Use an authenticated internal dispatch path that loads the tenant service identity and exact target-action grant. Audit the scheduler and delegated identity separately. Revocation committed before acceptance blocks the action. Fulfillment authorization maintainers need to confirm how external authorization changes are ordered with acceptance.
+Fulfillment authorization maintainers need to confirm which external identity or policy changes must revoke scheduled dispatch. To enforce the ordering rule, an external revocation must update the authoritative Fulfillment state before it is acknowledged as effective. A permission that depends on unsynchronized external state is ineligible for scheduled dispatch.
 
 ### Events history
 
@@ -168,6 +173,6 @@ Query by schedule ID and authorize against stored event tenancy and visibility. 
 ## Provenance
 
 Authored: respond @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, revise, respond
+Phases: draft, revise, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
