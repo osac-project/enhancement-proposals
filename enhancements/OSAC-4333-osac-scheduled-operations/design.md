@@ -27,15 +27,15 @@ flowchart LR
 
 1. The scheduler lists schedules on startup, computes a calendar and sets timers. Schedule changes trigger recalculation. On reconnect, re-list and resume from each schedule’s last accounted UTC minute in private status.
 2. Evaluate five-field cron in IANA zones. Record gap matches as MISSED before arbitration. Execute folded minutes at their first UTC instant. Select the latest effective revision, breaking minute ties by version. Retain revisions and grant references while their occurrences can dispatch. [Locked: D3]
-3. Create a private ScheduledOperationDueGroup over gRPC. Fulfillment verifies group completeness, revision, deletion and live grants. After locking, enforce eligibility in the final guarded intent write using database wall time. A write at or after cutoff yields MISSED. A timely write counts if committed, even after cutoff. Missing targets and unverifiable grants yield FAILED.
-4. Proposed Create boundary: one request transaction commits due-group decisions, schedule progress and any accepted VM intent, power marker and PENDING status. On an ambiguous response, Get by the stable group key before retrying. Resume observation of accepted work.
-5. Consume VM feedback through Fulfillment and complete the run using a versioned status update. Serialize completion, supersession and timeout. Fulfillment publishes the resulting object-change event.
+3. Create a private ScheduledOperationDueGroup keyed by tenant, target and due UTC minute. Create persists the group. On a lost response or duplicate key, Get it and resume.
+4. For VM dispatch, call private ComputeInstances.Update with the group key. Fulfillment validates the group, current revisions, target and grants. It records the decision on the VM and, on acceptance, writes power intent and its marker in the same request.
+5. Use separate versioned updates to record group results and advance schedule progress. Recover unfinished groups by reading the VM decision before retrying. Use the recorded VM power sequence to correlate feedback and supersession. Publish terminal results via versioned schedule status updates.
 
 ### VM power integration for 0.7
 
-Group VM actions by tenant, VM UUID and UTC minute. Authorized opposite actions all become MISSED. Same-direction occurrences can share one write with individual outcomes.
+Within ComputeInstances.Update, check for an existing decision by group key first. Otherwise, verify completeness and check eligibility with database wall time at the guarded write. An expired group yields MISSED. A timely write counts if committed. Missing targets or unverifiable grants yield FAILED.
 
-Start maps to Always and Stop to Halted. Manual and scheduled writes share a VM lock, including explicit same-value requests. Accepted intent records a VM-local sequence and acceptance time. Newer intent makes older unstarted occurrences MISSED.
+Authorized opposite actions all become MISSED. Same-direction occurrences can share one write. Start maps to Always and Stop to Halted. Manual and scheduled writes share the existing VM update boundary. Every accepted power write, including an explicit same-value request, records a sequence and timestamp. Newer intent makes older unstarted occurrences MISSED.
 
 Qualifying observed state completes the run. The proposed deadline is five minutes plus the reconciliation policy in the open question on VM completion evidence. Policy 2 finalizes a superseded pending run as FAILED. Policy 1 retains the supersession marker for delayed evidence. [Locked: D4]
 
@@ -48,9 +48,9 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 ### Guard Rails
 
 1. Scope schedules, delegation, and event history by tenant.
-2. Commit VM action acceptance and occurrence state together.
-3. Serialize dispatch, manual power writes, and terminal decisions per VM.
-4. Persist terminal outcomes and their event IDs atomically.
+2. Keep one transaction per gRPC request. Persist VM intent and its decision together on the VM.
+3. Use version checks to order VM writes and terminal updates.
+4. Advance schedule progress only after the group decision is recorded.
 5. Serialize grant revocation and scheduled acceptance on the same authorization state.
 
 ## API and Access Changes
@@ -62,10 +62,10 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 | ScheduledOperations.List (IC-1) | Add paged target filter and tenant inventory | Authorized tenant view |
 | ScheduledOperations.Update (IC-1) | Add field-mask update with version check | Schedule write, resulting action and delegation authority |
 | ScheduledOperations.Delete (IC-1) | Add deletion that cancels future dispatch | Schedule delete or tenant admin |
-| ComputeInstances.Update (IC-1) | Record accepted power marker | Existing VM update permission |
+| Private ComputeInstances.Get/Update (IC-1) | Read or resolve a group’s VM decision | Scheduler identity and live delegation for new decisions |
 | VM UI (IC-2) | Per-VM CRUD and latest run, plus tenant admin list | ScheduledOperations permissions |
 | CLI (IC-3) | Scheduled-operation CRUD and latest result | ScheduledOperations permissions |
-| ScheduledOperationDueGroups.Create/Get (IC-1) | Private resource CRUD for grouped decisions and recovery | Authenticated scheduler and current delegated authority |
+| ScheduledOperationDueGroups.Create/Get/Update (IC-1) | Store groups and reconcile their status | Authenticated scheduler |
 | Events Watch (IC-4) | Emit ScheduledOperation snapshots on terminal outcomes | Existing Events visibility |
 
 IC-1 covers R1–R6. IC-2 and IC-3 cover R1–R3. IC-4 covers R3–R7. R1–R7 are the local PRD trace references in the test plan.
@@ -78,11 +78,9 @@ Measure due lag, outcomes by reason, completion latency and outbox age. Audit sc
 
 ## Security
 
-Delegation authority is permission to bind a managed tenant identity to the exact target and action. Create and Update also check schedule-write and target-action permission. The internal dispatch path authenticates the worker and evaluates the tenant's managed principal, role assignments, and exact target-action grant. Fulfillment PostgreSQL is authoritative for this scheduled-dispatch state. Audit the worker and delegated identity separately. Use existing tenancy and attribution, and store only identity references on schedules. Creator departure leaves delegated authority eligible. [Locked: D5]
+Delegation authority permits binding a tenant service account to the exact target and action. Schedule writes also require action permission. Audit the scheduler and service account separately. Creator departure leaves the grant eligible. [Locked: D5]
 
-The gRPC server locks an authorization row per tenant and principal, in stable order for groups with several principals. Read current permissions under those locks. Resolve each occurrence’s exact target-action grant from its effective schedule revision. An action-changing edit retains the earlier revision’s grant while that revision can still dispatch. Explicit revocation blocks use of that grant immediately. Hold them through conflict arbitration and the VM intent commit. All Fulfillment mutations that can invalidate this authorization acquire the same locks and update the affected state before commit. A revocation that commits first blocks acceptance. An action accepted first can still report its outcome.
-
-Fail closed if the required authorization state cannot be confirmed. Record FAILED with a permission reason if a safe outcome write is available, or record it when persistence recovers. Never accept an action from a stale or unavailable authorization decision.
+Only a trusted scheduler can submit a group key. Within the existing VM Update request, serialize acceptance with authoritative grant changes and recheck live permissions. Use the grant for each effective revision. Keep prior grants usable while their revisions can dispatch. Explicit revocation takes effect immediately in Fulfillment. Fail closed if authority cannot be verified.
 
 ## Scale
 
@@ -106,7 +104,7 @@ Fulfillment owns persistence. Store scheduling inputs and results in resource sp
 | Revision | Schedule ID and monotonically increasing schedule version as the key, effective UTC minute, action, cron, zone and grant reference |
 | Delegation | Grant ID, tenant, schedule, principal, target, action, revocation state and audit trail |
 | Due group | Spec identifies tenant-scoped target, UTC due minute and member revisions. Status holds per-occurrence decisions, internal execution references and timestamps |
-| VM marker | Per-VM bigint sequence and acceptance timestamp |
+| VM private status | Power sequence and timestamp, plus a durable decision per group key |
 | Event publication | ScheduledOperation status snapshot through the existing object-change path |
 
 Proposed public protobuf. Resolve the new ComputeInstanceReference by project and name to an immutable ID at creation.
@@ -156,29 +154,29 @@ message ScheduledOperationRun {
 }
 ```
 
-Standard private Create and Get use a stable due-group key scoped by tenant, target and UTC minute. Fulfillment validates membership and inputs.
+Keep each VM decision readable until the due-group status acknowledges it, including after a newer power write or target deletion. Treat an identical group-key retry as a read of the durable decision. The scheduler uses only gRPC and resumes status updates without submitting the VM write again.
 
 ### Failure Handling and Recovery
 
 | Failure | Behavior | Recovery | User-visible result |
 | --- | --- | --- | --- |
-| Worker unavailable past due minute | Expired occurrence cannot dispatch | Advance cursor and record missed | MISSED |
-| Dispatch transaction aborts | Prior VM state, marker, and cursor remain unchanged. No new occurrence decision commits | Re-evaluate within the eligible minute or record MISSED after expiry | No partial action or skipped cursor |
-| Worker crashes after acceptance | Execution reference persists | Resume observation | Eventual terminal result |
-| Revoked grant or deleted target | Block dispatch | Recheck at next due occurrence | FAILED with reason |
-| Missing completion evidence | Apply selected window policy | Finalize once at window close | FAILED with expected state |
-| Event relay fails | Outcome and outbox persist | Publish again with stable ID | Latest result available and event may be delayed |
+| Worker unavailable past cutoff | No new VM intent | Record missed occurrence and advance progress | MISSED |
+| Group Create succeeds, VM Update aborts | Prior VM state unchanged | Re-evaluate while eligible, else record MISSED | No partial VM write |
+| VM Update succeeds, reply or status write fails | VM decision remains readable | Restore group and schedule status by key | One accepted action |
+| Grant revoked or target deleted | Block new acceptance | Record reason | FAILED |
+| Completion evidence absent | Apply completion policy | Finalize at cutoff | FAILED with expected state |
+| Event delivery interrupted | Status remains readable | Apply Events recovery contract | Latest result available |
 
 ### Gotchas
 
-- Schedule deletion cancels future dispatch. Accepted actions still report outcomes.
-- Schedules survive target deletion. Future multi-target operations can remain when some or all targets disappear.
-- Onboard actions by registering a target type, permission, grouping rule, acceptance and observation contract.
+- Schedule deletion cancels future dispatch. Accepted actions can still report outcomes.
+- Schedules survive target deletion. A future multi-target schedule can remain when some or all targets disappear.
+- New handlers define target, permission, grouping, acceptance and observation.
 
 ## Validation Strategy
 
 - Unit tests cover cron gaps, folds and skipped matches adjacent to valid actions.
-- Component integration covers revision selection, locking, revocation races, atomic acceptance and relay recovery against PostgreSQL.
+- Component integration covers revision choice, revocation races, VM Update atomicity and recovery between requests.
 - Contract tests cover public CRUD, tenant boundaries and Events compatibility.
 - Deployed VMaaS tests cover actual VM feedback and user journeys. See [testplan.md](testplan.md).
 
@@ -207,9 +205,9 @@ VMaaS and Fulfillment maintainers need to confirm the evidence contract, deadlin
 
 Fulfillment authorization maintainers need to confirm which external identity or policy changes must revoke scheduled dispatch. To enforce the ordering rule, an external revocation must update the authoritative Fulfillment state before it is acknowledged as effective. A permission that depends on unsynchronized external state is ineligible for scheduled dispatch.
 
-### Fulfillment write boundary
+### VM decision retention
 
-If Start commits and the scheduler crashes before recording it, the restarted worker needs proof that intent was accepted. Can due-group Create write both in its one request transaction? Separate CRUD calls need durable execution identity and authorization ordering.
+Fulfillment maintainers need to confirm how private VM decision records stay readable after deletion, until the scheduler acknowledges them. Verify that existing Update authorization and version checks can enforce revocation and supersession at acceptance.
 
 ### Events history
 
@@ -219,7 +217,7 @@ Confirm how tenants retrieve earlier snapshots, including retention and access a
 
 ## Provenance
 
-Authored: respond @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond, respond, respond
+Authored: revise [manual] @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
+Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond, respond, respond, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->

@@ -163,7 +163,7 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 2. In another run hold a dispatch lock across the cutoff and release it after the due minute.
 3. Pause before the final guarded intent write until the due minute ends. Repeat with the write before cutoff and release the commit after cutoff.
 
-**Expected results** Elapsed occurrences are MISSED with UTC due times and no writes. The next eligible minute can dispatch normally. The late guarded write records MISSED with no VM intent. The timely write commits one accepted action and advances the cursor even when commit finishes after cutoff.
+**Expected results** Elapsed occurrences are MISSED with UTC due times and no writes. The next eligible minute can dispatch normally. The late guarded write records MISSED with no VM intent. The timely write commits one accepted action even when commit finishes after cutoff. The scheduler records the decision before advancing schedule progress.
 
 
 ### R5 VM completion
@@ -222,7 +222,7 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 1. Run with all grants active.
 2. Repeat after revoking the Stop grant. Include an unrelated due action for A2.
 
-**Expected results** All three authorized opposing occurrences become MISSED without a write. In the second run Stop is FAILED for authorization, both Starts can share one acceptance, and A2 dispatches independently.
+**Expected results** All three authorized opposing occurrences become MISSED without a power-intent write. In the second run Stop is FAILED for authorization, both Starts can share one acceptance, and A2 dispatches independently.
 
 #### TC-R6-03. Recover across acceptance and deletion races (IC-1, IC-4)
 
@@ -233,10 +233,11 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 **Steps**
 
 1. Stop after materialization and before dispatch. Run revision cleanup, then restart while the due minute remains eligible.
-2. Capture the VM strategy, power marker, schedule cursor and occurrence state before dispatch. Under the proposed due-group Create contract, crash just before and just after its request transaction commits in separate runs. After an ambiguous response, Get the same due-group key before retrying. Compare the persisted values before restarting. Repeat pre-commit recovery after the due minute expires.
-3. Race schedule deletion against acceptance in both orders.
+2. Create the due group and capture the prior VM strategy, power marker, and schedule progress. Crash before ComputeInstances.Update commits. Resume once while the minute is eligible and once after it expires.
+3. In separate variants, drop the VM Update response or crash before the due-group status update. Before recovery, supersede or delete the target in additional variants. Get the original group and its VM decision by key.
+4. Race schedule deletion against VM Update in both orders.
 
-**Expected results** Cleanup preserves the revision and grant until dispatch no longer needs them. The recovered occurrence uses its recorded revision. A pre-commit crash leaves the prior strategy, marker, cursor and occurrence state unchanged. Recovery can still find the occurrence and records MISSED if its due minute expired. A post-commit crash leaves the new strategy, marker, cursor advance and PENDING occurrence state recorded together. Get returns the committed acceptance after restart and recovery resumes observation without accepting the action again. Deletion prevents future writes and preserves already accepted outcomes.
+**Expected results** Cleanup preserves the revision and grant through dispatch. A pre-commit crash leaves the prior VM strategy and marker unchanged. The group remains recoverable, with MISSED after cutoff if it was never accepted. An accepted update leaves a durable decision even while group status and schedule progress are unchanged. Recovery restores status from that decision, advances progress after recording it, and sends no duplicate power change. A later write or target deletion preserves the evidence needed for recovery. Schedule deletion before acceptance blocks the write. An already accepted run can still report its outcome.
 
 ### R7 Historical outcomes
 
@@ -263,6 +264,8 @@ All seven PRD requirement groups have cases. Exact feedback correlation and the 
 ### Interface Change Coverage Gaps
 
 All four interface changes have cases. History retrieval and retention boundaries and the execution-context integration need decisions before adding policy-specific assertions.
+
+VM decision lookup after target deletion and the concurrency checks in private ComputeInstances.Update need confirmation before finalizing recovery assertions.
 
 ## Summary
 
