@@ -4,6 +4,16 @@
 
 15 behavioral cases cover 7 PRD requirement groups and 4 interface changes. R1–R7 are local trace references for the unnumbered PRD user stories. Use an injectable clock and controlled VM feedback for integration tests, independent worker replicas for race and recovery tests, and a deployed VM for the UI, CLI and representative end-to-end power workflows. In scheduler integration cases, exercise calendar evaluation, occurrence recovery and terminal event publication with a test handler using an opaque target ID. Use the VM handler for the 0.7 authorization, conflict, precedence and observed power contracts.
 
+## Execution grounding
+
+| Boundary and owner | Cases | Proposed suite and procedure | Dependencies and status |
+| --- | --- | --- | --- |
+| Fulfillment component integration [DEV] | R1-02/03, R2–R7 | New scheduler package tests under fulfillment-service/internal/. Run go test on the owning package from fulfillment-service/. | Real PostgreSQL, injected clock and simulated VM feedback. Planned. |
+| Fulfillment deployed API/CLI [DEV] | R1-01/02/03, R2-01, R3-01, R7-01 | Extend fulfillment-service/it/. Run the documented integration procedure from fulfillment-service/. | Deployed API, CLI, test tenant and Events backend. Planned. |
+| Deployed VMaaS [QE] | R1-01/03, R3-01, R5-01, R7-01 | Extend tests/e2e/ VMaaS lifecycle tests using the deployed suite procedure from tests/e2e/. | Real VM and feedback, tenant admin and user, UI and CLI. Planned. |
+
+Package paths for new suites and owning work tickets remain to be assigned. No behavioral cases have been executed.
+
 ## Test Case Index
 
 | Requirement | Cases | Interfaces |
@@ -26,7 +36,7 @@ For each entry surface, create a recurring Start on an existing VM, find it in t
 
 #### TC-R1-02. Reject invalid schedules and edits (IC-1)
 
-Submit invalid cron, a rate descriptor, an unknown zone, an unsupported action, a missing target and an edit to the VM ID. Verify InvalidArgument or NotFound as specified and verify no invalid change appears in a list. Race two edits using the same revision and verify the stale edit returns Aborted.
+Submit invalid cron, a rate descriptor, an unknown zone, an unsupported action, a missing target and an edit to the VM ID. Verify InvalidArgument or NotFound as specified and verify no invalid change appears in a list. Race two edits using the same revision and verify the stale edit returns Aborted. Hold the worker before reading a Start due at 10:00 UTC. Edit to Stop at 10:00:10 UTC and resume before 10:01. Verify the 10:00 action is Start and the next matching minute uses Stop.
 
 #### TC-R1-03. Admin discovers schedules across VMs (IC-1, IC-2)
 
@@ -40,7 +50,7 @@ Try create and edit with schedule write only, target action only, and both permi
 
 #### TC-R2-02. Check current service identity at dispatch (IC-1, IC-4)
 
-Remove the creator from the tenant, advance to the next due minute and verify the authorized run still executes. Revoke the service identity's target grant before the following occurrence. Verify FAILED with an authorization reason in the latest result and event, with no VM write.
+Remove the creator from the tenant, advance to the next due minute and verify the authorized run still executes. Revoke the service identity's target grant before the following occurrence. Verify FAILED with an authorization reason in the latest result and event, with no VM write. Pause dispatch after authorization and commit revocation first. Verify no VM write. Reverse the order and verify that the accepted write can report its own outcome.
 
 #### TC-R2-03. Target deleted after schedule creation (IC-1, IC-4)
 
@@ -56,7 +66,7 @@ Inspect a new schedule through all surfaces and verify absent result. Hold back 
 
 #### TC-R4-01. Spring gap and autumn fold (IC-1, IC-4)
 
-In an IANA zone with DST, advance across a skipped local 02:30 and repeated local 01:30 using the UTC clock. Verify a DST MISSED outcome for the gap with no action. Verify one action and one terminal outcome at the first UTC instant for the repeated minute. Repeat the fold with a worker restart between the two UTC instants.
+In an IANA zone with DST, advance across a skipped local 02:30 and repeated local 01:30 using the UTC clock. Schedule an opposite action at the first valid local minute after the gap. Verify a DST MISSED outcome for the gap and verify that the valid action executes. Verify one action and one terminal outcome at the first UTC instant for the repeated minute. Repeat the fold with a worker restart between the two UTC instants.
 
 #### TC-R4-02. Skip elapsed occurrences after worker downtime (IC-1, IC-4)
 
@@ -66,11 +76,11 @@ Pause dispatch across two eligible minutes and resume after both expire. Verify 
 
 #### TC-R5-01. Accept power intent and wait for observation (IC-1, IC-4)
 
-Parameterize Start and Stop. Submit the due occurrence and keep the VM in its prior state. Verify PENDING after the update is accepted. Deliver a stale matching report and verify it leaves the result pending. Deliver fresh matching feedback and verify SUCCESS and a terminal event.
+Parameterize Start and Stop. Submit the due occurrence and keep the VM in its prior state. Verify PENDING after the update is accepted. Deliver a stale matching report and verify it leaves the result pending. Deliver fresh matching feedback and verify SUCCESS and a terminal event. Repeat with policy-qualifying feedback arriving after the nominal deadline and inside the reconciliation window.
 
 #### TC-R5-02. Expire completion deadline (IC-1, IC-4)
 
-Keep a pending VM in the wrong state through its completion deadline. Verify FAILED with the expected state in the reason. Send late feedback and verify the terminal outcome stays fixed and no second action is dispatched.
+Keep a pending VM in the wrong state through the selected policy’s reconciliation window. Verify FAILED with the expected state in the reason. Send late feedback and verify the terminal outcome stays fixed and no second action is dispatched.
 
 ### R6 Precedence, conflicts and recovery
 
