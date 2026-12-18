@@ -6,7 +6,7 @@
 - **Requirements:** [Merged PRD #466](https://github.com/osac-project/enhancement-proposals/pull/466) at `7068dedd8`. FR-1 through FR-6 refer to the requirement crosswalk below, not bullet positions.
 - **Code baseline:** OSAC upstream `main` at `bee6d9812`. The OSAC-6008 API, CLI, checkpoint and feedback tests already exist. Reuse them and the current fixtures, including their explicit tenant scope for catalog and InstanceType references. The new configuration assertions below are planned.
 - **Contract:** Public List/Get return compute and External IP operations and retained results in `status.configuration.operations`, independently of `Provisioned` and `last_provisioning_failure`. Fields 5 and 14 remain `external_ip_address` and `interfaces`. An accepted request replaces a finished result of its own kind, not a different kind's result or an independent current operation. Updating an operation does not erase an unrelated provisioning retry.
-- **Planned coverage:** 88 cases across 30 active case IDs, six requirements and five interface changes. Parameter rows count separately. No new case has been executed. Cases with two supplied operation records test reporting, not concurrent execution in the existing workflow. VM list and Details cases check the behavior the API enables. The separate UI design chooses the layout, labels, indicators, time format, and refresh schedule, and whether Details shows an elapsed timer.
+- **Planned coverage:** 89 cases across 30 active case IDs, six requirements and five interface changes. Parameter rows count separately. No new case has been executed. Cases with two supplied operation records test reporting, not concurrent execution in the existing workflow. VM list and Details cases check the behavior the API enables. The separate UI design chooses the layout, labels, indicators, time format, and refresh schedule, and whether Details shows an elapsed timer.
 
 ### Requirement crosswalk
 
@@ -34,7 +34,7 @@
 | TC-FR3-04 | Controlled records retain finished results for both kinds | IC-1, IC-2, IC-3, IC-4, IC-5 | critical | 4 |
 | TC-FR3-06 | A new request replaces only its own kind's finished result | IC-1, IC-5 | critical | 2 |
 | TC-FR3-07 | A power-triggered rerun only reopens a matching failed result | IC-1, IC-5 | critical | 3 |
-| TC-FR3-08 | Detach retires the matching attach and finishes after cleanup | IC-1, IC-5 | critical | 4 |
+| TC-FR3-08 | Detach retires the matching attach and finishes after cleanup | IC-1, IC-5 | critical | 5 |
 | TC-FR3-09 | Deployed resize and External IP attach report independent progress | IC-1, IC-2, IC-5 | critical | 1 |
 | TC-FR3-10 | Same-kind operations keep the most recent finished result | IC-1, IC-5 | critical | 4 |
 | TC-FR4-01 | Tenant personas see the same complete VM status in List/Get | IC-1 | critical | 2 |
@@ -60,6 +60,8 @@ Retired ID `TC-FR1-02` covered the older-VM fallback, which is out of scope for 
 
 Case tables list one row per tier and owner. Interface changes, priority, and automation describe the whole case. Extra rows do not add test cases.
 
+Tier names follow the [OSAC testing guide](https://github.com/osac-project/osac/blob/main/docs/INTEGRATION-TESTING.md#shared-tiers-and-boundaries). In this plan, Envtest runs the operator with a real Kubernetes API and etcd. Contract checks the operator against real AAP with a test playbook. Component integration includes checks such as Fulfillment saving status in real PostgreSQL. These are separate tiers.
+
 ### FR-1: Configuration is separate from VM lifecycle, with a positive applied indication
 
 #### TC-FR1-01: Applied configuration and lifecycle are separate (parameterized)
@@ -71,13 +73,15 @@ Case tables list one row per tier and owner. Interface changes, priority, and au
 | IC-1, IC-2, IC-4 | Unit | [DEV] VMaaS UI | high | automated |
 | IC-1, IC-2, IC-4 | E2E | [QE] VMaaS | high | automated |
 
-**Coverage split:** DEV checks the API and renders the supplied lifecycle states in the CLI and UI. QE checks the applied result during the deployed resize flow.
+**Coverage split:** DEV checks the API and renders the supplied lifecycle states in the CLI and UI. QE checks the applied result before and after restart in the deployed VMaaS sanity suite.
 
 **Preconditions:** A VM's `status.configuration.operations` list contains a `COMPLETED` resize with a known transition time. No operations are current.
 
 **Steps:** Read and render the same configuration with each `{vm_state}`.
 
 **Expected:** The result and its source time stay unchanged. The list shows that the resize was applied and shows the source transition date and time, without marking the work as active or showing elapsed time. Actual VM state and its existing status fields stay separate.
+
+**Deployed resize check:** Before requesting a restart, verify that List/Get shows the resize as `COMPLETED / Applied` while `RestartRequired=True` and the VM still runs with its old CPU and memory. Record the resize ID and `state_transition_time`. After restart, verify that the VM uses the new resources and List/Get retains the same resize ID and completion time.
 
 | VM state | Additional assertion |
 |---|---|
@@ -248,11 +252,11 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 | IC-1, IC-2, IC-3, IC-4, IC-5 | Unit | [DEV] Fulfillment | critical | automated |
 | IC-1, IC-2, IC-3, IC-4, IC-5 | Unit | [DEV] VMaaS UI | critical | automated |
 
-**Preconditions:** Supply current resize record A and External IP attach record B with distinct IDs, start times, and `requested_at` times. A will report `COMPLETED` and B will report `FAILED`. The fixture supplies both records directly. It does not launch two real changes.
+**Preconditions:** Supply resize record A and External IP attach record B, both `IN_PROGRESS`, with distinct IDs, start times, and `requested_at` times. A will report `COMPLETED` and B will report `FAILED`. The fixture supplies both records directly. It does not launch two real changes.
 
 **Steps:** Read and render both current records. Deliver `{terminal_order}`. After the first report, read the VM through a separate observer while the client under test waits for its next read. After both reports, read and render List/Get, Details, the VM list, and CLI output. Replay both reports in reverse order and read again.
 
-**Expected:** The first report changes only the matching entry to its finished state and clears its applying timer. The other ID, state, and start time remain intact. A client that missed the first report still sees both finished entries with their original IDs and source times. Finish order does not reorder the list, which uses `requested_at` then ID. Neither replay changes a record or adds an entry. A's success does not label B as applied.
+**Expected:** Before terminal feedback, each List/Get response shows both entries as `IN_PROGRESS` with their own IDs and start times. The first report changes only the matching entry to its finished state and clears its applying timer. The other ID, state, and start time remain intact. A client that missed the first report still sees both finished entries with their original IDs and source times. Finish order does not reorder the list, which uses `requested_at` then ID. Neither replay changes a record or adds an entry. A's success does not label B as applied.
 
 | Terminal feedback order | Entries after both reports |
 |---|---|
@@ -305,18 +309,24 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 | IC-1, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
 | IC-1, IC-5 | E2E | [QE] VMaaS | critical | automated |
 
-**Coverage split:** QE checks completed detach after real cleanup. DEV covers the controlled branches, including stale updates, repeated Delete, and detach with no provider work.
+**Coverage split:** QE checks completed detach after real cleanup. DEV covers stale updates, repeated Delete, a lost reply after save, and detach with no provider work.
 
-**Steps:** Delete the manual attachment at `{attach_stage}`. Repeat Delete. If the attachment is not archived immediately, read the VM before cleanup, then deliver the controller's verified completion and replay any old attach feedback.
+**Steps:** Delete the manual attachment in `{scenario}`. Repeat Delete. If the attachment is not archived immediately, read the VM before cleanup, then deliver the controller's verified completion and replay any old attach feedback. For the lost-reply row, use the sequence below.
 
 **Expected:** The first accepted Delete creates one new `EXTERNAL_IP_BIND` ID with action `DETACH`, even before cleanup starts. The repeat does not replace it. `DELETING`, a cleared parent `attached` flag, and missing address information do not prove completion. When the controller reports completion, its feedback updates the entry in place with its source time and keeps `DETACH` even if feedback is delayed. The compute entry is untouched.
 
-| Attach stage | Additional assertion |
+| Scenario | Additional assertion |
 |---|---|
-| Attach is ready | Detach replaces the retained attach result. A failed detach attempt remains retrying; only successful cleanup completes it. With only the feedback finalizer remaining, make the completion update return `Aborted`. Verify the finalizer stays in place. After a fresh read and a successful retry, verify the same detach ID is `COMPLETED` with its original source time and the feedback finalizer can be removed. |
+| Attach is ready | Detach replaces the retained attach result. A failed detach attempt remains retrying; only successful cleanup completes it. With only the feedback finalizer remaining, make the completion update return `Aborted`. Verify neither the VM completion nor the private confirmation was saved and the finalizer stays in place. After a fresh read and a successful retry, verify the same detach ID is `COMPLETED` with its original source time and the feedback finalizer can be removed. |
 | Attach is still applying when Delete is accepted | Retire only the superseded attach. A late attach success does not restore it or complete the detach. |
 | The controller confirms no provider work needs cleanup | The recorded no-cleanup decision completes the detach without a provider job. Do not infer that decision from an absent object. |
-| Delete is accepted before the Fulfillment attachment controller saves its finalizer | Pause the Fulfillment attachment controller before it saves its finalizer, then delete the attachment. Verify Delete archives it and the next VM List/Get returns one new detach ID as `COMPLETED / ExternalIPDetached`, with the saved confirmation time and no `in_progress_since`. No hub feedback is needed. Repeating Delete does not add another operation. |
+| Delete is accepted before the Fulfillment attachment controller saves its finalizer | **Component integration, [DEV] Fulfillment.** In `private_external_ip_attachments_server_test.go`, create and delete the attachment without starting the controller. Verify Delete archives it and the next VM List/Get returns one new detach ID as `COMPLETED / ExternalIPDetached`, with the saved confirmation time and no `in_progress_since`. No hub feedback is needed. Repeating Delete does not add another operation. |
+| The save commits, but the detach completion reply is lost | The old attachment still carries confirmation after a newer attach for a different IP replaces the detach result. On retry, the feedback controller reads that confirmation and removes its finalizer without writing another VM result or rerunning cleanup. |
+
+**Lost reply sequence:** With only the hub feedback finalizer remaining, deliver confirmed detach A and lose the successful reply after Fulfillment commits. Then finish attach B for a different IP at a later source time. Verify VM List/Get retains B rather than A. Retry A’s feedback while the old attachment still exists.
+
+- **Component integration, [DEV] Fulfillment:** Discard the successful server response after commit. Read the VM and old attachment to verify the result and private confirmation were saved. After B replaces A, private Get still returns A’s detach ID, source sequence, and completion time. The VM retains B’s ID, result and times; the confirmation never appears in public responses.
+- **Envtest, [DEV] VMaaS:** Have the controlled Fulfillment endpoint save the confirmation and drop the reply. Verify the finalizer stays while the controller has not confirmed the save. On retry, return the matching confirmation from Get. Verify the controller removes the finalizer without another completion write or another cleanup launch.
 
 #### TC-FR3-09: Deployed resize and External IP attach report independent progress
 
@@ -324,13 +334,17 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 |---|---|---|---|---|
 | IC-1, IC-2, IC-5 | E2E | [QE] VMaaS | critical | automated |
 
-**Preconditions:** A ready VM with provider networking enabled, an allocated unattached IP, and a valid different InstanceType. Use real AAP, provider networking, and KubeVirt. The test needs a repeatable way to hold and release both jobs; that control is not yet verified. QE and the VMaaS maintainers will work out and verify the setup when implementing this test.
+**Suite and fixtures:** `[QE] VMaaS` owns this case in the ordered Netris suite, `tests/e2e/networking/vmaas/test_vmaas_networking.py`. Reuse its ready VM and routed IP pool. Move the resize sanity suite’s `medium_instance_type` fixture (`e2e-resize-medium-*`) into `tests/e2e/vmaas/conftest.py` so the networking suite can import it. Keep the target InstanceType until the VM that uses it is removed.
 
-**Possible setup, not yet verified:** In a disposable Netris lab, first compare the AAP start and finish times to see whether resize and attach overlap without any test controls. If the overlap is too brief to observe reliably, use test-only AAP templates that start each job and wait for a separate release signal in a test-owned ConfigMap before running the existing playbook. Release one job at a time and check the VM API after each release. QE and the VMaaS maintainers will verify the setup and choose time limits before treating the test as ready to run.
+**Preconditions:** A ready VM with provider networking enabled, an allocated unattached IP, and a valid different InstanceType that changes CPU or memory. Use real AAP, provider networking, and KubeVirt.
 
-**Steps:** Start a manual attach, then resize the same VM before the attach completes. Observe both running attempts through List/Get. Release one and read the VM again before releasing the other.
+**Steps:** Reuse the submission step of the networking suite’s `_attach_external_ip` helper. After `ExternalIPAttachments.Create` returns, submit the resize for the same VM with `GRPCClient.update_compute_instance_instance_type` from `tests/e2e/core/grpc_client.py`, before waiting for attachment readiness. Read List/Get while both jobs are running, after one finishes, and after both finish. Use the jobs’ states, not `RestartRequired`, to tell whether they overlap. The overlap check does not restart the VM.
 
-**Expected:** Both entries are `IN_PROGRESS` with distinct IDs and their own verified start times. On completion of one operation, its timer clears, its finished result remains, and the other operation keeps its original start and active state. Read both retained results after completion. Do not substitute injected status for two real jobs.
+**Expected:** While both jobs are running, List/Get shows two `IN_PROGRESS` entries with distinct IDs and their own verified start times. When one completes, its timer clears and its result remains. The other entry keeps its original start time and active state. After both finish, List/Get shows both retained results under their original IDs.
+
+**Fallback:** If the overlap is too brief to observe reliably, verify that List/Get shows both real operations with distinct IDs and their own successful outcomes. Do not fail the deployed test solely because no read caught both entries applying at once. `TC-FR3-04` checks simultaneous reporting and independent completion with controlled reports. The fallback does not verify simultaneous reporting on the deployed VM.
+
+**Optional setup, not yet verified:** In a disposable Netris lab, test-only AAP templates could hold each started job until it receives its own release signal from a test-owned ConfigMap. If QE and the VMaaS maintainers verify the setup, release one job at a time and read List/Get after each release. This setup is not a prerequisite for the fallback.
 
 #### TC-FR3-10: Same-kind operations keep the most recent finished result (parameterized)
 
@@ -438,11 +452,11 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 |---|---|---|---|---|
 | IC-2, IC-3 | E2E | [QE] VMaaS | high | automated |
 
-**Preconditions:** A deployed matching UI and API, real VMaaS resize prerequisites, and a tenant test identity. Use the committed `vmaas-resize` Playwright flow. This case does not depend on a real provider holding transient states for the browser.
+**Preconditions:** A deployed matching UI and API, real VMaaS resize prerequisites, and a tenant test identity. Use the committed `vmaas-resize` Playwright flow. Once the separate UI design lands, record here the stable accessible roles or names that Playwright will use. This case does not depend on a real provider holding transient states for the browser.
 
 **Steps:** Perform the existing resize flow. After the applied result appears, compare the browser list with public List and compare Details with public Get.
 
-**Expected:** The VM list conveys the same kind, applied status, and transition time as List. Details identifies the resize and its applied outcome from Get without adding past operations that Get does not return or showing the same result twice. Neither assertion prescribes wording, format, or placement. Linked and unrelated retries and two live entries need controlled data. UI unit checks cover those scenarios in the plan; the deployed overlap case remains open.
+**Expected:** The VM list conveys the same resize kind and applied outcome as List. Details identifies the resize and its applied outcome from Get without adding past operations that Get does not return or showing the same result twice. These checks do not prescribe wording, format, or placement. UI unit tests, not this browser test, check displayed transition and elapsed times. Linked and unrelated retries and two live entries need controlled data. UI unit checks cover those scenarios in the plan; simultaneous reporting on a deployed VM is not yet verified.
 
 #### TC-FR4-07: Old and new readers preserve established field meanings (parameterized)
 
@@ -552,11 +566,13 @@ Times are UTC. Feed the controller a specific source operation and attempt. Use 
 | IC-1, IC-2, IC-4, IC-5 | Unit | [DEV] VMaaS UI | critical | automated |
 | IC-1, IC-2, IC-4, IC-5 | E2E | [QE] VMaaS | critical | automated |
 
-**Coverage split:** QE checks the successful resize result and its time on the deployed stack. DEV checks delayed and repeated reports, final failures, and the fallback when the provider supplies no finish time.
+**Coverage split:** QE checks the successful resize result and its completion timestamp through the deployed public API in the VMaaS sanity suite. DEV checks delayed and repeated reports, final failures, and the fallback when the provider supplies no finish time. UI unit tests check the displayed transition time here and elapsed time in `TC-FR6-01`.
 
-**Steps:** Cause `{outcome}` at source time `2026-12-03T10:03:00Z`. Hold feedback until 10:10:00. Repeat the unchanged observation, then read public status, the VM list, and describe at 10:20:00.
+**Steps:** For the controlled checks, cause `{outcome}` at source time `2026-12-03T10:03:00Z`. Hold feedback until 10:10:00. Repeat the unchanged observation, then read public status, the VM list, and describe at 10:20:00.
 
-**Expected:** Source `state_transition_time` stays `2026-12-03T10:03:00Z`. The VM list shows the date and time for that same instant, in the format chosen by the UI design. Describe shows the original RFC 3339 value. No elapsed timer, timestamp bump, or duplicate result.
+**Expected:** Source `state_transition_time` stays `2026-12-03T10:03:00Z`. In the UI unit test, the VM list shows the date and time for that same instant, in the format chosen by the UI design. Describe shows the original RFC 3339 value. No elapsed timer, timestamp bump, or duplicate result.
+
+**Deployed timing check:** Reuse the before-and-after restart reads from `TC-FR1-01`. Verify that `state_transition_time` records the applied result before restart and stays unchanged afterward. While the VM waits for restart, the completed operation has no `in_progress_since`.
 
 | Outcome | Evidence that supplies 10:03:00 |
 |---|---|
@@ -605,18 +621,18 @@ These are planned feature checks. An existing entry point does not mean its OSAC
 
 | Component, tier, owner and boundary | Cases / ICs | Existing entry point and planned extension | Real versus controlled dependencies |
 |---|---|---|---|
-| Fulfillment, Component integration, DEV: save and merge status in PostgreSQL | FR2-04/05, FR3-02..04/06..08/10, FR4-04/05/08, FR6-06; IC-1, IC-5 | Extend `private_compute_instances_server_test.go`, `private_external_ips_server_test.go`, and `private_external_ip_attachments_server_test.go` under `fulfillment-service/internal/servers/`. From `fulfillment-service/`: `ginkgo run --timeout 10m internal/servers` per its AGENTS.md. Requires PostgreSQL testcontainer and container runtime. | Real server and DB with controlled compute, allocation, and attachment observations. Check acceptance, source handoff, endpoint failure and recovery, version/tenant/target checks, and both report orders. No real AAP, KubeVirt, or authenticated cross-tenant routing. |
+| Fulfillment, Component integration, DEV: save and merge status in PostgreSQL | FR2-04/05, FR3-02..04/06..08/10, FR4-04/05/08, FR6-06; IC-1, IC-5 | Extend `private_compute_instances_server_test.go`, `private_external_ips_server_test.go`, and `private_external_ip_attachments_server_test.go` under `fulfillment-service/internal/servers/`. From `fulfillment-service/`: `ginkgo run --timeout 10m internal/servers` per its AGENTS.md. Requires PostgreSQL testcontainer and container runtime. | Real server and DB with controlled compute, allocation, and attachment observations. Check acceptance, source handoff, endpoint failure and recovery, version/tenant/target checks, both report orders, and detach confirmation after a lost reply. No real AAP, KubeVirt, or authenticated cross-tenant routing. |
 | Operator, Unit, DEV: derive safe state and timing from job evidence | FR2-01, FR5-01, FR6-02/03/05; IC-5 | Extend `osac-operator/internal/networktask/engine_test.go`. From `osac-operator/`: `make test` (Makefile:76–77). | Real engine, controlled provider responses, clocks and Kubernetes client. No live API, DB or provider. |
-| Operator, Envtest, DEV: save and replay compute and networking observations | FR2-01/04/05, FR3-02/03/07/08, FR5-01, FR6-02..05; IC-5 | Extend `computeinstance_controller_test.go`, the compute feedback suite, `networking_attachments_test.go`, and `networking_delete_feedback_test.go` under `osac-operator/internal/controller/`. From `osac-operator/`: `make test` prepares Envtest. | Real Kubernetes API/etcd and controllers with controlled AAP and Fulfillment responses. Check attempt phase, source timing, unchanged hash and launch count for equal-resource resize, cleanup before finalizer removal, and conflict recovery. No Fulfillment database or real provider. |
+| Operator, Envtest, DEV: save and replay compute and networking observations | FR2-01/04/05, FR3-02/03/07/08, FR5-01, FR6-02..05; IC-5 | Extend `computeinstance_controller_test.go`, the compute feedback suite, `networking_attachments_test.go`, and `networking_delete_feedback_test.go` under `osac-operator/internal/controller/`. From `osac-operator/`: `make test` prepares Envtest. | Real Kubernetes API/etcd and controllers with controlled AAP and Fulfillment responses. Check attempt phase, source timing, unchanged hash and launch count for equal-resource resize, cleanup before finalizer removal, finalizer release after reading a saved detach confirmation, and conflict recovery. No Fulfillment database or real provider. |
 | Fulfillment, Component integration, DEV: authorized public API and CLI | FR1-01, FR4-01..04/07, FR5-01; IC-1, IC-4 | Extend `fulfillment-service/it/it_compute_instance_update_test.go` and its CLI siblings. From OSAC root: `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` (Makefile:1263–1307). Requires disposable Kind, local images and authenticated identities in same and different tenants/projects. | Real Fulfillment/PostgreSQL, Keycloak and CLI. The fixture supplies the status data. This does not establish parallel execution. |
 | Fulfillment/operator, Component integration, DEV: compute retry recovery and final failure into public List/Get | FR2-01, FR5-01, FR6-02/03; IC-1, IC-5 | Extend the existing OSAC-6008 retry and clearing case at `fulfillment-service/it/it_compute_instance_storage_handoff_test.go:142`, add a non-retryable failure case there, and extend its HTTP recorder under `it/testdata/compute_storage_aap.py`. Root: `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=compute-storage` (Makefile:1308–1311). Requires disposable Kind and current images/CRDs. Extend the recorder to return explicit queued state and Started/Finished times for these assertions. | Real Fulfillment, PostgreSQL, Kubernetes API, operator and feedback controller. The recorder supplies AAP responses and the fixture sets VM phases. No real AAP, KubeVirt or CSI. |
 | Operator/AAP, Contract, DEV: AAP observations that drive compute retry | FR2-01, FR6-02/03; IC-5 | Reuse `TestProvisionRetryAAPBoundary` and extend timing assertions where needed. From `osac-operator/`: `go test ./test/contract -run '^TestProvisionRetryAAPBoundary$' -count=1 -v` per `osac-operator/test/contract/README.md`. Opt-in, pinned fixture EE and project, trusted HTTPS and approved sandbox credentials/cleanup required. | Real AAP API and fixture playbook, in-memory Kubernetes, controlled clock. No Fulfillment or real guest/provider. A skip is not evidence. |
 | Fulfillment CLI, Unit, DEV: render summaries and structured outputs | FR1-01, FR2-02, FR3-04, FR4-02/07, FR5-01, FR6-03; IC-4 | Extend `fulfillment-service/internal/rendering/table_renderer_compute_instance_test.go` and CLI get/describe suites. From `fulfillment-service/`: `go test ./internal/rendering ./internal/cmd/cli/describe/computeinstance ./internal/cmd/cli/get`. | Real renderers and encoders with response/reflection fixtures. Does not replace deployed command validation. |
 | UI, Unit, DEV: safe VM list and Details status from public data | FR1-01, FR2-01/02, FR3-01/04, FR5-01/02; IC-2, IC-3 as mapped in the cases | The UI design owns presentation checks. Existing starting points are `ListPage/VmTable.test.tsx` and `DetailsPage/VmDetails.test.tsx` in `osac-ui/libs/ui-components/src/components/vm/`. From `osac-ui/`: `pnpm --filter @osac/app-frontend run test` (UI AGENTS.md). | Real React/PatternFly components with controlled Connect. No real browser/provider or deployed API. |
 | UI, Unit, DEV: VM list time from public data | FR6-01..03/05/06; IC-2 | Use the VM list test suite above with a controlled clock. No Details timer is required. | Real UI components with controlled Connect and clock. No real browser or deployed API. |
-| VMaaS, E2E, QE: real resize and restart contract | FR1-01, FR2-01, FR3-01/03, FR4-01, FR6-03; IC-1, IC-4 | Extend `tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py`. Root: `uv run pytest -n 0 tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py -k resize` per `tests/e2e/vmaas/regression/resize/README.md`. Requires a deployed VMaaS stack, public/private clients, image/types, runtime network/storage, AAP, KubeVirt and kubeconfig. | Real API/provider/VM execution and VMI assertions. No browser; no controlled overlap or deterministic provider failures. Keep restart-required versus actually running type assertions. |
-| UI/VMaaS, E2E, QE: live browser with public resize result | FR4-06; IC-2, IC-3 | Extend `osac-ui/apps/e2e-tests/src/vmaas/resize/resize.vm.spec.ts`. From `osac-ui/`: `pnpm --filter @osac/playwright exec playwright test --project=vmaas-resize`, whose project and dependencies are defined in `apps/playwright/playwright.config.ts:248–256`. Requires prepared credentials and flow resources per `apps/e2e-tests/README.md` and a deployed matching stack. | Live browser, authentication, UI proxy, real API and VMaaS provider. No claim of live overlap or controlled retry coverage. |
-| VMaaS, E2E, QE: External IP outcomes and deployed resize plus attach | FR2-04/05 (success), FR3-08 (completed detach), FR3-09; IC-1, IC-2, IC-5 | Extend `tests/e2e/networking/vmaas/test_vmaas_networking.py` cases 10–12 for the new List/Get outcomes. Use those fixtures for the same-VM overlap case. From OSAC root run the whole ordered suite: `uv run pytest -n 0 -x tests/e2e/networking/vmaas/test_vmaas_networking.py` per `tests/e2e/AGENTS.md`. **Overlap gap:** The hold/release control is not verified. | Deployed Fulfillment, operator, real AAP, KubeVirt, Netris/cudn_evpn, routed pool, guest and test credentials. Existing cases do not prove overlap, and supplied records cannot substitute for real jobs. |
+| VMaaS sanity, E2E, QE: real resize and restart contract | FR1-01, FR2-01, FR3-01/03, FR4-01, FR6-03; IC-1, IC-4 | Add the resize-only status checks to `tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py`, reusing its staging and restart flow. Do not duplicate these checks in the mixed-direction regression. From the repository root, use the sanity command listed in `tests/e2e/vmaas/regression/resize/README.md`: `uv run pytest -n 0 tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py -k resize`. Requires a deployed VMaaS stack, public/private clients, image/types, runtime network/storage, AAP, KubeVirt and kubeconfig. | Real API/provider/VM execution and VMI assertions. No browser; no controlled overlap or deterministic provider failures. Keep restart-required versus actually running type assertions. |
+| UI/VMaaS, E2E, QE: live browser with public resize result | FR4-06; IC-2, IC-3 | Extend `osac-ui/apps/e2e-tests/src/vmaas/resize/resize.vm.spec.ts`. From `osac-ui/`: `pnpm --filter @osac/playwright exec playwright test --project=vmaas-resize`, whose project and dependencies are defined in `apps/playwright/playwright.config.ts:248–256`. Requires prepared credentials and flow resources per `apps/e2e-tests/README.md` and a deployed matching stack. | Live browser, authentication, UI proxy, real API and VMaaS provider. The new browser checks compare the resize kind and applied outcome, not the time display. No claim of live overlap or controlled retry coverage. |
+| VMaaS, E2E, QE: External IP outcomes and deployed resize plus attach | FR2-04/05 (success), FR3-08 (completed detach), FR3-09; IC-1, IC-2, IC-5 | Extend `tests/e2e/networking/vmaas/test_vmaas_networking.py` cases 10–12 for the new List/Get outcomes. This suite owns `TC-FR3-09`. Reuse its networking setup and the shared InstanceType fixture and resize helper named in the case. From OSAC root run the whole ordered suite: `uv run pytest -n 0 -x tests/e2e/networking/vmaas/test_vmaas_networking.py` per `tests/e2e/AGENTS.md`. Follow the `TC-FR3-09` fallback if the overlap is too brief. | Deployed Fulfillment, operator, real AAP, KubeVirt, Netris/cudn_evpn, routed pool, guest and test credentials. Existing cases and the fallback do not verify simultaneous reporting on a deployed VM. |
 
 Case references omit the common `TC-` prefix. Ranges refer to the listed IDs, not additional cases.
 
@@ -625,13 +641,13 @@ Case references omit the common `TC-` prefix. Ranges refer to the listed IDs, no
 - Local VM list timing checks use a controlled clock and verify elapsed values, not display formatting. Trigger the next completed public read separately from the clock advance. Check reconnect independently of periodic refresh, without requiring a particular refresh interval. The list must not need a Get per VM to compute time.
 - To test delayed feedback and overlap, hold or release a specific source report after the first expected snapshot. Assert exact source times and record identity after each accepted report. Replay duplicates and reverse order while holding periodic refresh out of the measurement. These are deterministic source/assertion checks, not production latency guarantees.
 - Existing `compute-storage` coverage polls public Get once per second and bounds each held transition by 60 seconds. Allow up to five minutes for retry launch to include unchanged engine backoff. Extend the same test gates for source times; do not wait for an uncontrolled intermediate state to appear.
-- The deployed overlap case must define hold/release points and time bounds in its fixture. A fast job can otherwise finish between reads. Do not report the case as execution-ready until those controls are verified.
+- Use time limits when observing the two deployed jobs and reading their outcomes. If the overlap is too brief to catch reliably, use the `TC-FR3-09` fallback. Hold/release is optional.
 
 ## Gaps
 
 ### Requirement Coverage Gaps
 
-- **FR-3 / FR-6:** TC-FR3-09 names resize plus manual External IP attach. Its deployed hold/release setup remains open. Controlled cases verify independent reporting and timers, not real overlap.
+- **FR-3 / FR-6:** Repeatable deployed overlap is not yet verified. The `TC-FR3-09` fallback checks IDs and outcomes for real jobs. `TC-FR3-04` checks that both operations can be reported as applying and that finishing one leaves the other’s timer unchanged.
 - **FR-2 / FR-6:** Saving the confirmed AAP phase, source times, and detach completion is new work. The current `Running` entry and deletion timestamp do not supply those facts.
 - **Separate QE follow-up:** A real VM provisioning retry and final failure across the deployed stack belongs to the existing [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812) boundary. This design adds controlled compute feedback checks, not a new real-provider failure fixture.
 
@@ -643,16 +659,16 @@ All five interface changes have planned cases. No existing installer phase prove
 
 | Metric | Count |
 |---|---:|
-| Total planned cases | 88 |
-| Critical | 61 |
+| Total planned cases | 89 |
+| Critical | 62 |
 | High | 16 |
 | Medium | 11 |
 | Low | 0 |
-| Automated | 88 |
+| Automated | 89 |
 | Manual | 0 |
 | Requirements with planned cases | 6 / 6 |
 | Interface changes with planned cases | 5 / 5 |
 | Active test case IDs | 30 |
 | Executed feature cases | 0 |
 
-Planned reference coverage is complete. Execution readiness is partial until the new cases and fixtures exist and the open decisions are resolved. Existing merged tests are not treated as runs of these planned cases.
+Planned reference coverage is complete. Execution readiness is partial until the new cases and fixtures exist. Existing merged tests are not treated as runs of these planned cases.

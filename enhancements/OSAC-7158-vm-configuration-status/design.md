@@ -22,7 +22,7 @@ Today, ComputeInstance reports VM state and its external IP address. When known,
 
 ### Definitions
 
-- **Operation:** Configuration work Fulfillment accepts for a VM.
+- **Operation:** Configuration work that Fulfillment records for a VM when it accepts a request, even if the work hasn’t started.
 - **Kind:** The group of work: initial configuration, resize, or changes to an External IP binding.
 - **ID:** Identifies one accepted request, not a provider job or resource. Retries keep the same ID.
 
@@ -315,7 +315,9 @@ Omit invalid, missing, or pre-request times. Always set a finished result’s tr
 ### Gotchas
 
 - `Running` can mean reserved or queued; `PENDING`, `DELETING`, `attached=false`, and absence do not prove execution or completion. STOPPED is not a configuration failure. VM deletion preserves teardown and does not assert an apply result.
-- Detach: save confirmation and source time before removing the cleanup finalizer. For tracked work, keep the feedback finalizer until Fulfillment saves completion or confirms it is already saved; on `Aborted`, re-read and retry. If the first Delete archives the locked attachment before its controller saves a finalizer, store `COMPLETED / ExternalIPDetached` with Fulfillment’s confirmation time in that transaction. No hub report is expected. Failed cleanup keeps retrying as before.
+- Detach: save confirmed cleanup and its source time on the hub before removing the cleanup finalizer. When Fulfillment accepts a detach completion, it saves the operation ID, source sequence, and completion time on the old attachment in the same transaction that applies the VM retention rule. This confirmation is private and stays with the attachment until it is archived, even if the VM does not keep the result.
+- Keep the feedback finalizer until the save is confirmed. If the reply is lost, the feedback controller reads the old attachment through private `ExternalIPAttachments.Get`. A confirmation matching the detach ID and source sequence lets it remove the feedback finalizer without updating the VM, restoring an older result, or rerunning cleanup. Without a match, keep the finalizer and retry with the fresh `metadata.version`. An `Aborted` update saves neither the private confirmation nor the VM result.
+- If the first Delete archives the locked attachment before its controller saves a finalizer, store `COMPLETED / ExternalIPDetached` with Fulfillment’s confirmation time in that transaction. No hub report is expected. Failed cleanup keeps retrying as before.
 - Only one compute operation can be current for `provision`. A distinct equal-resource InstanceType gets a new ID and can complete without a job if the target is confirmed satisfied. Use the new confirmation time.
 - A completed resize means the requested configuration is applied, not that the running VM already uses the new resources. The existing VM-level `RestartRequired` condition in `status.conditions` says whether a restart is needed. Other VM changes can set it too. Clearing it does not change the resize result or its completion time.
 - For compute, a new power-triggered `provision` attempt that can apply the same retained failed target reopens that ID and keeps `requested_at`, clearing old timing and retry association. A power-only request adds no operation. A power field or hash change alone does not prove a new attempt. Completed and superseded operations never reopen. [User]
@@ -324,9 +326,9 @@ Omit invalid, missing, or pre-request times. Always set a finished result’s tr
 
 - **Unit:** Safe state mapping, timestamps, missing evidence, API/CLI fields, and retry display.
 - **Integration:** Envtest for durable observations and recovery; Fulfillment/PostgreSQL for acceptance, locks, retention, tenant visibility, and read-only status. `compute-storage` covers public feedback with controlled AAP replies. The AAP contract test uses real AAP and a fixture playbook, not real VM work.
-- **E2E:** Extend resize and browser flows for List/Get and running type, and Netris VMaaS for manual and automatic External IP outcomes and resize plus attach. Controlled records do not prove deployed overlap.
+- **E2E:** Extend resize and browser flows for List/Get and running type, and Netris VMaaS for manual and automatic External IP outcomes and resize plus attach. `TC-FR3-09` tries to observe both real jobs applying. If the window is too brief, verify each operation’s ID and outcome on the deployed VM. `TC-FR3-04` checks simultaneous `IN_PROGRESS` and independent completion with controlled reports. Repeatable deployed overlap is not yet verified.
 
-The companion `testplan.md` has 88 planned cases. None has run.
+The companion `testplan.md` has 89 planned cases. None has run.
 
 ## Alternatives
 
@@ -342,8 +344,6 @@ The companion `testplan.md` has 88 planned cases. None has run.
 
 ## Open questions
 
-How will VMaaS maintainers and QE hold and release real resize and manual attach on one ready VM for `TC-FR3-09`? The unverified fixture must show distinct IDs and applying starts, then one completion without changing the other’s timer.
-
 ---
 
 ## Provenance
@@ -353,4 +353,4 @@ Final: revise @ design 0.17.0 - 88d2544, workspace main @ 44256c6e7
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"44256c6e7","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"44256c6e7","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
