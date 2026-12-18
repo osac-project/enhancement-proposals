@@ -172,7 +172,7 @@ status.powerActionObservation (optional, operator-owned)
 
 `before` records the VM and, for Restart, the predecessor VMI. Use the existing hub spec fingerprint. No new hash, RPC, or database table.
 
-**Record a new power action.** Under the row lock, compare the stored spec with the validated Update. A change to `Always` records Start. A change to `Halted` records Stop. Both rules apply to an unset prior strategy. Templates must honor an explicit strategy. A changed restart timestamp records Restart if it is newer than the processed marker or no marker exists. Compare timestamps at hub precision.
+**Record a new power action.** Under the row lock, compare the stored spec with the validated Update. A change to `Always` records Start. A change to `Halted` records Stop. Both rules apply to an unset prior strategy. Templates must honor an explicit strategy. A changed `spec.restart_requested_at` (`spec.restartRequestedAt` on the hub) records Restart if it is newer than the processed marker or no marker exists. Compare timestamps at hub precision.
 
 [OSAC #3141](https://github.com/osac-project/osac/pull/3141) rejects a new pending Restart when the stored or requested strategy is `Halted`. A Stop that clears a pending Restart records only Stop. Clearing a field does not request an action. Save the new spec, action ID, and `WAITING` report together. Do not record Create, rejections, no-ops, or replays.
 
@@ -236,8 +236,8 @@ None.
 ## Provenance
 
 Authored: draft @ design 0.17.0 - 88d2544, workspace osac-wt-OSAC-7682-design @ c980daf1f
-Final: revise @ design 0.17.0 - 88d2544, workspace osac-wt-OSAC-7682-design @ c980daf1f (78 behind origin/main)
+Final: respond @ design 0.17.0 - 88d2544, workspace osac-wt-OSAC-7682-design @ c980daf1f (78 behind origin/main)
 
-> Context changed between draft and revise.
+> Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"osac-wt-OSAC-7682-design","commits_behind_main":78,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"osac-wt-OSAC-7682-design","commits_behind_main":78,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
