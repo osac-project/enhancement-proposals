@@ -38,7 +38,8 @@ design, direct user decisions, and established OSAC UI patterns. [Codebase:
   [Design: §4.2] [PRD: FR-1, FR-2, NFR-1]
 - Edit initializes the stored value for a read-only type Review display and
   omits the declaration from the update object and generated update mask, so
-  unrelated edits preserve the immutable stored value. [Design: §4.2]
+  unrelated edits preserve the stored value. The declaration is read-only in
+  this UI; the API itself allows authorized changes. [Design: §4.2]
 - Type `ReviewStep`, `AdminBareMetalInstanceTypeDetailPage`, and the tenant
   `BareMetalInstanceTypeDescription` show Supported/Not supported; absence
   displays Not supported.
@@ -156,25 +157,29 @@ in `osac-ui/apps/e2e-tests/src/`.
   `DiskImageDetailPage.test.tsx`, `DiskImageField.test.tsx`)
 - BMI: Preferred default for list and catalog origins; all three payload
   enums and Review display; multi-blocker decode with malformed/unrelated
-  fallback; provider rejection via condition; detail true/false/absent and
-  legacy Unspecified. (`BareMetalInstanceCreateWizard.test.tsx`, `payload.test.ts`,
+  fallback; provider rejection via condition with no silent fallback to
+  disabled; detail true/false/absent and legacy Unspecified.
+  (`BareMetalInstanceCreateWizard.test.tsx`, `payload.test.ts`,
   `BareMetalDetails.test.tsx`, `OSACWizardFooter.test.tsx`, `error.test.ts`)
-- Deployed: extend the BMaaS browser journey for a Preferred create and a
-  Required declaration rejection; report it as blocked when the deployment
-  lacks the API baseline and backend behavior rather than substituting mocks.
+- Deployed: extend the BMaaS browser journey for a Preferred create, a
+  Required declaration rejection, and a provider rejection that verifies the
+  rejection stays visible in Conditions while the stored intention and
+  provider request do not silently fall back to disabled; report it as blocked
+  when the deployment lacks the API baseline and backend behavior rather than
+  substituting mocks.
   [PRD: Verification scope]
 
 ## Acceptance Criteria Mapping
 
 | AC | Description | Coverage |
 |----|-------------|----------|
-| AC-1 | Admins declare type support on create; edit/details show the immutable stored value. [PRD: FR-1] | Type wizard/detail tests |
+| AC-1 | Admins declare type support on create; edit/details show the stored value read-only in the UI. [PRD: FR-1] | Type wizard/detail tests |
 | AC-2 | Creators declare image compatibility on create; no image update UI. [PRD: FR-2] | Image form/detail/field tests |
 | AC-3 | BMI offers Preferred/Disabled/Required, defaulting to Preferred for every entry path. [PRD: FR-3] | Wizard/payload tests |
 | AC-4 | Every Required declaration blocker is shown completely and actionably before allocation. [PRD: FR-4] | Multi-blocker submission-error test |
 | AC-5 | Selected type/image declarations are visible without claiming verification. [PRD: FR-1, FR-2] | Selection/detail tests |
 | AC-6 | BMI details show intention and provider request without implying firmware state. [PRD: FR-6] | Details tests |
-| AC-7 | Provider rejection stays visible; no silent fallback to disabled. [PRD: FR-7] | Condition rendering and prerequisite-gated deployed journey |
+| AC-7 | Provider rejection stays visible; no silent fallback to disabled. [PRD: FR-7] | Provider-rejection case asserting rejection visibility in Conditions and no fallback to disabled (unit condition rendering plus the prerequisite-gated deployed journey) |
 | AC-8 | New submit errors use existing surfaces and preserve form state. [User] | Failure tests per form/wizard |
 
 ## Open Questions
@@ -189,8 +194,8 @@ in `osac-ui/apps/e2e-tests/src/`.
 ## Provenance
 
 Authored: plan @ ui-design 0.1.0 - 3bf4464, workspace feat/OSAC-8822 @ 2827047f3
-Final: revise @ ui-design 0.1.0 - 3bf4464, workspace feat/OSAC-9240 @ 375f9bf2f
+Final: respond @ ui-design 0.1.0 - 3bf4464, workspace feat/OSAC-9240 @ 375f9bf2f
 
-> Context changed between plan and revise.
+> Context changed between plan and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ui-design","workflow_version":"0.1.0","ai_workflows":"3bf4464","source_repo":"375f9bf2f","source_repo_branch":"feat/OSAC-9240","commits_behind_main":0,"commits_ahead_main":2,"main_ref":"main","phases":["plan","review-api","revise","review-api","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"ui-design","workflow_version":"0.1.0","ai_workflows":"3bf4464","source_repo":"375f9bf2f","source_repo_branch":"feat/OSAC-9240","commits_behind_main":0,"commits_ahead_main":2,"main_ref":"main","phases":["plan","review-api","revise","review-api","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
