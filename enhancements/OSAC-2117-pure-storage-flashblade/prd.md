@@ -14,7 +14,7 @@ Pure FlashBlade NFS support is being delivered in OSAC 0.6 for CLaaS and VMaaS. 
 
 - Pure FlashBlade NFS for CLaaS and VMaaS, including tenant onboarding, storage tier use and offboarding. Existing 0.6 capabilities remain part of the feature.
 - OSAC 0.7 replaces dynamic Realm pooling with a Cloud Provider Admin-managed Realm and credential assignment for each tenant/backend. [User]
-- Stretch goal: Refresh the CLaaS runtime token after an assignment update. This is not a 0.7 release gate. [OSAC-6222](https://redhat.atlassian.net/browse/OSAC-6222)
+- Stretch goal: Refresh the CLaaS runtime token after a SecretsService assignment update. This is not a 0.7 release gate; no issue tracks it yet. Related: [OSAC-6222](https://redhat.atlassian.net/browse/OSAC-6222) covers StorageBackend change triggers, not SecretsService updates. [User]
 - Administrator guidance for Realm assignment and network prerequisites. User guidance for finding and using Pure storage.
 
 ## Out of Scope
@@ -78,4 +78,4 @@ Final: revise @ prd 0.13.1 - aa334df, workspace main @ cb24d415c (56 behind orig
 
 > This document's phase history does not include an initial /draft — structure was not verified against the template from origin.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"aa334df","source_repo":"cb24d415c","source_repo_branch":"main","commits_behind_main":56,"commits_ahead_main":0,"main_ref":"main","phases":["revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":true} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"aa334df","source_repo":"cb24d415c","source_repo_branch":"main","commits_behind_main":56,"commits_ahead_main":0,"main_ref":"main","phases":["revise","revise","revise","revise","revise","revise","revise","revise","revise","manual-edit","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":true} -->
