@@ -23,7 +23,7 @@ Today, ComputeInstance reports VM state and its external IP address. When known,
 ### Definitions
 
 - **Operation:** Configuration work Fulfillment accepts for a VM.
-- **Kind:** What the operation does: initial configuration, resize, or External IP work.
+- **Kind:** The group of work: initial configuration, resize, or changes to an External IP binding.
 - **ID:** Identifies one accepted request, not a provider job or resource. Retries keep the same ID.
 
 ### Shared flow
@@ -74,12 +74,14 @@ See [PRD #466](https://github.com/osac-project/enhancement-proposals/pull/466) a
 | IC-1: ComputeInstance List/Get | gRPC and REST `/api/fulfillment/v1/compute_instances` return `status.configuration.operations`, ordered by `requested_at`, then ID. | Existing tenant VM read access; system writes status. |
 | IC-2: VM list | List separates lifecycle from active work and applied or failed results. List returns `in_progress_since` only when the current attempt is applying and its start time is known. The UI could use that timestamp to calculate elapsed time, including after reconnect. Finished results show transition date and time. | Existing List access. |
 | IC-3: VM Details | Get returns the same operation list as List and includes `last_provisioning_failure` when present. If an operation has `represents_provisioning_retry=true`, that failure describes an earlier attempt of the same operation. No extra API call is needed. The UI design owns layout, labels, indicators, time format, refresh, and whether Details has a timer. | Existing Get access. |
-| IC-4: CLI | `CONFIGURATION` lists kind and state in API order; distinguish current and finished. `describe` includes ID, kind, state, safe message, and RFC 3339 UTC times. JSON/YAML keep all fields. No new command or live CLI clock. | Existing VM access. |
-| IC-5: Hub status and private Update | Save operation ID, task, attempt, confirmed phase, times, and sequence on the owning hub resource. Send through the existing `ComputeInstances.Update`, `ExternalIPs.Update`, or `ExternalIPAttachments.Update` mask. | Owning controllers only; no public source bindings. |
+| IC-4: CLI | `CONFIGURATION` lists each operation and its state in API order. Distinguish attach from detach and current work from finished results. `describe` adds the ID, target, safe message, and RFC 3339 UTC times. JSON/YAML keep all fields. No new command or live CLI clock. | Existing VM access. |
+| IC-5: Hub status and private Update | Save operation ID, task, attempt, confirmed phase, times, retry count, and sequence on the owning hub resource. Send through the existing `ComputeInstances.Update`, `ExternalIPs.Update`, or `ExternalIPAttachments.Update` mask. | Owning controllers only; no public source bindings. |
 
 Public Create ignores supplied status. Successful dry-run Create returns the validated VM without an operation entry or accepted operation ID, saves nothing, reserves no IP, and starts no work. Public Update rejects explicit masks for `status` or any descendant with `InvalidArgument`; maskless or writable-field updates preserve status.
 
-To follow a specific attach request, use the attachment ID returned by `ExternalIPAttachments.Create` to read that attachment’s status. VM List/Get shows attach and detach operations separately when they overlap, but does not link the attachment ID to a VM operation ID. The Create response stays unchanged.
+VM List/Get reports attach and detach progress in `status.configuration.operations`. No separate attachment lookup is needed. `ExternalIPAttachments.Create` still returns the attachment, not the VM operation ID.
+
+A VM can have only one attachment that isn’t being deleted. Once Fulfillment marks the old attachment for deletion, it can accept an attach for a different, available IP on the ready VM while cleanup is pending. VM List/Get shows both operations separately without implying that both addresses are usable. Reattaching the same IP requires the old attachment record to be gone.
 
 ```protobuf
 // Private source for ComputeInstanceStatus; generate into the public API.
@@ -99,13 +101,24 @@ message ComputeInstanceConfigurationOperation {
   google.protobuf.Timestamp state_transition_time = 7;
   google.protobuf.Timestamp in_progress_since = 8;
   bool represents_provisioning_retry = 9;
+  optional uint32 retry_count = 10;
+  InstanceTypeLocalReference target_instance_type = 11;
+  ExternalIPLocalReference target_external_ip = 12;
+  optional string target_external_ip_address = 13;
+  ExternalIPConfigurationAction external_ip_action = 14;
 }
 
 enum ComputeInstanceConfigurationOperationKind {
   COMPUTE_INSTANCE_CONFIGURATION_OPERATION_KIND_UNSPECIFIED = 0;
   COMPUTE_INSTANCE_CONFIGURATION_OPERATION_KIND_INITIAL_CONFIGURATION = 1;
   COMPUTE_INSTANCE_CONFIGURATION_OPERATION_KIND_RESIZE = 2;
-  COMPUTE_INSTANCE_CONFIGURATION_OPERATION_KIND_EXTERNAL_IP_ATTACHMENT = 3;
+  COMPUTE_INSTANCE_CONFIGURATION_OPERATION_KIND_EXTERNAL_IP_BIND = 3;
+}
+
+enum ExternalIPConfigurationAction {
+  EXTERNAL_IP_CONFIGURATION_ACTION_UNSPECIFIED = 0;
+  EXTERNAL_IP_CONFIGURATION_ACTION_ATTACH = 1;
+  EXTERNAL_IP_CONFIGURATION_ACTION_DETACH = 2;
 }
 
 enum ComputeInstanceConfigurationOperationState {
@@ -116,6 +129,66 @@ enum ComputeInstanceConfigurationOperationState {
   COMPUTE_INSTANCE_CONFIGURATION_OPERATION_STATE_FAILED = 4;
   COMPUTE_INSTANCE_CONFIGURATION_OPERATION_STATE_COMPLETED = 5;
 }
+```
+
+**External IP actions.** Fulfillment saves `ATTACH` when it accepts a manual attach or VM Create with automatic External IP setup. Automatic setup keeps `ATTACH` from allocation through attachment. The first accepted attachment Delete saves `DETACH`. The action stays with its operation through retries and completion. Compute operations have no External IP action. Both actions use `EXTERNAL_IP_BIND`, so a detach replaces the retained attach result for that VM rather than keeping both.
+
+**Operation target.** On acceptance, Fulfillment copies the resolved InstanceType ID and name into compute operations. For manual attach or detach, it copies the External IP ID and address from the validated attachment record. Automatic setup starts with the ID of its pending External IP. Fulfillment adds the address when it confirms allocation. If setup resumes after its old result was replaced, Fulfillment copies the target from the same private IP record when it creates the attachment. Keep each operation’s own target in its finished result. `status.instance_type` and `status.external_ip_address` keep reporting what is running and attached.
+
+**Retry count.** `retry_count` starts at `0` for a new operation and counts only retries confirmed to have started. A step’s first run, a scheduled retry, and a queued retry do not count. Automatic External IP setup counts retries from both allocation and attachment. A finished result keeps its count. Omit the field if the count cannot be confirmed.
+
+**List/Get examples.** These are JSON excerpts of `status.configuration.operations`.
+
+A completed resize has a finish time but no applying timer:
+
+```json
+[
+  {
+    "id": "op-40",
+    "kind": "COMPUTE_INSTANCE_CONFIGURATION_OPERATION_KIND_RESIZE",
+    "state": "COMPUTE_INSTANCE_CONFIGURATION_OPERATION_STATE_COMPLETED",
+    "reason": "Applied",
+    "message": "The requested configuration is applied.",
+    "requested_at": "2026-12-18T09:55:00Z",
+    "state_transition_time": "2026-12-18T09:58:00Z",
+    "retry_count": 0,
+    "target_instance_type": {"id": "type-8-32", "name": "standard-8-32"}
+  }
+]
+```
+
+An old IP is detaching while an attach for a different IP is waiting. Each operation has its own target. Only the applying operation has a timer:
+
+```json
+[
+  {
+    "id": "op-41",
+    "kind": "COMPUTE_INSTANCE_CONFIGURATION_OPERATION_KIND_EXTERNAL_IP_BIND",
+    "state": "COMPUTE_INSTANCE_CONFIGURATION_OPERATION_STATE_IN_PROGRESS",
+    "reason": "Applying",
+    "message": "Applying the requested configuration.",
+    "requested_at": "2026-12-18T10:00:00Z",
+    "state_transition_time": "2026-12-18T10:00:10Z",
+    "in_progress_since": "2026-12-18T10:00:10Z",
+    "retry_count": 0,
+    "target_external_ip": {"id": "ip-41"},
+    "target_external_ip_address": "192.0.2.10",
+    "external_ip_action": "EXTERNAL_IP_CONFIGURATION_ACTION_DETACH"
+  },
+  {
+    "id": "op-42",
+    "kind": "COMPUTE_INSTANCE_CONFIGURATION_OPERATION_KIND_EXTERNAL_IP_BIND",
+    "state": "COMPUTE_INSTANCE_CONFIGURATION_OPERATION_STATE_WAITING",
+    "reason": "RequestAccepted",
+    "message": "Configuration change is waiting to start.",
+    "requested_at": "2026-12-18T10:00:20Z",
+    "state_transition_time": "2026-12-18T10:00:20Z",
+    "retry_count": 0,
+    "target_external_ip": {"id": "ip-42"},
+    "target_external_ip_address": "192.0.2.20",
+    "external_ip_action": "EXTERNAL_IP_CONFIGURATION_ACTION_ATTACH"
+  }
+]
 ```
 
 **Retry display.** `represents_provisioning_retry` is true only on the current compute operation that owns an active `Provisioned=False` retry (`RetryScheduled` or `RetryRunning`). Only that link associates any `last_provisioning_failure`; failure details alone prove neither retry nor association. The CLI reads `Provisioned` from `status.conditions` and the operation from `status.configuration.operations`. If the displayed operation represents the same retry, the CLI hides the duplicate provisioning label. For a queued retry, the operation summary must say the retry is queued before the CLI hides that label.
@@ -145,13 +218,25 @@ Last Provisioning Failure Reason:  TIMED_OUT
 Last Provisioning Failure Message: The provisioning attempt timed out.
 ```
 
+The CLI uses `external_ip_action` to distinguish `External IP attach: waiting` from `External IP detach: waiting`. `describe` shows the target on a separate line from the safe message. For an External IP without an allocated address, show its resource ID and omit the address line. Selected lines from two examples:
+
+```text
+Configuration:        Resize: applying
+Target instance type: standard-8-32
+Message:              Applying the requested configuration.
+
+Configuration:        External IP attach: failed
+Target address:       192.0.2.20
+Message:              The External IP could not be attached because the VM failed.
+```
+
 ## Observability
 
 No new metrics, alerts, or Kubernetes events. Authorized support staff can match VM ID, operation ID, safe reason, and attempt to existing hub diagnostics. Check feedback health if status stays unavailable.
 
 ## Security
 
-Keep tenant and project authorization, hub namespaces, and tenant and owner-reference annotations. Operation IDs grant no access. Map controller reasons to fixed, safe text. Never expose provider job IDs, links, logs, raw errors, network identifiers, or secrets. Add no hub or AAP access.
+Keep tenant and project authorization, hub namespaces, and tenant and owner-reference annotations. VM readers can see the validated targets of that VM’s operations, including an address before attach or in a retained result after detach. This grants no access to the target resources. Map controller reasons to fixed, safe text. Never expose provider job IDs, links, logs, raw errors, provider network identifiers, or secrets. Add no hub or AAP access.
 
 ## Scale
 
@@ -184,7 +269,7 @@ Install matching Fulfillment, operator, and CRDs that preserve the new fields. G
   | Automatic External IP allocation | Hub `ExternalIP` | Read the VM owner from the stored system-owned IP record. |
   | External IP attach or detach | Hub `ExternalIPAttachment` | Read the VM target from the stored attachment record. |
 
-  Fulfillment uses those stored records, not labels supplied by the caller.
+  Fulfillment uses those stored records, not labels supplied by the caller. Each task source saves its running retry count for the matching operation ID and counts a confirmed retry attempt only once. Fulfillment writes the count from the report rather than adding one per report. For automatic setup, Fulfillment saves the allocation count on the private IP record at allocation success. After handoff, it adds that saved count to the attachment count. This keeps the allocation count even if a newer result replaces a setup failure on the VM.
 
   **Save the report.** The feedback controller reads the corresponding record through Fulfillment’s private API. It sends the report with `lock=true` and the `metadata.version` from that read. If the record changed since the read, Fulfillment saves nothing and returns `Aborted`. The feedback controller reads it again and retries. [Codebase: `fulfillment-service/internal/servers/generic_server.go:960–974`]
 - **Retention:** Final results clear the timer and retry marker. Compare finished results of the same kind under the VM row lock. Keep the result with the later `state_transition_time`. If those times match, use the later `requested_at`. Use ID order only as the final tie-breaker. If both timestamps match, compare the IDs as text and keep the result whose ID sorts last. Leave independent entries and unrelated VM fields unchanged. Readers can miss replaced results.
@@ -231,7 +316,8 @@ Omit invalid, missing, or pre-request times. Always set a finished result’s tr
 
 - `Running` can mean reserved or queued; `PENDING`, `DELETING`, `attached=false`, and absence do not prove execution or completion. STOPPED is not a configuration failure. VM deletion preserves teardown and does not assert an apply result.
 - Detach: save confirmation and source time before removing the cleanup finalizer. For tracked work, keep the feedback finalizer until Fulfillment saves completion or confirms it is already saved; on `Aborted`, re-read and retry. If the first Delete archives the locked attachment before its controller saves a finalizer, store `COMPLETED / ExternalIPDetached` with Fulfillment’s confirmation time in that transaction. No hub report is expected. Failed cleanup keeps retrying as before.
-- Only one compute operation can be current for `provision`. A distinct equal-resource InstanceType gets a new ID and can complete without a job if the target is confirmed satisfied. Use the new confirmation time. Applied resize need not mean the new type is running before restart.
+- Only one compute operation can be current for `provision`. A distinct equal-resource InstanceType gets a new ID and can complete without a job if the target is confirmed satisfied. Use the new confirmation time.
+- A completed resize means the requested configuration is applied, not that the running VM already uses the new resources. The existing VM-level `RestartRequired` condition in `status.conditions` says whether a restart is needed. Other VM changes can set it too. Clearing it does not change the resize result or its completion time.
 - For compute, a new power-triggered `provision` attempt that can apply the same retained failed target reopens that ID and keeps `requested_at`, clearing old timing and retry association. A power-only request adds no operation. A power field or hash change alone does not prove a new attempt. Completed and superseded operations never reopen. [User]
 
 ## Validation Strategy
@@ -267,4 +353,4 @@ Final: revise @ design 0.17.0 - 88d2544, workspace main @ 44256c6e7
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"44256c6e7","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"44256c6e7","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","manual-edit","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->

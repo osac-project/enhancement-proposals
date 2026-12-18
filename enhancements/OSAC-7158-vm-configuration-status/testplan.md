@@ -106,18 +106,18 @@ Case tables list one row per tier and owner. Interface changes, priority, and au
 
 | Evidence | Expected |
 |---|---|
-| Initial VM creation accepted | `INITIAL_CONFIGURATION`, `WAITING / RequestAccepted`, with its own ID and request time. |
+| Initial VM creation accepted | `INITIAL_CONFIGURATION`, `WAITING / RequestAccepted`, with its own ID, request time, and `retry_count=0`. |
 | Storage gate before launch | `WAITING / StorageNotReady` and `Waiting for tenant storage to be ready.` No launch or timer. |
 | Initial compute network gate before launch | `WAITING / NetworkNotReady` and `Waiting for the VM network to be ready.` No timer. |
 | AAP reports pending | `WAITING / ProviderQueued` and `Waiting for the configuration job to start.` No timer. When AAP queues the first attempt after `WAITING / RequestAccepted`, the reason changes to `ProviderQueued` and `state_transition_time` stays at the acceptance time. |
-| AAP reports running and a valid start | `IN_PROGRESS / Applying` and `in_progress_since` equals the provider start. |
-| Matching provision attempt fails and engine schedules retry | `RETRYING / RetryScheduled`, no timer, one retry summary. Also `Provisioned=False / RetryScheduled` and retained `last_provisioning_failure` with `Provisioning failed.`, failed attempt 1 and original `observed_at`. No field is merged or dropped. |
-| Matching retry attempt runs | Same operation ID, `IN_PROGRESS / Applying`, start from attempt 2. `Provisioned=False / RetryRunning` and the same failure object from attempt 1. One Applying summary, not a second provisioning status. |
-| Client receives a `RETRYING` compute entry with no active provisioning retry reason (presentation fixture) | Safe configuration retry text; marker false and no invented provisioning retry reason. |
+| AAP reports running and a valid start | `IN_PROGRESS / Applying` and `in_progress_since` equals the provider start. The first run leaves `retry_count=0`. |
+| Matching provision attempt fails and engine schedules retry | `RETRYING / RetryScheduled`, no timer, one retry summary, and `retry_count=0`. Also `Provisioned=False / RetryScheduled` and retained `last_provisioning_failure` with `Provisioning failed.`, failed attempt 1 and original `observed_at`. No field is merged or dropped. |
+| Matching retry attempt runs | Same operation ID, `IN_PROGRESS / Applying`, start from attempt 2, and `retry_count=1`. Repeated polls and replayed reports for attempt 2 leave the count at `1`. `Provisioned=False / RetryRunning` and the same failure object from attempt 1. One Applying summary, not a second provisioning status. |
+| Client receives a `RETRYING` compute entry with no active provisioning retry reason or confirmed count (presentation fixture) | Safe configuration retry text; marker false. No invented provisioning retry reason or retry count. |
 | Engine records non-retryable failure | The same ID stays in `operations` as `FAILED / ApplyFailed` with safe text, no applying start time, and no active retry marker. Retained failure detail does not imply a retry. |
 | Matching compute target is applied | The same ID stays in `operations` as `COMPLETED / Applied`, with its outcome time and no applying start time. The existing rule clears the retry label and failure. No change to VM running type or readiness solely from this report. |
 
-Extend `compute-storage` to check List/Get after a retry that recovers and after a non-retryable failure. Retain its assertions that the original failed-attempt time and VM lifecycle transition time remain unchanged through retry, and that success clears the failure before infrastructure readiness. Queued retry has `WAITING` and no timer even if the legacy condition says `RetryRunning`. The recorder supplies both outcomes; this is not a real provider failure test. Inspect the raw AAP launch JSON captured by `compute-storage` for the first provision attempt and its retry. Verify the existing job inputs are preserved and none of the new operation tracking fields is present.
+Extend `compute-storage` to check List/Get after a retry that recovers and after a non-retryable failure. Retain its assertions that the original failed-attempt time and VM lifecycle transition time remain unchanged through retry, and that success clears the failure before infrastructure readiness. Queued retry has `WAITING` and no timer even if the legacy condition says `RetryRunning`. The count stays `0` until the retry starts and stays `1` when that retry completes. The recorder supplies both outcomes; this is not a real provider failure test. Inspect the raw AAP launch JSON captured by `compute-storage` for the first provision attempt and its retry. Verify the existing job inputs are preserved and none of the new operation tracking fields is present.
 
 #### TC-FR2-02: Missing evidence does not invent status or hide known entries (parameterized)
 
@@ -150,7 +150,7 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 **Steps:** Drive `{evidence}` through the attachment controller and its feedback path. Read List/Get for the VM.
 
-**Expected:** The same `EXTERNAL_IP_ATTACHMENT` ID advances using only its matching source. The marker `represents_provisioning_retry` is false; independent compute entries and OSAC-6008 fields do not change.
+**Expected:** The same `EXTERNAL_IP_BIND` ID advances using only its matching source. Its `external_ip_action` stays `ATTACH`. The marker `represents_provisioning_retry` is false; independent compute entries and OSAC-6008 fields do not change.
 
 | Evidence | Expected |
 |---|---|
@@ -172,15 +172,15 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 **Coverage split:** QE checks successful automatic setup on the deployed stack. Operator Envtest covers allocation and attachment reports. Fulfillment component integration checks the stored results, including endpoint failure and recovery, with controlled compute and networking observations.
 
-**Preconditions:** Create a VM requesting automatic external access with room in the pool. Read the two accepted entries and save both IDs and request times. Drive allocation and compute status independently.
+**Preconditions:** Create a VM requesting automatic external access with room in the pool. Read the two accepted entries and save both IDs and request times. Verify the setup entry has the pending External IP’s ID but no target address. Drive allocation and compute status independently. Confirm that the target address appears only after allocation succeeds.
 
-**Steps:** Confirm that the matching allocation attempt supplies the External IP phase and timer. Deliver `{outcome}`. Where an attachment is created, replay a delayed allocation observation after the attach starts. Read List/Get after each step. For endpoint recovery, hold automatic attachment creation before marking the VM ready. Attach and detach a separate manual IP to replace the old failure with a newer result. Release automatic attachment creation after the manual attachment is gone.
+**Steps:** Confirm that the matching allocation attempt supplies the External IP phase and timer. Deliver `{outcome}`. Where an attachment is created, replay a delayed allocation observation after the attach starts. Read List/Get after each step. Check that the setup operation uses `EXTERNAL_IP_BIND` with action `ATTACH` whenever it appears, including before allocation and after handoff. For endpoint recovery, make allocation succeed on its first retry. Hold automatic attachment creation before marking the VM ready. Attach and detach a separate manual IP to replace the old failure with a newer result. Release automatic attachment creation after the manual attachment is gone.
 
 | Outcome | Expected |
 |---|---|
-| Allocation and attachment succeed | Allocation success clears its timer and leaves the same External IP entry waiting for the endpoint or attachment. Attachment uses that ID with a new start time, then completes it. Replay does not restore allocation state or time. No third entry appears. |
+| Allocation and attachment succeed | Allocation success clears its timer and leaves the same External IP entry waiting for the endpoint or attachment. Attachment uses that ID with a new start time, then completes it. Both steps succeed on their first run, so `retry_count` stays `0`. Replay does not restore allocation state or time. No third entry appears. |
 | Allocation fails for good after Create succeeds | The External IP entry is `FAILED / ExternalIPAllocationFailed` with its original source time and no applying timer. No attachment was created. The compute entry can still complete under its own ID. |
-| IP is allocated; VM fails before attachment and later recovers | Before failure, setup is `WAITING / EndpointNotReady` without a timer. On failure it becomes `FAILED / ExternalIPEndpointFailed` with the first saved confirmation time, the fixed safe message, and no timer. The IP stays allocated without an automatic attachment. VM recovery alone does not reopen setup. When Fulfillment creates the automatic attachment after replacement, setup returns to `WAITING / RequestAccepted` with the original ID and `requested_at`, a new transition time, and no timer. The newer finished result stays intact. A confirmed attach start sets a new timer. Late allocation reports do not restore the old failure or timer. Attachment readiness completes setup under that ID. IP status writes do not change the compute operation. |
+| IP is allocated; VM fails before attachment and later recovers | Before failure, setup is `WAITING / EndpointNotReady` without a timer. On failure it becomes `FAILED / ExternalIPEndpointFailed` with the first saved confirmation time, the fixed safe message, and no timer. The IP stays allocated without an automatic attachment. VM recovery alone does not reopen setup. When Fulfillment creates the automatic attachment after replacement, setup returns to `WAITING / RequestAccepted` with the original ID, `requested_at`, and External IP target, a new transition time, and no timer. The newer finished result stays intact. `retry_count=1` survives the failure and handoff. The first attach run and a queued attach retry leave it at `1`. A confirmed attach retry start sets a new timer and raises it to `2`. Late allocation reports do not restore the old failure, timer, or count. Attachment readiness completes setup under that ID with the count at `2`. IP status writes do not change the compute operation. |
 
 ### FR-3: Show each current operation and retained results
 
@@ -234,7 +234,7 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 **Preconditions:** Two distinct canonical InstanceTypes resolve to the same resources. One is already applied.
 
-**Fulfillment component integration:** Select the second type using Update. Verify that Fulfillment saves the desired type and allocates a different `RESIZE` ID. Supply confirmation that the target is satisfied without a new job. Get returns `COMPLETED` for that ID with a time at or after its own request.
+**Fulfillment component integration:** Select the second type using Update. Verify that Fulfillment saves the desired type and allocates a different `RESIZE` ID with the second type’s ID and name as its target. Supply confirmation that the target is satisfied without a new job. Get returns `COMPLETED` for that ID with the same target and a time at or after its own request.
 
 **Operator Envtest:** With a successful provision job already recorded, update the hub VM with the second type and its new operation ID. Run reconciliation with a test AAP endpoint that records launch requests. Verify that the desired configuration hash and launch count stay unchanged.
 
@@ -309,7 +309,7 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 **Steps:** Delete the manual attachment at `{attach_stage}`. Repeat Delete. If the attachment is not archived immediately, read the VM before cleanup, then deliver the controller's verified completion and replay any old attach feedback.
 
-**Expected:** The first accepted Delete creates one new `EXTERNAL_IP_ATTACHMENT` ID; the repeat does not replace it. `DELETING`, a cleared parent `attached` flag, and missing address information do not prove completion. When the controller reports completion, its feedback updates the detach entry in place with its source time even if feedback is delayed. The compute entry is untouched.
+**Expected:** The first accepted Delete creates one new `EXTERNAL_IP_BIND` ID with action `DETACH`, even before cleanup starts. The repeat does not replace it. `DELETING`, a cleared parent `attached` flag, and missing address information do not prove completion. When the controller reports completion, its feedback updates the entry in place with its source time and keeps `DETACH` even if feedback is delayed. The compute entry is untouched.
 
 | Attach stage | Additional assertion |
 |---|---|
@@ -342,7 +342,7 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 **Steps:** Deliver `{reports}` and read the VM after each report. Where the row does not specify a delivery order, deliver B before A.
 
-**Expected:** After the first report, the other operation stays current with the same ID, state, and applying start time. After both reports, List/Get shows exactly one finished External IP result, with its original ID and source time.
+**Expected:** Before feedback, each entry shows its own External IP ID and address. After the first report, the other operation stays current with the same ID, target, state, and applying start time. After both reports, List/Get shows exactly one finished External IP result, with its original ID, target, and source time.
 
 | Reports delivered | Expected result |
 |---|---|
@@ -378,16 +378,16 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 | IC-4 | Component integration | [DEV] Fulfillment | high | automated |
 | IC-4 | Unit | [DEV] Fulfillment | high | automated |
 
-**Preconditions:** Supply three public snapshots, each with current entries and finished results in `operations`. In one, a recognized compute entry represents the provisioning retry. In another, an External IP entry is retrying but no current entry represents the compute retry. In the third, a resize is `WAITING / ProviderQueued` and represents the active `Provisioned` retry (`represents_provisioning_retry=true`). Include safe failure, timestamp, and interface values.
+**Preconditions:** Supply three public snapshots, each with current entries and finished results in `operations`. In one, a recognized compute entry represents the provisioning retry. In another, an External IP entry is retrying but no current entry represents the compute retry. In the third, a resize is `WAITING / ProviderQueued` and represents the active `Provisioned` retry (`represents_provisioning_retry=true`). Include safe failure, timestamp, and interface values. Include a resize target, an allocated External IP target, and an automatic setup target with only the IP resource ID across the snapshots. Include waiting `ATTACH` and `DETACH` actions across the snapshots.
 
-**Steps:** Render each snapshot through `{format}`. Check the known operation order and separate lifecycle output.
+**Steps:** Render each snapshot through `{format}`. Check the known operation order and separate lifecycle output. Verify that the table and describe distinguish waiting attach from waiting detach, and that JSON and YAML preserve both action values.
 
 | Format | Expected |
 |---|---|
 | get table | `CONFIGURATION` includes each listed kind and state in API order and distinguishes finished results from current work. Match hides only the redundant provisioning retry label. Non-match keeps `PROVISIONING: Retrying`; `LAST FAILURE` still retains its safe value. The queued resize shows `Resize: retry queued` once and keeps the safe failure detail. |
-| describe | Each current or finished operation has its own ID, status, safe message, and any available RFC 3339 times. Existing retry/failure rows follow the same match rule. The queued resize shows `Resize: retry queued` once and keeps the safe failure detail. |
-| get JSON | The full `configuration.operations` list, `Provisioned` condition, `last_provisioning_failure`, `interfaces`, and other existing fields decode to their original values. No private observation or raw provider diagnostic. |
-| get YAML | The same independent fields and all known timestamps survive YAML decoding. |
+| describe | Each current or finished operation has its own ID, status, safe message, and any available RFC 3339 times. Show the target InstanceType name or address separately from the message. When allocation has not supplied an address, show the External IP ID without an address line. Existing retry/failure rows follow the same match rule. The queued resize shows `Resize: retry queued` once and keeps the safe failure detail. |
+| get JSON | The full `configuration.operations` list, `Provisioned` condition, `last_provisioning_failure`, `interfaces`, and other existing fields decode to their original values. Target fields stay separate from the message. No private observation or raw provider diagnostic. |
+| get YAML | The same independent fields, operation targets, and all known timestamps survive YAML decoding. |
 
 #### TC-FR4-03: Public callers cannot overwrite configuration status (parameterized)
 
@@ -413,7 +413,7 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 
 **Steps:** Use the public API with an authenticated test identity. List VMs and try to read a known VM outside the caller's `{boundary}`. In the server test, send compute and External IP observations bound to the other VM as feedback for the visible VM.
 
-**Expected:** The visible VM's operation list is unchanged after the mismatched observation. No operation ID or result from the other VM is copied into it.
+**Expected:** A reader with only VM read permission sees the visible VM’s own operation targets. After the mismatched observation, the visible VM’s operation list is unchanged. No operation ID, target, or result from the other VM is copied into it.
 
 | Boundary | Public authorization result |
 |---|---|
