@@ -3,7 +3,7 @@ title: vm-power-action-status
 authors:
   - clobrano
 creation-date: 2026-12-10
-last-updated: 2026-12-16
+last-updated: 2026-12-18
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7682
 prd: "prd.md"
@@ -70,7 +70,7 @@ Tenant boundaries stay the same.
 | IC-1: Public `ComputeInstances.Get`, `List`, `Update` | Returns optional `status.power_action` and `status.last_verified_restart_at`. Status remains read-only. | Existing VM read and update rules. |
 | IC-2: Private `ComputeInstances.Update` feedback | Writes observations for the accepted action. Keeps IDs and evidence private. | Existing operator service access. |
 | IC-3: Hub `ComputeInstance` | Stores the controller-owned annotation and optional private evidence. | Existing controller writes. |
-| IC-4: CLI `get computeinstance`, `describe computeinstance` | Table shows action status. JSON and YAML return both fields. Describe adds timing and safe explanations. | Existing VM read rules. |
+| IC-4: CLI `get computeinstance`, `describe computeinstance` | Table shows action status. JSON and YAML include these fields when present. Describe adds timing and safe explanations. | Existing VM read rules. |
 | IC-5: UI VM list | Shows action status beside power state. No action label without a report. | Existing VM read rules. |
 | IC-6: UI VM Details | Shows the same summary at the top. Details shows timing and safe explanations. | Existing VM read rules. |
 
@@ -82,28 +82,63 @@ optional google.protobuf.Timestamp last_verified_restart_at = 16;
 optional string power_action_id = 17 [(cleanapi.field).private = true];
 ```
 
-The draft for OSAC-7158 also uses field 15. Reconcile numbering at implementation. With no report, omit `power_action`. Fulfillment generates the private UUID on acceptance.
+The draft for OSAC-7158 also uses field 15. Reconcile numbering at implementation. Fulfillment generates the private UUID on acceptance.
 
-| `ComputeInstancePowerAction` field | Type | Allowed values or meaning |
-|---|---|---|
-| `kind` (1) | Required enum | `START`, `STOP`, `RESTART` |
-| `state` (2) | Required enum | `WAITING`, `IN_PROGRESS`, `RETRYING`, `FAILED`, `COMPLETED`, `UNVERIFIED` |
-| `accepted_at` (3) | Required timestamp | When Fulfillment accepted the action. |
-| `updated_at` (4) | Required timestamp | When Fulfillment last changed the report. |
-| `started_at` (5) | Optional timestamp | When AAP first started a matched attempt. |
-| `finished_at` (6) | Optional timestamp | When OSAC confirmed completion or final failure. |
-| `retry_stage` (7) | Optional enum | `SCHEDULED` or `RUNNING`, only while `RETRYING` and when known. |
-| `message` (8) | Optional string | A safe explanation when available. |
+Creation does not set `power_action`, even if the VM is already `Running`. It remains absent until the first recorded Start, Stop, or Restart; later actions replace the retained report. `last_verified_restart_at` remains absent until a verified successful Restart. CLI JSON and YAML omit absent fields rather than emitting `null` or empty objects.
 
-Use UTC timestamps. Prefix enums with `COMPUTE_INSTANCE_POWER_ACTION_` and their type (`KIND`, `STATE`, `RETRY_STAGE`). Number values in table order from 1. Reject zero (`UNSPECIFIED`), unknown values, and invalid retry stages with proto validation.
+```protobuf
+message ComputeInstancePowerAction {
+  ComputeInstancePowerActionKind kind = 1;
+  ComputeInstancePowerActionState state = 2;
+  // When Fulfillment accepted the action.
+  google.protobuf.Timestamp accepted_at = 3;
+  // When Fulfillment last changed the report.
+  google.protobuf.Timestamp updated_at = 4;
+  // When AAP first started a matched attempt.
+  optional google.protobuf.Timestamp started_at = 5;
+  // When OSAC confirmed completion or final failure.
+  optional google.protobuf.Timestamp finished_at = 6;
+  // Only while RETRYING and when the stage is known.
+  optional ComputeInstancePowerActionRetryStage retry_stage = 7;
+  // A safe explanation when available.
+  optional string message = 8;
+}
 
-Describe and Details show `last_verified_restart_at`. Save it with verified Restart completion. It records when OSAC first observed the verified replacement running. Later actions leave it unchanged. Absence means no verified restart.
+enum ComputeInstancePowerActionKind {
+  COMPUTE_INSTANCE_POWER_ACTION_KIND_UNSPECIFIED = 0;
+  COMPUTE_INSTANCE_POWER_ACTION_KIND_START = 1;
+  COMPUTE_INSTANCE_POWER_ACTION_KIND_STOP = 2;
+  COMPUTE_INSTANCE_POWER_ACTION_KIND_RESTART = 3;
+}
+
+enum ComputeInstancePowerActionState {
+  COMPUTE_INSTANCE_POWER_ACTION_STATE_UNSPECIFIED = 0;
+  COMPUTE_INSTANCE_POWER_ACTION_STATE_WAITING = 1;
+  COMPUTE_INSTANCE_POWER_ACTION_STATE_IN_PROGRESS = 2;
+  COMPUTE_INSTANCE_POWER_ACTION_STATE_RETRYING = 3;
+  COMPUTE_INSTANCE_POWER_ACTION_STATE_FAILED = 4;
+  COMPUTE_INSTANCE_POWER_ACTION_STATE_COMPLETED = 5;
+  COMPUTE_INSTANCE_POWER_ACTION_STATE_UNVERIFIED = 6;
+}
+
+enum ComputeInstancePowerActionRetryStage {
+  COMPUTE_INSTANCE_POWER_ACTION_RETRY_STAGE_UNSPECIFIED = 0;
+  COMPUTE_INSTANCE_POWER_ACTION_RETRY_STAGE_SCHEDULED = 1;
+  COMPUTE_INSTANCE_POWER_ACTION_RETRY_STAGE_RUNNING = 2;
+}
+```
+
+Use UTC timestamps. Require `kind`, `state`, `accepted_at`, and `updated_at` through proto validation. Reject zero (`UNSPECIFIED`), unknown values, and invalid retry stages.
+
+Describe and Details show `last_verified_restart_at`, the observation time of the latest verified successful Restart. Save it when OSAC first observes that restart's replacement instance running, after the prior instance ended. Only another verified successful Restart updates it. Pending, failed, or unverified Restarts and later Start or Stop actions leave it unchanged. Absence means no verified restart. Do not retain separate last-success timestamps for Start or Stop.
 
 After its own power request succeeds, the UI fetches fresh VM data for open views. The UI keeps the existing 10-second refresh interval. No view needs to show every intermediate state. Details shows age since `accepted_at` while an outcome is unresolved. Details shows the date and time for each known timestamp and follows the existing accessibility rules. The action label stays separate from the VM state. For example: `Running` and `Restart: Failed`.
 
 ## Observability
 
-N/A: No new metrics, logs, or diagnostics. The power-action status names the missing evidence when OSAC cannot verify an outcome.
+Use existing component loggers for accepted power actions and significant outcome changes, including `UNVERIFIED`. Log acceptance only after Fulfillment persists it. Include the VM ID, action ID, action kind, outcome, and a safe reason when available to connect the outcome to its request. Do not log unchanged polls, credentials, raw provider output, or full resource payloads.
+
+No new metrics, logging service, history API, or log-retention guarantee. The power-action status names the missing evidence when OSAC cannot verify an outcome.
 
 ## Security
 
@@ -137,9 +172,11 @@ status.powerActionObservation (optional, operator-owned)
 
 `before` records the VM and, for Restart, the predecessor VMI. Use the existing hub spec fingerprint. No new hash, RPC, or database table.
 
-**Record a new power action.** Under the existing row lock, compare `spec.run_strategy` before and after an accepted Update. An explicit change to `Always` records Start; a change to `Halted` records Stop, including when the previous value was unset. Classify by the requested value, not a template default; templates may have different defaults, and supported templates must honor an explicit value. An unchanged value is a no-op and creates no new report. Clearing the field is not an explicit Start or Stop request. If one Update also changes the restart signal, apply the combined-update rule below rather than classifying either individual action. Otherwise, a changed restart signal newer than the processed marker records Restart. Compare timestamps at hub precision. Do not record Create, a rejected request, a no-op, or a replay. When one accepted update changes both power signals, clear the previous action ID in that write. Acceptance rules stay the same.
+**Record a new power action.** Under the row lock, compare the stored spec with the validated Update. A change to `Always` records Start. A change to `Halted` records Stop. Both rules apply to an unset prior strategy. Templates must honor an explicit strategy. A changed restart timestamp records Restart if it is newer than the processed marker or no marker exists. Compare timestamps at hub precision.
 
-For a combined update, keep any prior report. If it is `WAITING`, `IN_PROGRESS`, or `RETRYING`, set `UNVERIFIED` and clear `retry_stage`. Explain: “OSAC could not confirm this action after a newer power update.” If no report exists, show none.
+[OSAC #3141](https://github.com/osac-project/osac/pull/3141) rejects a new pending Restart when the stored or requested strategy is `Halted`. A Stop that clears a pending Restart records only Stop. Clearing a field does not request an action. Save the new spec, action ID, and `WAITING` report together. Do not record Create, rejections, no-ops, or replays.
+
+Create requires a strategy after defaults. A masked Update can clear it. An update that restores `Always` and adds a pending Restart can still pass validation. Fixing that gap is outside this design. For this case, clear the prior action ID without creating a report. Change a prior `WAITING`, `IN_PROGRESS`, or `RETRYING` report to `UNVERIFIED` and clear `retry_stage`. Explain: “OSAC could not confirm this action after a newer power update.”
 
 **Match job observations to the accepted action.**
 
@@ -203,4 +240,4 @@ Final: revise @ design 0.17.0 - 88d2544, workspace osac-wt-OSAC-7682-design @ c9
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"osac-wt-OSAC-7682-design","commits_behind_main":78,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"c980daf1f","source_repo_branch":"osac-wt-OSAC-7682-design","commits_behind_main":78,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

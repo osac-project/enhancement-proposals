@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature:** OSAC-7682, Show progress and failures for VM start, stop and restart.
-- **Total planned test cases:** 25, including parameterized rows.
+- **Total planned test cases:** 27, including parameterized rows.
 - **Requirements with planned cases:** 7 of 7 PRD requirement groups.
 - **Interface changes with planned cases:** 6 of 6. No cases have been run. See the execution matrix and gaps below.
 
@@ -18,7 +18,9 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 | TC-R1-03 | Write the marker with the power change | IC-3 | high |
 | TC-R1-04 | List and describe the same report in CLI | IC-4 | high |
 | TC-R1-05 | Show pending and failed actions beside power state | IC-5 | high |
+| TC-R1-06 | Log acceptance only after persistence | IC-1 | high |
 | TC-R2-01 | Classify matched job observations | IC-2 | high |
+| TC-R2-02 | Log significant outcomes with safe action context | IC-2 | high |
 | TC-R3-01 | Keep acceptance and first work times across retries | IC-1 | high |
 | TC-R3-02 | Refresh Details and measure age from acceptance | IC-6 | medium |
 | TC-R4-01 | Confirm the observed Start or Stop outcome | IC-6 | critical |
@@ -43,14 +45,16 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 ##### Steps
 
-1. Use the existing API update to change an authorized VM from `Always` to `Halted`. Read the update response, then Get and List the VM.
-2. Supply matched `FAILED` feedback. Repeat the same Stop update and make a separate non-power edit. Get the VM again.
-3. Send an effective Start update. Get and List the VM again.
-4. Seed two separate VMs with no stored `run_strategy` and a retained final report. Update one VM's `spec.run_strategy` to `Always` and the other's to `Halted`, then Get both VMs.
+1. Create an authorized VM with `Always`. Read the Create response, Get, and List. Supply private feedback that the VM is `Running`, without a power-action report, then Get and List again.
+2. Use the existing API update to change the VM to `Halted`. Read the update response, then Get and List the VM.
+3. Supply matched `FAILED` feedback. Repeat the same Stop update and make a separate non-power edit. Get the VM again.
+4. Send an effective Start update. Get and List the VM again.
+5. Seed two separate VMs with `run_strategy` missing from the stored spec and a retained final report. Update one VM's `spec.run_strategy` to `Always` and the other's to `Halted`, then Get both VMs.
 
 ##### Expected Results
 
-- The initial response and reads contain `STOP`, `WAITING`, and the same `accepted_at`, separate from power state.
+- The Create response and reads before Stop contain neither `power_action` nor `last_verified_restart_at`, including after the VM becomes `Running`. Creation does not produce a Start or Created action.
+- The Stop response and reads contain `STOP`, `WAITING`, and the same `accepted_at`, separate from power state. `last_verified_restart_at` remains absent through these Start and Stop actions.
 - The no-op and non-power edit retain `STOP`, `FAILED`, and its timestamps and explanation.
 - The new response contains `START`, `WAITING`, and its new `accepted_at`. The prior failure text and finish time are absent.
 - For the first separate VM, Update and Get return `Always` and a new `START`, `WAITING` report with a new `accepted_at`; the retained report is replaced.
@@ -65,8 +69,11 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 **Steps:** 1. Read the VM for Stop feedback, then accept Start before sending that feedback. 2. Retry the old feedback after the version conflict and read the VM again.
 **Expected:** The stale write returns `Aborted`. The re-read causes the sender to discard the old observation and Get preserves `START`, `WAITING`.
 
-**Also check:** Start with a `STOP`, `RETRYING` report and `retry_stage` set. Accept an update that changes `run_strategy` and supplies a new restart timestamp. Read the report before the earlier Stop feedback reads the VM, then deliver that feedback. Repeat the combined update on separate VMs with a final report and with no report.
-**Expected:** Acceptance shows `STOP`, `UNVERIFIED`, no `retry_stage`, and “OSAC could not confirm this action after a newer power update.” The fresh read has the new VM version but no old action ID. The sender discards the old observation. Get returns the same report as it did immediately after acceptance. The final report stays unchanged, and the VM without a report still has none.
+**Rejected Start and Restart:** Start with `Halted` and a retained `STOP/COMPLETED` report. Submit `Always` and a new pending restart timestamp in the same Update.
+**Expected:** Update returns `FailedPrecondition`. Get returns the unchanged spec and report. The stored action ID stays unchanged.
+
+**Stop withdraws a Restart:** On a VM with `Always`, accept Restart but leave it pending. Submit Stop with a mask selecting only `spec.run_strategy`. Let the sender of the old Restart feedback read the VM after Stop is accepted.
+**Expected:** Update and Get show `Halted`, no `restart_requested_at`, and a new `STOP/WAITING` report. The stored action ID changes. The sender discards the old Restart observation and the Stop report stays unchanged.
 
 #### TC-R1-03: Write the marker with the power change
 
@@ -92,13 +99,14 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 ##### Steps
 
-1. Return a VM with power state `Running` and a failed Restart report with known timestamps and a safe message. Also return a VM without a report.
-2. Read both through CLI table, JSON, YAML, and Describe output.
+1. Return a VM with power state `Running`, a failed Restart report with known timestamps and a safe message, and a retained `last_verified_restart_at` from an earlier successful Restart. Also return a `Running` VM with neither status field set.
+2. Read both through CLI table, JSON, YAML, and Describe output. Parse JSON and YAML to check field presence as well as values.
 
 ##### Expected Results
 
 - The table displays `Running` separately from `Restart: Failed`. There is no action label for the VM with no report.
-- JSON and YAML contain the same action, state, timings, and message as the API. Describe shows those facts without presenting a provider diagnostic.
+- For the first VM, JSON and YAML contain the same action, state, timings, message, and retained verified restart time as the API. Describe shows those facts without presenting a provider diagnostic.
+- For the second VM, JSON and YAML omit both `power_action` and `last_verified_restart_at`; neither key has a `null` value or an empty object.
 
 #### TC-R1-05: Show pending and failed actions beside power state
 
@@ -108,6 +116,26 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 **Steps:** 1. Open the VM list with fixtures for a waiting Start on `Stopped`, a failed Restart on `Running`, and a `Stopped` VM with no report.
 **Expected:** The rows respectively show `Start: Waiting`, `Restart: Failed`, and no action label. Each row still shows its power state.
+
+#### TC-R1-06: Log acceptance only after persistence
+
+| Interface Change | Priority | Automation |
+|---|---|---|
+| IC-1 | high | automated |
+
+**Tier and owner:** Component integration, Fulfillment [DEV]. Covers the design's Observability section through the existing server/PostgreSQL suite.
+
+##### Steps
+
+1. Capture Fulfillment's existing logger. On a committed VM with `Always`, submit an effective Stop using the suite's transaction manager. Inspect power-action logs before committing the update, then commit and read the VM in a fresh transaction. Compare the log's action ID with the private stored ID.
+2. On a separate VM, submit the same effective update but roll back its transaction. Read that VM in a fresh transaction and inspect the captured logs.
+3. Repeat the committed Stop as a no-op and make a separate non-power edit. Inspect the power-action logs again.
+
+##### Expected Results
+
+- No acceptance record appears before commit. After commit, the record contains the persisted VM ID, action ID, `STOP`, and `WAITING`.
+- The rolled-back update leaves the stored spec and report unchanged and produces no acceptance record.
+- The no-op and non-power edit produce no new acceptance record.
 
 ### R2: Distinguish waiting, work, retries, and final failure with safe explanations
 
@@ -134,6 +162,27 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 | Matched failure and engine terminal decision | `FAILED` with `finished_at` and a fixed safe explanation. No provider diagnostic. |
 
 **Also check:** After a matched Stop completes, accept a separate resize and return a retryable failure for its job. The existing provisioning retry status still updates, but the retained Stop result and times stay unchanged.
+
+#### TC-R2-02: Log significant outcomes with safe action context
+
+| Interface Change | Priority | Automation |
+|---|---|---|
+| IC-2 | high | automated |
+
+**Tier and owner:** Envtest, Operator [DEV]. Covers the design's Observability section with controlled AAP and VM observations, not live provider execution or log storage.
+
+##### Steps
+
+1. Capture the operator's existing logger. For a matched Stop, supply a retryable timeout followed by final failure. Inspect the new power-action records after each transition. Put distinctive fake credential and provider-output strings in the failure fixtures, and a separate marker in a non-allowlisted resource field.
+2. On a second VM with a matched Start and a saved `Stopped` observation, supply job success without the required running evidence, then supply valid running evidence. Inspect the records for `UNVERIFIED` and `COMPLETED`.
+3. After each transition in both sequences, reconcile twice more with unchanged observations and compare the power-action records.
+
+##### Expected Results
+
+- The records identify `RETRYING`, `FAILED`, `UNVERIFIED`, and `COMPLETED` as those outcomes are recorded. Each contains the matching VM ID, action ID, and action kind. Records for the two actions are not mixed.
+- When a safe reason is available, the record includes it. Timeout uses `The power action attempt timed out.` The unverified record identifies the missing evidence without claiming success or failure.
+- None of the new power-action records contains the fake credentials, raw provider-output strings, or resource-payload marker.
+- Unchanged reconciliations add no power-action records.
 
 ### R3: Outstanding age and timestamps
 
@@ -250,14 +299,18 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 
 ##### Steps
 
-1. Submit Restart and supply verified completion feedback at a known time. Read Get.
+1. Submit Restart and supply verified completion feedback at a known observation time `T1`, distinct from the request timestamp. Read Get.
 2. Accept another Restart. Read Get while it is `WAITING`, then supply matched `FAILED` feedback and read Get again.
 3. Accept a third Restart and supply matched `UNVERIFIED` feedback. Read Get again.
+4. Accept a fourth Restart and supply verified completion feedback at an observation time `T2` later than `T1` and distinct from that request's timestamp. Read Get before and after completion.
+5. Accept Stop, supply verified completion, then accept Start and supply verified completion. Read Get after each acceptance and completion.
 
 ##### Expected Results
 
-- The first Get returns `COMPLETED` and `last_verified_restart_at` equal to the known observation time.
-- Each later Get shows the latest action status. The verified time still equals the first observation time.
+- The first Get returns `COMPLETED` and `last_verified_restart_at` equal to `T1`, not the request timestamp.
+- The pending, failed, and unverified Restarts leave the verified time at `T1` while showing the latest action status.
+- The fourth Restart retains `T1` while pending and replaces it with `T2` only on verified completion.
+- The later Stop and Start reports replace the latest action report but leave `last_verified_restart_at` equal to `T2`.
 
 ### R6: Existing permissions and system-only status
 
@@ -331,12 +384,12 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 
 | Metric | Count |
 |---|---|
-| Total test cases | 25 |
+| Total test cases | 27 |
 | Critical | 13 |
-| High | 10 |
+| High | 12 |
 | Medium | 2 |
 | Low | 0 |
-| Automated | 25 |
+| Automated | 27 |
 | Manual | 0 |
 | Requirements with test cases | 7 / 7 |
 | Interface changes with test cases | 6 / 6 |
@@ -347,9 +400,9 @@ Commands are planned for implementation. They select existing suites. None was r
 
 | Cases | Tier and owner | Suite to extend | Command and prerequisites | Real and simulated dependencies |
 |---|---|---|---|---|
-| R1-01, R1-02, R3-01, R5-03, R6-01, R6-02 | Component integration, Fulfillment [DEV] | `fulfillment-service/internal/servers/compute_instances_server_test.go` | From `fulfillment-service/`, `ginkgo run --timeout 10m internal/servers`. Ginkgo and a container runtime for the PostgreSQL test container. | Real PostgreSQL and public/private server logic in process. Stubbed caller scopes and feedback inputs. Not a live identity-provider check. |
+| R1-01, R1-02, R1-06, R3-01, R5-03, R6-01, R6-02 | Component integration, Fulfillment [DEV] | `fulfillment-service/internal/servers/compute_instances_server_test.go` | From `fulfillment-service/`, `ginkgo run --timeout 10m internal/servers`. Ginkgo and a container runtime for the PostgreSQL test container. | Real PostgreSQL and public/private server logic in process. R1-06 controls real transaction commit/rollback and captures the existing logger. Stubbed caller scopes and feedback inputs. No live identity provider or log collector. |
 | R1-03 | Contract, Fulfillment [DEV] | `fulfillment-service/internal/controllers/computeinstance/computeinstance_reconciler_function_test.go` | From `fulfillment-service/`, `go test ./internal/controllers/computeinstance`. | Real projection logic with test clients. Verifies the patch sent by Fulfillment, not deployment behavior. |
-| R1-02, R1-03, R2-01, R4-02, R5-01 | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_controller_test.go` and `computeinstance_feedback_controller_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP, VM/VMI observations, and private Fulfillment client. PostgreSQL behavior is checked in the Fulfillment row. |
+| R1-02, R1-03, R2-01, R2-02, R4-02, R5-01 | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_controller_test.go` and `computeinstance_feedback_controller_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP, VM/VMI observations, and private Fulfillment client. R2-02 captures the existing logger; no live provider or log collector. PostgreSQL behavior is checked in the Fulfillment row. |
 | R7-01 (job engine and retry schedule) | Contract, Operator [DEV] | `osac-operator/internal/networktask/engine_test.go` | From `osac-operator/`, `go test ./internal/networktask`. | Real job engine with a controlled clock, fake Kubernetes client, and fake AAP. Checks the delay and launch decisions, not live AAP. |
 | R7-01 (ComputeInstance launch inputs) | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_provision_failure_test.go` and `computeinstance_networking_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP records decoded provision and delete inputs at the client boundary. No live AAP or playbook execution. |
 | R1-04 | Unit, CLI [DEV] | `fulfillment-service/internal/cmd/cli/get/get_cmd_test.go`, `fulfillment-service/internal/cmd/cli/describe/computeinstance/describe_computeinstance_test.go`, and `fulfillment-service/internal/rendering/table_renderer_compute_instance_test.go` | From `fulfillment-service/`, `go test ./internal/cmd/cli/get ./internal/cmd/cli/describe/computeinstance ./internal/rendering`. | Real renderers and command paths with test VM data. No live API. |
