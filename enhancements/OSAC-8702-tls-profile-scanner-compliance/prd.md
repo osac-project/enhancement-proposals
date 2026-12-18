@@ -84,8 +84,10 @@ clients require, and where are the exceptions?"
 - As a Cloud Provider Admin, I want every communication path the
   platform serves, internal and external alike, to keep working and
   stay secure when the floor is raised, so that the hardening is
-  invisible to my tenants (every current browser and the supported
-  osac CLI negotiate TLS 1.3).
+  invisible to tenants whose tools negotiate TLS 1.3 (every current
+  browser and the supported osac CLI do); integrations limited to
+  TLS 1.2 must be upgraded before the adoption, as the Tenant Admin
+  story states.
 - As a Cloud Provider Admin, I want my tenants' own communication with
   the platform, from their tools to the services they consume, held to
   the same stated floor, so that I can answer their security questions
