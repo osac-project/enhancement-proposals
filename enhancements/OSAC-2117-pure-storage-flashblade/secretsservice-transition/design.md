@@ -3,7 +3,7 @@ title: pure-flashblade-secretsservice-transition
 authors:
   - Zoltan Szabo
 creation-date: 2026-12-09
-last-updated: 2026-12-17
+last-updated: 2026-12-18
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-2117
   - https://redhat.atlassian.net/browse/OSAC-8683
@@ -52,9 +52,10 @@ The Cloud Provider Admin records the tenant's Realm and token once per backend. 
 1. Resolve one assignment per tenant/backend and reuse it for that backend's tiers.
 2. Validate the exact record and its metadata before provider writes.
 3. Authenticate the token with one read-only Pure request before provisioning mutations.
-4. Keep the existing tenant/backend operation lock across setup and teardown. It serializes that work.
-5. Never overwrite a replacement runtime Secret. Set Ready only when both the assignment Secret ID and revision still match the current assignment.
-6. The Cloud Provider Admin owns source-record creation and deletion. AAP never deletes the source record.
+4. Keep the existing tenant/backend operation lock across setup and teardown. It serializes those actions for one tenant/backend; it does not prevent duplicate Realm assignments.
+5. Before updating the runtime Secret, confirm its UID and tenant/backend binding still match. If it was replaced or rebound, fail without overwriting it. Set Ready only if the assignment Secret ID and revision still match the job.
+6. The Cloud Provider Admin assigns each Realm to only one tenant/backend at a time. OSAC does not detect duplicate assignments in 0.7; a provider-agnostic guard is deferred.
+7. The Cloud Provider Admin owns source-record creation and deletion. AAP never deletes the source record.
 
 ## API and Access Changes
 
@@ -68,7 +69,7 @@ No public gRPC or tenant CRD API changes. StorageBackend and StorageTier shapes 
 | AAP → SecretsService | Get the exact `secret_id` at job time. Check the returned ID, revision, record name and Pure configuration before provider access. | Trusted AAP templates read. Tenant identities cannot read assignments. |
 | AAP → FlashBlade | Authenticate with one read-only request before existing provisioning writes. | Realm-scoped token. |
 | AAP → CLaaS runtime Secret | Create the Secret on first setup. On retry, update only `APIToken` for the current assignment. | Platform AAP identity. Tenant identities cannot read it. |
-| Assignment update → operator (stretch) | Detect token updates through generic events and periodic reconciliation. Deletion does not trigger teardown. Add no SecretsService watch API. | Existing operator identity. |
+| Assignment update → operator (stretch) | Use a generic OSAC event if it covers assignment changes; periodic reconciliation is the fallback. This design does not require a SecretsService-specific watch API. | Existing operator identity. |
 
 Example of the new AAP assignment input:
 
@@ -109,13 +110,13 @@ Use existing storage readiness, AAP status and events. Include tenant, backend a
 
 ## Security
 
-The operator resolves the record by exact tenant owner, project and name. AAP checks the returned record ID and revision against the handoff, checks the record name against `<tenant>--<backend_name>` using the tenant already in its job context, and validates the Pure record type, key and configuration shape before using it. Use the current private `Secrets/Get` reader with verified TLS and restrict it to trusted templates. Its current read scope is accepted for this increment; owner-checked reads remain follow-up work under OSAC-5308.
+The operator resolves the record by exact tenant owner, project and name. For 0.7, AAP uses the existing private `Secrets/Get` reader with verified TLS. It checks the returned ID, revision and name against the handoff and tenant/backend in its job context, then validates the Pure record type and configuration before use. Core's tenant-scoped, owner-checked read work is tracked in [OSAC-5308](https://redhat.atlassian.net/browse/OSAC-5308) and [OSAC-8415](https://redhat.atlassian.net/browse/OSAC-8415); use that access when it becomes available.
 
 SecretsService Create and Update validate record shape, not token validity. AAP authenticates before writes. Mark token-bearing values no_log. Keep tokens out of job variables, results, status, events and logs. Preserve tenant and owner metadata on runtime resources.
 
 ## Scale
 
-Resolve the assignment once per backend. Poll its Secret ID and revision during onboarding because SecretsService has no watch. Set Ready only if both still match the assignment used by the job. After Ready, automatic refresh is stretch work using generic events with periodic reconciliation as fallback.
+Resolve the assignment once per backend. During onboarding, poll its Secret ID and revision because SecretsService does not notify the operator about assignment changes. Set Ready only if both still match the job. Refresh after Ready is stretch work: use a generic OSAC event if one covers assignment changes; periodic reconciliation is the fallback.
 
 Pure AAP templates are single-flight with a 3600-second timeout; a timed-out run can hold the queue for up to an hour. Timeout and cancellation count as failed attempts and release the slot at completion. Raise the operation lock's stale threshold above 3600 seconds. Start retry backoff at `completedAt`. A changed Secret ID or revision waits for an active job, then bypasses remaining backoff.
 
@@ -125,7 +126,7 @@ Start new onboarding with tenant/backend assignments. No volume migration is pla
 
 ## Deployment
 
-VMaaS Pure support in PR #1531 is merged. CLaaS support in PR #2957 is still open and must land before this transition. Pause Pure dispatch until the operator, AAP project, execution environment and reader match.
+Keep Pure dispatch paused while rolling out the operator, AAP project, execution environment and reader together. Resume after the deployed contract check passes.
 
 ## Implementation
 
@@ -143,12 +144,11 @@ VMaaS Pure support in PR #1531 is merged. CLaaS support in PR #2957 is still ope
 | Token rejected | Allow one read-only auth request. Make no provisioning or runtime Secret write. | Cloud Provider Admin replaces the token. | Redacted correction message. |
 | Assignment Secret ID or revision changes during a job | Reject the stale result. Do not set Ready for the old ID and revision. | Submit the current assignment after the active job ends. | Ready remains false until the current ID and revision succeed. |
 | AAP timeout or cancellation | Mark failure at completion and release the single-flight slot. | Retry using terminal-time backoff. | AAP failure with tenant/backend context. |
-| Runtime Secret was replaced | Do not overwrite a different UID or binding. | Inspect the current runtime resource. | Safe AAP failure. |
+| Runtime Secret UID or tenant/backend binding changed | Fail without writing to the replaced or rebound Secret. | Inspect the current runtime resource. | Safe AAP failure. |
 
 ### Gotchas
 
-- Keep assignment deletion in the Cloud Provider Admin's existing offboarding sequence; deleting it alone does not trigger OSAC teardown. Current CLaaS teardown reads Realm details from the hub allocation Secret, removes controller resources, then deletes that Secret. This epic adds no new ordering rule or live-assignment dependency.
-- Follow the current Cloud Provider Admin process used for VAST Realm assignment. The operation lock protects setup and teardown. It does not reserve Realms.
+- Assignment deletion stays in the Cloud Provider Admin's existing offboarding sequence; deletion alone does not trigger OSAC teardown. Current CLaaS teardown gets Realm details from the hub allocation Secret, removes controller resources, then deletes that Secret. This epic adds no ordering rule.
 - VMaaS keeps its current PX-CSI credential source. This epic does not derive a tenant Secret from the assignment.
 - For refresh, keep the old token until the active CLaaS CSI consumer verifies the replacement.
 
@@ -163,15 +163,16 @@ VMaaS Pure support in PR #1531 is merged. CLaaS support in PR #2957 is still ope
 
 - **Extend storage_backend_connections.** One map is simpler, but mixes connection details with Secret IDs and revisions.
 - **Give AAP a credential per assignment.** This avoids a SecretsService read but duplicates credential synchronization and lifecycle.
-- **Add a shared Realm Lease.** It could enforce uniqueness, but requires cross-provider coordination. Defer it.
+- **Add a provider-agnostic Realm Lease.** It could reject duplicate assignments across providers, but requires cross-provider coordination. Defer it; no issue currently tracks this guard.
 
 ## Tech debt management
 
 | Deferred item | Jira | Reason |
 | --- | --- | --- |
-| Owner-checked AAP reads | OSAC-5308, OSAC-8415 | Replace the interim reader after Core adds owner checks. |
-| Realm cleanup and token revocation | OSAC-8560 | Cloud Provider Admin manages provider-side Realm cleanup. |
-| Automatic refresh after Ready (stretch) | OSAC-6222 | After initial onboarding. |
+| Owner-checked AAP reads | [OSAC-5308](https://redhat.atlassian.net/browse/OSAC-5308), [OSAC-8415](https://redhat.atlassian.net/browse/OSAC-8415) | Replace the existing reader when Core's tenant-scoped, owner-checked access is available. |
+| Realm cleanup and token revocation | [OSAC-8560](https://redhat.atlassian.net/browse/OSAC-8560) | Still New under closed parent [OSAC-5015](https://redhat.atlassian.net/browse/OSAC-5015); confirm or rehome the tracking. |
+| Automatic refresh after Ready (stretch) | None. Related: [OSAC-6222](https://redhat.atlassian.net/browse/OSAC-6222) tracks StorageBackend change triggers, not SecretsService updates. | No issue currently tracks SecretsService-triggered token refresh. Use a generic OSAC event if available; otherwise reconcile periodically. |
+| Provider-agnostic Realm uniqueness guard | None | The Cloud Provider Admin assigns each Realm to one tenant/backend. OSAC does not enforce uniqueness in 0.7. |
 
 ## Open questions
 
