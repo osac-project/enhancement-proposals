@@ -81,23 +81,34 @@ clients require, and where are the exceptions?"
 
 ### Cloud Provider Admin
 
-- As a Cloud Provider Admin, I want tenant login flows to keep working
-  when the bundled Keycloak is raised to the platform floor, so that
-  the hardening is invisible to my tenants (every current browser
-  negotiates TLS 1.3).
+- As a Cloud Provider Admin, I want every communication path the
+  platform serves, internal and external alike, to keep working and
+  stay secure when the floor is raised, so that the hardening is
+  invisible to my tenants (every current browser and the supported
+  osac CLI negotiate TLS 1.3).
+- As a Cloud Provider Admin, I want my tenants' own communication with
+  the platform, from their tools to the services they consume, held to
+  the same stated floor, so that I can answer their security questions
+  with one number.
 
-### Platform engineer (deployment with external services)
+### Cloud Infrastructure Admin
 
-- As a platform engineer deploying OSAC against customer-managed
-  Keycloak, OpenBao, Postgres, or Kafka, I want the TLS requirement
-  those instances must meet stated in the deployment documentation, so
-  that I can check compatibility before the handshake fails in
-  production.
-- As a platform engineer provisioning bare metal, I want the BMC and
-  Netbox clients' TLS behavior to be an enumerated exception (or a
-  configurable minimum) rather than an accidental default, so that
-  provisioning against older hardware keeps working and I know exactly
-  what that costs in security terms.
+- As a Cloud Infrastructure Admin deploying OSAC against
+  customer-managed Keycloak, OpenBao, Postgres, or Kafka, I want the
+  TLS requirement those instances must meet stated in the deployment
+  documentation, so that I can check compatibility before the
+  handshake fails in production.
+- As a Cloud Infrastructure Admin provisioning bare metal, I want the
+  BMC and Netbox clients' TLS behavior to be an enumerated exception
+  (or a configurable minimum) rather than an accidental default, so
+  that provisioning against older hardware keeps working and I know
+  exactly what that costs in security terms.
+
+### Tenant Admin
+
+- As a Tenant Admin, I want the platform's TLS floor published, so
+  that I can tell which of my integrations and tools keep working and
+  which need upgrading before I adopt a new OSAC release.
 
 ### Tenant User
 
