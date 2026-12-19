@@ -133,6 +133,15 @@ clients require, and where are the exceptions?"
 
 ## Decisions
 
+- **BMC provisioning outcome below the floor.** Provisioning continues
+  through the documented exception, not a hard failure: the bare-metal
+  BMC client is enumerated with TLS 1.2 as its actual minimum, and a BMC
+  that can negotiate that keeps provisioning (the story's requirement —
+  older hardware stays provisionable). A BMC below TLS 1.2 fails
+  provisioning with an actionable message that names the firmware
+  upgrade path. Reasoning: breaking provisioning on fielded hardware
+  would make the floor a deployment blocker, while a bounded exception
+  keeps the security cost explicit and reviewed.
 - **Fixed floor vs OpenShift cluster profile.** OSAC enforces its own
   fixed floor (TLS 1.3) rather than honoring the cluster TLS security
   profile. Reasoning: OCP's own Intermediate profile permits TLS 1.2,
@@ -191,5 +200,6 @@ clients require, and where are the exceptions?"
 - Deployment documentation states the minimum TLS a customer-managed
   Keycloak, OpenBao, Postgres, or Kafka instance must offer.
 - Provisioning against a BMC appliance that cannot negotiate the floor
-  either continues to work through the documented exception or fails
-  with an actionable message — per the recorded exception decision.
+  but meets the exception's TLS 1.2 minimum continues to work through
+  the documented exception; a BMC below that minimum fails provisioning
+  with an actionable message naming the firmware upgrade path.
