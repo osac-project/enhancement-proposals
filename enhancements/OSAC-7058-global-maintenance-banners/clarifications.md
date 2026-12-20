@@ -2,7 +2,7 @@
 
 ## Status
 
-- Rounds completed: 2
+- Rounds completed: 3
 - Open gaps: 0
 - Exit criteria met: Yes
 
@@ -244,3 +244,47 @@ Defer exact title/body length limits and CLI output formatting to the design doc
 ## Remaining Gaps
 
 None. Round 2 explicitly preserves the full feature scope while resolving the presentation and boundary decisions.
+
+---
+
+## Round 3 — OSAC-75 foundation alignment
+
+### R3.Q1: Does OSAC-7058 replace or extend OSAC-75?
+
+After the notifications API review, should OSAC-7058 be treated as a separate announcement system or as an extension of the existing OSAC-75 Notifications API?
+
+#### Answer
+
+The user accepted Chai’s recommendation to revise the PRD as an extension of OSAC-75, preserving the full OSAC-7058 scope while avoiding duplication of the notifications API, inbox, webhook subscriptions, announcement delivery, and producer pipeline.
+
+#### Impact
+
+The PRD Problem Statement, In Scope, Out of Scope, User Stories, Assumptions, and Dependencies must distinguish the existing OSAC-75 baseline from the additional announcement workflow delivered by OSAC-7058.
+
+#### Decision (D12)
+
+OSAC-7058 extends the OSAC-75 Notifications API foundation and does not introduce a second announcement delivery system.
+
+---
+
+### R3.Q2: Which capabilities are baseline, and which are new?
+
+What does OSAC-75 already provide, and what remains unique to OSAC-7058?
+
+#### Answer
+
+OSAC-75 already provides durable inbox notifications, webhook subscriptions, and basic tenant- or platform-scoped announcements. OSAC-7058 adds announcement editing, clear-with-history, selected-tenant targeting, scheduling, per-user dismissal, deterministic ordering, explicit list behavior, UI/CLI presentation, and automation-safe CLI notices.
+
+#### Impact
+
+The PRD must describe the OSAC-75 foundation in the Problem Statement and Dependencies while keeping only the OSAC-7058-specific user-facing capabilities in the User Stories.
+
+#### Decision (D13)
+
+Basic announcement creation, viewing, and deletion are baseline OSAC-75 capabilities; the richer maintenance-announcement lifecycle and tenant-facing presentation are OSAC-7058 additions.
+
+---
+
+## Remaining Gaps
+
+None. The PRD revision preserves the full feature while aligning it with the OSAC-75 foundation.
