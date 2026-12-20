@@ -2,7 +2,7 @@
 
 ## Status
 
-- Rounds completed: 4
+- Rounds completed: 7
 - Open gaps: 0
 - Exit criteria met: Yes
 
@@ -317,15 +317,15 @@ Avishay recommended storing history in OSAC Events rather than creating a new me
 
 #### Answer
 
-The PRD keeps the user-facing read-only history requirement. The design should evaluate reusing OSAC Events and may use it if it satisfies the required history.
+The PRD keeps the user-facing read-only history requirement. Administrator history must reuse the existing OSAC Events mechanism and must not introduce a separate history mechanism.
 
 #### Impact
 
-The PRD adds OSAC event history as a dependency where suitable and leaves the storage mechanism to the design.
+The PRD names OSAC Events as the required history mechanism and excludes a separate administrator-history mechanism.
 
 #### Decision (D15)
 
-Read-only administrator history must be user-verifiable; the design should evaluate OSAC Events before proposing any new mechanism.
+Read-only administrator history must be user-verifiable and must reuse OSAC Events; do not introduce a separate history mechanism.
 
 ---
 
@@ -368,3 +368,173 @@ The feature remains platform-wide and applies to shared tenant workflows, includ
 ## Remaining Gaps
 
 None. Reviewer feedback and component coverage are reflected in the PRD.
+
+---
+
+## Round 5 — Per-user dismissal deferral
+
+### R5.Q1: Should per-user dismissal remain in the first release?
+
+Avishay noted that per-user dismissal may be difficult to implement because OSAC does not currently expose per-user actions for shared announcements.
+
+#### Answer
+
+No. Defer per-user dismissal to a follow-up feature. OSAC already supports per-user actions for inbox notifications, but announcements are shared broadcasts; per-user dismissal would require a separate cross-surface preference model.
+
+Keep the explicit list of active notices in this release. Active informational notices remain visible until they expire or an administrator clears them. This supersedes D16 for the first release.
+
+#### Impact
+
+The PRD removes per-user dismissal and personally dismissed-notice discoverability from the first release, records them as out of scope, and keeps all active applicable notices visible until expiry or administrator clear.
+
+#### Decision (D18)
+
+Per-user dismissal is out of scope for the first OSAC-7058 release. Active informational notices remain visible until they expire or are cleared by an administrator.
+
+---
+
+## Remaining Gaps
+
+None. Per-user dismissal is explicitly deferred and the first-release behavior is defined.
+
+---
+
+## Round 6 — Reuse-first scope and explicit CLI behavior
+
+### R6.Q1: Should automatic CLI notices remain in the first release?
+
+Moti asked whether announcements would appear in every OSAC CLI command. Repeating the same notice on ordinary commands can create noise, and per-user dismissal is already deferred.
+
+#### Answer
+
+No. Defer automatic CLI notices to a follow-up feature. Keep a dedicated CLI command that explicitly lists active CLI-enabled announcements.
+
+#### Impact
+
+The PRD replaces automatic CLI notices with an explicit CLI list and records automatic announcement display during ordinary CLI commands as out of scope.
+
+#### Decision (D19)
+
+Automatic CLI notices during ordinary commands are out of scope for the first release; CLI users explicitly list active announcements.
+
+---
+
+### R6.Q2: Should OSAC-7058 create a separate announcements API or notification type?
+
+Moti recommended reusing the existing Notifications API and Audit/Logging features rather than developing announcement-specific mechanisms.
+
+#### Answer
+
+No. Reuse the existing Notifications API and its existing announcement kind. Extend that model only for the missing lifecycle, audience, schedule, channel, and history requirements.
+
+#### Impact
+
+The PRD excludes a separate announcements API, notification type, or delivery system and records the existing Notifications API as the foundation.
+
+#### Decision (D20)
+
+OSAC-7058 extends the existing Notifications API rather than creating a separate announcements API or delivery system.
+
+---
+
+### R6.Q3: Can the unchanged Notifications API satisfy the full PRD?
+
+The existing API supports basic announcement create, list, get, and delete, but not the richer announcement workflow in this PRD.
+
+#### Answer
+
+No. Selected-tenant sets, announcement editing, clear-with-history, scheduling, per-surface visibility, and queryable administrator history require targeted extensions. These should be implemented as extensions to the existing Notifications API and OSAC Events, not as a separate announcement service.
+
+#### Impact
+
+The PRD keeps those capabilities in scope and records that they must be implemented as extensions to existing systems.
+
+#### Decision (D21)
+
+Selected audiences, editing, scheduling, clear-with-history, per-surface visibility, and queryable history are implemented as targeted extensions to the existing Notifications API and OSAC Events.
+
+---
+
+### R6.Q4: Which capabilities remain OSAC-75 baseline work?
+
+OSAC-75 already provides durable inbox notifications, webhook subscriptions, producer ingestion, basic announcement delivery, platform and single-tenant scope, and basic tenant isolation.
+
+#### Answer
+
+Do not rebuild those capabilities in OSAC-7058. Keep them as dependencies and extend only the announcement lifecycle and presentation described in this PRD.
+
+#### Impact
+
+The PRD excludes those baseline capabilities from its own deliverables and relies on OSAC-75 and OSAC-8154.
+
+#### Decision (D22)
+
+Basic announcement delivery and notification infrastructure remain OSAC-75 baseline capabilities; OSAC-7058 adds only the richer announcement lifecycle and presentation.
+
+---
+
+## Remaining Gaps
+
+None. The first-release scope now explicitly defers automatic CLI notices and per-user dismissal while preserving the richer announcement lifecycle.
+
+---
+
+## Round 7 — Both surfaces and on-demand CLI access
+
+### R7.Q1: Should announcements appear in both the UI and CLI?
+
+Avishay and Moti both preferred announcements to be available in both surfaces rather than letting an administrator choose UI-only or CLI-only for each announcement.
+
+#### Answer
+
+Yes. Announcements should be available in both the shared signed-in tenant UI and the OSAC CLI.
+
+#### Impact
+
+The PRD removes per-announcement channel selection and makes both surfaces part of the announcement experience.
+
+#### Decision (D23)
+
+Announcements are available in both the UI and CLI; administrators do not select a single surface for an announcement.
+
+---
+
+### R7.Q2: How should users access announcements from the CLI?
+
+Moti agreed that an on-demand command makes sense and noted that the exact command syntax is an implementation detail.
+
+#### Answer
+
+The CLI should provide an on-demand way to list active announcements. Ordinary CLI commands should not fetch or display announcements. The exact command name and syntax belong in the design document.
+
+#### Impact
+
+The PRD requires on-demand CLI access without naming a specific command.
+
+#### Decision (D24)
+
+Users can explicitly list active announcements from the CLI; ordinary CLI commands remain unchanged, and the exact command syntax is a design decision.
+
+---
+
+### R7.Q3: Should the user-story outcome wording be softened?
+
+Moti asked to soften the phrase “so that tenants receive the right message at the right time and place.”
+
+#### Answer
+
+Yes. The PRD should use a concrete, user-focused outcome instead of promotional language.
+
+#### Impact
+
+The PRD now says tenants can see current maintenance and service conditions where they work.
+
+#### Decision (D25)
+
+User-story outcomes should be concrete and user-focused rather than promotional or implementation-specific.
+
+---
+
+## Remaining Gaps
+
+None. The PRD now reflects both-surface availability, on-demand CLI access, and softened wording.
