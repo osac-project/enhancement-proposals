@@ -29,7 +29,7 @@
 | TC-FR2-04 | External IP status follows the attachment attempt | IC-1, IC-5 | critical | 7 |
 | TC-FR2-05 | Automatic External IP keeps one ID from allocation through attachment | IC-1, IC-5 | critical | 3 |
 | TC-FR3-01 | Non-configuration changes preserve finished results | IC-1, IC-3 | high | 4 |
-| TC-FR3-02 | Superseded compute feedback cannot change a newer resize | IC-1, IC-3, IC-5 | critical | 2 |
+| TC-FR3-02 | Successive resizes track the latest accepted target | IC-1, IC-3, IC-5 | critical | 4 |
 | TC-FR3-03 | Equal-resource InstanceTypes retain distinct identity | IC-1, IC-3, IC-5 | high | 1 |
 | TC-FR3-04 | Controlled records retain finished results for both kinds | IC-1, IC-2, IC-3, IC-4, IC-5 | critical | 4 |
 | TC-FR3-06 | A new request replaces only its own kind's finished result | IC-1, IC-5 | critical | 2 |
@@ -210,23 +210,21 @@ Extend `compute-storage` to check List/Get after a retry that recovers and after
 | Power-only `run_strategy` change | Same result ID. |
 | Power-only `restart_requested_at` change | Same result ID. |
 
-#### TC-FR3-02: Superseded compute feedback cannot change a newer resize (parameterized)
+#### TC-FR3-02: Successive resizes track the latest accepted target (parameterized)
 
 | Interface Change | Tier | Owner | Priority | Automation |
 |---|---|---|---|---|
 | IC-1, IC-3, IC-5 | Component integration | [DEV] Fulfillment | critical | automated |
 | IC-1, IC-3, IC-5 | Envtest | [DEV] VMaaS | critical | automated |
 
-**Preconditions:** Compute attempt A is running. Fulfillment accepts a newer resize B before it receives A's outcome. This is a case of superseded work, not parallel execution.
+**Preconditions:** Resize A has an active `provision` job. Choose eligible resize targets B and C with distinct resolved IDs and different compute configurations. Hold A's outcome until the updates under test have been saved.
 
-**Steps:** Confirm B gets a different ID and waits behind A. Deliver the old `{outcome}` with the pre-update version, then replay it after a re-read. Inspect public Get and Details before releasing B's next attempt.
-
-**Expected:** The stale version returns `Aborted`; the replay cannot update B or revive A. While waiting on A, B shows `PreviousAttemptRunning`. Once A stops, B advances only with its own evidence. If the response still has an active provisioning retry that B does not represent, the clients show it separately.
-
-| Old outcome | Assertion |
+| Scenario | Expected |
 |---|---|
-| Completed | A's completion time is not copied to B, and A does not reappear in `operations`. |
-| Failed | A's failure text and time are not copied to B, and A does not reappear in `operations`. |
+| Accept B and deliver A's completion | List/Get show B under a new ID and remove A. B starts at `WAITING / RequestAccepted` and shows `PreviousAttemptRunning` when the older job is confirmed active. A's report with the pre-update version returns `Aborted`. Replaying it after a fresh read leaves B unchanged and does not restore A or copy its completion time. |
+| Accept B and deliver A's failure | Replay after a fresh read cannot restore A or copy its error, timing, or retry association to B. If the existing provisioning retry remains visible, clients display it separately. |
+| Accept B and then C before the next job can launch | Read List/Get after each commit. B and C receive distinct IDs and the correct targets. After C commits, only C is current for compute, with no retained result for A or B. Delayed feedback for either leaves C unchanged. In Envtest, reconcile with A still running and verify no cancellation or new launch. Make C visible on the hub before allowing A to finish. Verify the next launch uses C's configuration, with no launch for B, and verify the controller reports progress and completion for C's ID from its own attempt. |
+| Submit the same resolved target or a rejected resize while A is active | Neither update adds an operation ID or changes A's entry. |
 
 #### TC-FR3-03: Equal-resource InstanceTypes retain distinct identity
 
@@ -659,7 +657,7 @@ All five interface changes have planned cases. No existing installer phase prove
 
 | Metric | Count |
 |---|---:|
-| Total planned cases | 89 |
+| Total planned cases | 91 |
 | Critical | 62 |
 | High | 16 |
 | Medium | 11 |
