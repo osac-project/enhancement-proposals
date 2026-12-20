@@ -12,7 +12,7 @@ OSAC-75 provides durable inbox notifications, webhook subscriptions, and basic t
 
 ## In Scope
 
-Platform-wide, cloud administrator-authored maintenance and service announcements for all or selected tenant organizations in the shared signed-in tenant UI and online, interactive, tenant-scoped OSAC CLI.
+Platform-wide, cloud administrator-authored maintenance and service announcements for all or selected tenant organizations in the shared signed-in tenant UI and online, interactive, tenant-scoped OSAC CLI. Both surfaces support announcements; the administrator chooses whether an individual announcement appears in the UI, the CLI, or both. Applicable announcements are visible across shared OSAC tenant workflows, including virtual machine provisioning and management.
 
 ## Out of Scope
 
@@ -30,7 +30,7 @@ Platform-wide, cloud administrator-authored maintenance and service announcement
 
 ### Cloud Provider Admin / Cloud Infrastructure Admin
 
-As a Cloud Provider Admin or Cloud Infrastructure Admin, I want to create, update, and clear maintenance and service announcements for all or selected tenant organizations, choose Informational, Scheduled maintenance, or Incident severity, set optional start and end times, and choose UI, CLI, or both, so that tenants receive the right message at the right time and place.
+As a Cloud Provider Admin or Cloud Infrastructure Admin, I want to create, update, and clear maintenance and service announcements for all or selected tenant organizations, choose Informational, Scheduled maintenance, or Incident severity, set optional start and end times, and choose whether each announcement appears in the UI, the CLI, or both, so that tenants receive the right message at the right time and place.
 
 As a Cloud Provider Admin or Cloud Infrastructure Admin, I want Scheduled, Active, Ended, and Cleared filters that distinguish automatic expiry from manual clearing, so that I can coordinate announcements as conditions change.
 
@@ -45,6 +45,8 @@ As a Tenant Admin or Tenant User, I want one automatic CLI notice per eligible i
 As a Tenant Admin or Tenant User, I want notices to be accessible, ordered Incident → Scheduled maintenance → Informational, and displayed as Unicode plain text with `YYYY-MM-DD HH:mm UTC` dates, so that I can understand which condition matters most and when it applies.
 
 As a Tenant Admin or Tenant User, I want to dismiss informational notices for myself and have that dismissal persist across sessions, devices, UI, and CLI, and reappear only when the notice materially changes, so that I can reduce noise without hiding urgent or changed information.
+
+As a Tenant Admin or Tenant User, I want to list still-active informational notices that I personally dismissed without restoring their banner or automatic CLI notice, so that I can reread information I previously dismissed without reintroducing noise.
 
 ## Assumptions
 
@@ -63,12 +65,13 @@ As a Tenant Admin or Tenant User, I want to dismiss informational notices for my
 - Existing user account continuity across the UI and CLI
 - Existing shared tenant UI banner patterns and interactive CLI command behavior
 - Existing user-facing date and text presentation conventions
+- Existing OSAC event history, where suitable, for read-only administrator history
 
 ---
 
 ## Provenance
 
 Authored: revise @ prd 0.13.0 - 88d2544, workspace shirelbar80/OSAC-7058 @ a9e7a1f71
-Phases: draft, revise, revise
+Phases: draft, revise, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"a9e7a1f71","source_repo_branch":"shirelbar80/OSAC-7058","commits_behind_main":null,"commits_ahead_main":null,"main_ref":"main","phases":["draft","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.0","ai_workflows":"88d2544","source_repo":"a9e7a1f71","source_repo_branch":"shirelbar80/OSAC-7058","commits_behind_main":null,"commits_ahead_main":null,"main_ref":"main","phases":["draft","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->

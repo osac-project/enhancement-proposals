@@ -2,7 +2,7 @@
 
 ## Status
 
-- Rounds completed: 3
+- Rounds completed: 4
 - Open gaps: 0
 - Exit criteria met: Yes
 
@@ -288,3 +288,83 @@ Basic announcement creation, viewing, and deletion are baseline OSAC-75 capabili
 ## Remaining Gaps
 
 None. The PRD revision preserves the full feature while aligning it with the OSAC-75 foundation.
+
+---
+
+## Round 4 — Reviewer feedback and component coverage
+
+### R4.Q1: Should announcements always appear in both the UI and CLI?
+
+Avishay asked why an administrator can choose UI, CLI, or both instead of always using both.
+
+#### Answer
+
+Both surfaces support announcements. The administrator chooses whether an individual announcement appears in the UI, the CLI, or both. This preserves the accepted per-notice channel choice while making clear that neither surface is a substitute for the other.
+
+#### Impact
+
+The PRD keeps per-notice channel selection and makes clear that both surfaces support announcements.
+
+#### Decision (D14)
+
+Both the UI and CLI support announcements; the administrator chooses the applicable surface or surfaces for each announcement.
+
+---
+
+### R4.Q2: Should administrator history use OSAC Events?
+
+Avishay recommended storing history in OSAC Events rather than creating a new mechanism.
+
+#### Answer
+
+The PRD keeps the user-facing read-only history requirement. The design should evaluate reusing OSAC Events and may use it if it satisfies the required history.
+
+#### Impact
+
+The PRD adds OSAC event history as a dependency where suitable and leaves the storage mechanism to the design.
+
+#### Decision (D15)
+
+Read-only administrator history must be user-verifiable; the design should evaluate OSAC Events before proposing any new mechanism.
+
+---
+
+### R4.Q3: Should dismissed announcements remain discoverable, and should per-user dismissal be deferred?
+
+Avishay asked for a way to see dismissed announcements and noted that per-user dismissal may be difficult to implement.
+
+#### Answer
+
+Keep per-user dismissal in scope. Add explicit discoverability: users can list still-active informational notices they personally dismissed without restoring the ambient banner or automatic CLI notice. The design determines how dismissal is stored and whether existing per-user mechanisms can support it.
+
+#### Impact
+
+The PRD keeps the full feature scope, adds dismissed-notice discoverability, and moves implementation mechanics to design.
+
+#### Decision (D16)
+
+Dismissed informational notices remain available through an explicit list and do not automatically return to the banner or automatic CLI notice.
+
+---
+
+### R4.Q4: Does the PRD cover the issue’s affected components?
+
+OSAC-7058 lists Core, UI, and VMaaS as affected components.
+
+#### Answer
+
+Core is covered by tenant identity, authorization, and the announcement API foundation. UI is covered by the shared tenant UI and explicit list. VMaaS is now covered explicitly through shared tenant workflows that include virtual machine provisioning and management, without adding VM-specific targeting.
+
+#### Impact
+
+The PRD states that applicable announcements are visible across shared tenant workflows, including VM workflows, while remaining platform-wide.
+
+#### Decision (D17)
+
+The feature remains platform-wide and applies to shared tenant workflows, including virtual machine provisioning and management, without service-specific targeting.
+
+---
+
+## Remaining Gaps
+
+None. Reviewer feedback and component coverage are reflected in the PRD.
