@@ -15,7 +15,7 @@ Volumes created during ComputeInstance provisioning are invisible to the Storage
 - Delivery targets the OSAC 0.4 milestone.
 - Creating a ComputeInstance creates a corresponding Storage API volume for each required disk — boot disk and any additional disks — so that all volumes are tracked through the Storage API from the moment of provisioning.
 - Deleting a ComputeInstance deletes all of its associated OSAC volumes through the Storage API, preventing orphaned storage resources.
-- Volume IDs are visible in the ComputeInstance status and the UI, providing end-to-end traceability from the compute resource to the storage resource.
+- Volume IDs are visible in the ComputeInstance status, and volume names are visible in the UI, providing end-to-end traceability from the compute resource to the storage resource.
 - The UI displays the volume name for each ComputeInstance volume. It does not display a volume status: ComputeInstance volumes are inventory records stamped AVAILABLE at creation, so their state does not reflect actual disk readiness or vendor provisioning. Status display is deferred until [OSAC-7318](https://redhat.atlassian.net/browse/OSAC-7318) establishes the DataVolume-backed volume status lifecycle.
 
 ## Out of Scope
