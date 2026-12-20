@@ -49,7 +49,7 @@ Hooks:
 
 ### Automated EP Review
 
-PRs are reviewed automatically; the review appears as a comment.
+PRs with exactly one EP document (`prd.md`, `design.md` or `testplan.md`) are reviewed automatically; the review appears as a comment.
 
 ### Review Requirements
 
