@@ -4,25 +4,24 @@
 
 - **Feature:** [OSAC-6037](https://redhat.atlassian.net/browse/OSAC-6037) — Storage API integration for ComputeInstance volume lifecycle management.
 - **Design:** [design.md](design.md), Volume API record IDs correlated through DataVolume annotations while the existing ComputeInstance CR and corresponding Ansible-template path through AAP/CDI/vendor CSI remains in place.
-- **Total planned cases:** 10.
-- **Requirements covered:** backend creation, deletion and status/API visibility have planned cases. UI display remains separate design and work.
+- **Total planned cases:** 16 (10 backend, 6 UI).
+- **Requirements covered:** backend creation, deletion and status/API visibility have planned cases. The separately owned UI follow-up has planned console cases below.
 - **Interface changes covered:** all five active interface changes (IC-1, IC-3, IC-4, IC-5 and IC-6).
-- **Execution:** No implementation tests or cluster experiments were run for this revision. Planned cases are not claims of existing assertions or passing coverage.
-- **Baseline:** OSAC 0034f1eb6; [merged PRD at its pinned revision](https://github.com/osac-project/enhancement-proposals/blob/3da4e31a12a626f0571a42f076c89333c11a3e01/enhancements/OSAC-6037-storage-api-volume-lifecycle/prd.md).
+- **Baseline:** OSAC 0034f1eb6; [merged PRD at its pinned revision](https://github.com/osac-project/enhancement-proposals/blob/9b4e138fd4491ce8dfa34582c71bee87e4d012a7/enhancements/OSAC-6037-storage-api-volume-lifecycle/prd.md).
 
-The PRD has no FR/NFR identifiers. C, D, V and P below are local test-ID aliases for its actual In Scope and Dependencies bullets, not new published requirements. UI visibility is owned by separate design and work. This plan tests stable named requests to the Volume API, caller recovery of committed records after lost responses, persisted ComputeInstance IDs, the AAP annotation handoff and confirmed Volume-record removal after existing workload cleanup. Existing AAP/operator completion is the accepted acknowledgment; production PVC/PV/backend cleanup verification and manual-recovery behavior are outside this feature. Volume API implementation changes, new server-side idempotency guarantees and Storage-side status tracking are also outside scope. Extra physical disks created by Volume API alongside AAP are accepted under Storage ownership; this plan has no test or special merge gate proving their absence or record-only backend behavior. TC-P-01 retains actual API acceptance and record-removal checks, including LVMS request compatibility. TC-C-06 remains an explicit recovery release gate; mocked recovery or existing uniqueness code alone cannot satisfy it. [User: physical-disk duplication agreement with Storage]
+The PRD has no FR/NFR identifiers. C, D, V and P below are local test-ID aliases for its actual In Scope and Dependencies bullets, not new published requirements. UI visibility is owned by separate UI work, with console cases added to this plan. This plan tests stable named requests to the Volume API, caller recovery of committed records after lost responses, persisted ComputeInstance IDs, the AAP annotation handoff and confirmed Volume-record removal after existing workload cleanup. Existing AAP/operator completion is the accepted acknowledgment; production PVC/PV/backend cleanup verification and manual-recovery behavior are outside this feature. Volume API implementation changes, new server-side idempotency guarantees and Storage-side status tracking are also outside scope. Extra physical disks created by Volume API alongside AAP are accepted under Storage ownership; this plan has no test or special merge gate proving their absence or record-only backend behavior. TC-P-01 retains actual API acceptance and record-removal checks, including LVMS request compatibility. TC-C-06 remains an explicit recovery release gate; mocked recovery or existing uniqueness code alone cannot satisfy it. [User: physical-disk duplication agreement with Storage]
 
 | Local alias | Actual source | Design/interface mapping | Planned cases |
 |-------------|---------------|--------------------------|---------------|
 | C | In Scope — create a Storage API Volume record for each boot/additional disk and retain its ID from provisioning; user clarification — stable names and lost-response recovery | Sections 4.1–4.6; IC-1, IC-3 and IC-4 | TC-C-01, TC-C-02, TC-C-05, TC-C-06, TC-P-01 |
 | D | In Scope — delete all associated Volumes through Storage API; user clarification — consume existing workload completion, resolve registrations and confirm record absence before parent archival | Sections 4.1–4.3, 4.6–4.7; IC-5 and IC-6 | TC-D-01–03, TC-C-06, TC-P-01 |
-| V | In Scope — IDs in ComputeInstance status and UI | Backend status/API: Sections 4.2–4.3; IC-4. UI coverage is separate. | TC-V-01 |
+| V | In Scope — IDs in ComputeInstance status and Volume names in the UI | Backend status/API: Sections 4.2–4.3; IC-4. UI presentation is covered by separate UI work. | TC-V-01, TC-UI-01–05 |
 | P | Dependencies — private Storage Create/List/Get/Delete; user clarification — Storage owns extra physical allocations; no separate attach/detach prerequisite | Sections 4.1, 4.3, 4.7 and 8; IC-3 and IC-5 | TC-P-01, TC-C-06 |
 | Compatibility | Existing ComputeInstances and existing AAP physical disk flow; actual pre-AAP API requests | Sections 4.1 and 8; IC-1, IC-3, IC-5 and IC-6 | TC-C-02, TC-P-01, TC-S-01 |
 
 ## Planning evidence and ownership
 
-Unit, Envtest, component integration and Contract cases belong to DEV implementation work. Deployed cross-component user journeys belong to QE. No implementation or QE Tasks were created by this revision. The feature's UI display requirement is outside this design and plan.
+Unit, Envtest, component integration and Contract cases belong to DEV implementation work. Deployed cross-component user journeys belong to QE. The UI follow-up is outside the backend design; its separately owned console cases are planned here and tracked for automation by [OSAC-9313](https://redhat.atlassian.net/browse/OSAC-9313).
 
 Commands identify existing documented runners or explicitly proposed invocations from the listed working directories. Proposed assertions and test files do not exist yet. Existing runner availability does not mean a new case already runs. VMaaS DEV owns caller/API compatibility assertions; Storage owns extra physical disk handling and any separate API/reconciler/backend changes.
 
@@ -39,6 +38,7 @@ Storage owns any extra physical disks created by Volume API alongside AAP, inclu
 | H3 — AAP component integration | Existing create/delete targets under osac-aap/tests/integration/targets/compute_instance_create/ and compute_instance_delete/ | make test from osac-aap/ | Ansible dependencies, container engine and Kind; real role execution and Kubernetes metadata persistence. Minimal VM/CDI APIs with controlled workload behavior; no real CSI controller or vendor disk. | Existing baselines bypass some real tasks. Register the annotation case against actual creation tasks and retain existing deletion behavior in compatibility cases. No new physical-cleanup checker or checkpoint is planned. |
 | H4 — deployed VM lifecycle | Existing tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py and test_compute_instance_delete_during_provision.py | uv run pytest tests/e2e/vmaas/regression/test_compute_instance_storage_tier.py tests/e2e/vmaas/regression/test_compute_instance_delete_during_provision.py from repository root | Isolated deployed Fulfillment, operator, AAP, CDI/KubeVirt and usable vendor storage; tenant/infrastructure credentials and private API reads. Proposed fixtures control existing AAP job progression and hold a test-owned Volume-record finalizer through the existing API. No backend-absence verifier or CSI failure injection is required. | Existing runner; add annotation, existing AAP/CR completion, Volume Delete/Get and parent-finalizer ordering assertions. Early-cancellation and record-retention fixtures are required. This tier exercises the existing physical path but does not independently qualify backend deletion. |
 | H5 — VMaaS client to existing Volume API | Existing fulfillment-service/it/ deployed-service harness and it_volume_lifecycle_test.go; proposed caller-contract cases in it_compute_instance_volume_records_test.go | make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment from repository root | Kind, Helm, container engine, service images and auth fixtures; real private API, caller and PostgreSQL commits. Proposed barriers stop the dispatcher after its attempted marker commits but before invoking Create, or withhold a real committed Create response. A test-owned metadata.finalizers entry holds record deletion for Get/absence assertions and is removed by fixture teardown using the existing API. AAP/CDI/vendor progress is omitted or controlled; the operator is disabled. | Existing runner; new pre-Create crash retention, named recovery, Delete-accepted/Get-present, restart and eventual-NotFound cases are required. This tier qualifies record recovery and removal. API incompatibilities are external findings, not authorization for API changes. |
+| H-UI — deployed console | Existing Playwright VM journeys in `osac-ui/apps/e2e-tests/src/vmaas/`; extend the existing VM flow for the cases below. | Manual: authenticated browser against the deployment; working directory N/A. Proposed Playwright: `osac-ui/`; no case-specific command exists yet. See `osac-ui/apps/e2e-tests/README.md` in the OSAC repository. | Authorized disposable deployment with the UI, authentication, Fulfillment, VM provisioning, ready storage tier and capacity. LVMS is the planned backend; use real services, not mocked browser responses. | Runner exists; cases are not automated. UI CI is tracked by [OSAC-8858](https://redhat.atlassian.net/browse/OSAC-8858). |
 
 ### Boundary-to-case ownership
 
@@ -53,6 +53,8 @@ Storage owns any extra physical disks created by Volume API alongside AAP, inclu
 | Early cancellation, CR absence and existing parent-finalizer shortcuts → persistent record cleanup across restart | Controller unit and database component integration / Fulfillment DEV; deployed cancellation / QE | D-03, C-06 | H2/H1; H4 cancellation fixture; no new operator checkpoint or physical evidence gate |
 | Registration progress → existing public PROVISIONED reason/message → tenant API and CLI JSON/YAML output | Controller unit and component integration / DEV | C-01, C-05, C-06, V-01 | H1/H2; H5 supplies real uncertain-outcome recovery for C-06 |
 | Tenant-visible, read-only ComputeInstance status | Component integration and CLI unit / DEV | V-01 | H1/H2 |
+| VM Storage console and tenant isolation | Deployed browser E2E / QE | UI-01–05 | H-UI; component fixtures cover controlled error and loading states |
+| VM delete confirmation disk count | Deployed browser E2E / QE | UI-06 | H-UI; depends on OSAC-8718 |
 | Existing VM path and legacy ComputeInstances | Component integration / DEV | C-02, S-01 | H3, H4 |
 
 ### Timing and fault evidence
@@ -392,11 +394,100 @@ H5 has an existing runner but needs the VMaaS caller-contract fixtures and asser
 - Legacy AAP storage selection and deletion remain unchanged.
 - No managed record Delete is issued for an ID that was never persisted.
 
+## Console test cases — OSAC-7763
+
+These cases cover the VMaaS UI follow-up [OSAC-7763](https://redhat.atlassian.net/browse/OSAC-7763), not backend lifecycle or physical-disk cleanup. The Storage table is implemented by [OSAC-8717](https://redhat.atlassian.net/browse/OSAC-8717) and [OSAC PR #3119](https://github.com/osac-project/osac/pull/3119). The PRD requires Volume IDs in ComputeInstance status and Volume names in the UI; the table presents names, sizes and tiers, with IDs as fallback. Volume state is not covered by these cases. TC-UI-06 depends on deployment of the delete warning in [OSAC-8718](https://redhat.atlassian.net/browse/OSAC-8718).
+
+**Shared prerequisites:** An explicitly authorized disposable deployment containing the UI and backend feature, with working UI authentication, tenant-scoped users, VM provisioning, a ready LVMS-backed storage tier and sufficient compute and disk capacity. Verify tenant quota and default networking readiness; a provider admin may need to grant the disposable user tenant-admin access through a role binding. NetApp is not required for the planned LVMS run. [OSAC-6925](https://redhat.atlassian.net/browse/OSAC-6925) records a subsequent placeholder-topology implementation that differs from the original backend plan; it does not establish a deployed UI or LVMS lifecycle pass. Confirm the target build and usable storage before execution. Record the deployment/build, storage backend and tier, execution date and outcome. The existing VM Playwright journey configures a boot and additional disk; it can be extended, but does not yet assert these storage cases. No UI CI run is implied by the backend CI profile; the [runner container](https://github.com/osac-project/osac/pull/2461) is separate from CI integration.
+
+Use uniquely named test resources and record their IDs and ownership immediately after creation. Run cleanup on both success and failure: delete only verified run-owned VMs, wait for removal, and clean up any run-owned prerequisites in reverse dependency order. Do not delete shared fixtures. Protect credentials and tenant data in logs and browser artifacts. Use bounded waits for registration and provisioning, not fixed sleeps. A missing fixture, unavailable service or unobserved transient is **Not run**, not a pass. Capture failures and retained resources without secrets.
+
+**Tier and status:** All six cases are QE-owned deployed browser E2E, proposed for Playwright under `osac-ui/apps/e2e-tests/src/vmaas/`; none has been automated. Use the real UI, proxy, authentication and service responses. Existing UI component tests in PR #3119 use controlled fixtures for loading, error, missing-record, fallback, empty-state and pagination behavior; they are supporting coverage, not evidence of a deployed browser pass. Do not deliberately damage shared resources to trigger failure states.
+
+### TC-UI-01: Show registered boot and additional disks
+
+**Interface Change:** IC-4 (status visibility); UI presentation follows OSAC-8717.
+**Priority:** High
+**Tier / owner / harness:** Deployed E2E / QE / H-UI.
+
+1. As a Tenant User, create a run-owned VM with a boot disk and one additional disk of different sizes, using a ready LVMS tier. Record the VM ID and wait for registration and provisioning.
+2. Read the VM's `status.volumes` and corresponding public Volume records with the same authorized tenant identity; record each disk key, ID, Volume name, size and tier as the comparison oracle.
+3. Open the VM's Storage section, wait for the details to load and compare each displayed row with its corresponding record. Refresh and repeat the comparison. During loading, IDs and placeholder sizes may appear temporarily; wait for the completed Volume reads before comparing names, sizes and tiers.
+
+**Expected on the merged UI:** `Storage (2)` is shown with exactly two rows, the record name (or ID if the name is unavailable), correct size and tier for each disk, and a **Boot disk** label only on the boot row. Values remain correct after refresh. The Conditions table remains available. A missing record or failed read is not a successful comparison.
+
+### TC-UI-02: Storage help and read-only controls
+
+**Interface Change:** UI presentation follows OSAC-8717.
+**Priority:** High
+**Tier / owner / harness:** Deployed E2E / QE / H-UI.
+
+1. Open the Storage section of the VM from TC-UI-01 and activate its help control.
+2. Inspect the Storage table and section for disk controls. Tier-description details are outside this case; see G12.
+
+**Expected:** Help explains that disks are created with the VM, cannot be added on this page afterward and are deleted with the VM. There is no Actions column, add/edit disk action or copy control in this section. Tier-description details are not asserted as part of the current case; do not count them as verified.
+
+### TC-UI-03: Empty or registration-pending Storage
+
+**Interface Change:** IC-4 (registration status); UI presentation follows OSAC-8717.
+**Priority:** High
+**Tier / owner / harness:** Deployed E2E / QE / H-UI.
+
+1. For each fixture below, read the run-owned VM's public `status.volumes` and PROVISIONED condition, then open Storage while the list is empty. Verify the state using the real deployed API, not mocked browser responses.
+2. Record the result separately for each condition. If its fixture or state is unavailable, mark that scenario Not run and record the blocker under the QE follow-up; never change shared infrastructure to force it.
+
+| Empty-list scenario | Safe deployed fixture / follow-up |
+|---------------------|-----------------------------------|
+| PROVISIONED=True | Use a verified run-owned legacy VM created before Volume registration, with an empty public list and true condition, if an isolated legacy fixture is available. Otherwise Not run; QE to arrange one under OSAC-9313. |
+| `VolumeRegistrationPending` | In a fully isolated disposable deployment, use a test-owned registration barrier to hold the first disk before its Volume ID is recorded; confirm the real public condition and empty list. The barrier is proposed, not an existing fixture; if unavailable or the state is missed, Not run; QE and Fulfillment DEV to establish it under OSAC-9313. |
+| `VolumeRegistrationFailed` | In the same isolated setup, inject a controlled registration failure for the run-owned VM through an authorized test-only service fixture, then confirm the real public condition and empty list. This fixture is proposed; if unavailable or no matching condition appears, Not run; QE and Fulfillment DEV to establish it under OSAC-9313. |
+| Other or absent condition | Use a run-owned VM whose public empty list and other or absent PROVISIONED condition can be observed, for example during early creation; if the state cannot be captured reproducibly, Not run; QE to identify a safe fixture under OSAC-9313. |
+
+Release any test-only barrier or failure injection during teardown and verify removal of run-owned resources. Do not deliberately disrupt a shared service or alter a public response.
+
+**Expected:** `Storage (0)` appears without a volume table. A PROVISIONED=True fixture shows `No volumes registered.`; a pending-reason fixture shows `Volume registration pending`; a `VolumeRegistrationFailed` fixture shows `Volume registration failed`; other conditions show `Storage details pending`. The Conditions section remains available. Each unavailable state is Not run; a transient that was never observed cannot pass.
+
+### TC-UI-04: Paginate registered disks
+
+**Interface Change:** UI presentation follows OSAC-8717.
+**Priority:** Medium
+**Tier / owner / harness:** Deployed E2E / QE / H-UI.
+
+1. In an isolated deployment with sufficient quota, capacity and supported per-VM disk limits, create a run-owned VM with one boot disk and at least five additional disks on the ready LVMS tier. Record the authorized status and Volume records. Wait for registration and open Storage. If the deployment or catalog cannot support this fixture safely, mark pagination Not run and have QE and UI owners establish a supported fixture under OSAC-9313.
+2. Visit every page in order and collect the displayed rows. Compare the complete collection against the recorded records for omissions and duplicates, then return to the first page. Also inspect the two-disk VM from TC-UI-01.
+
+**Expected:** The heading count matches the full registered list. With the default page size, the first page has five rows and subsequent pages expose the remaining rows without omissions or duplicates. Navigation returns to the original rows. The two-disk table has no pagination control. If six disks cannot be provisioned safely, this case is Not run; fixture-based component pagination tests do not replace it.
+
+### TC-UI-05: Keep VM storage private between tenants
+
+**Interface Change:** IC-4 (tenant-visible status); UI presentation follows OSAC-8717.
+**Priority:** High
+**Tier / owner / harness:** Deployed E2E / QE / H-UI.
+
+1. Use independent non-admin users in tenants A and B with no cross-tenant access. Each has a run-owned VM with registered disks; record the VM URLs and Volume IDs using the respective authorized user.
+2. As B, verify B's own VM and storage rows are visible. Use B's tenant-authenticated public `Volumes/Get` to read B's own Volume ID as a positive control. Search for A's unique VM name and attempt A's recorded VM URL. Inspect relevant successful browser responses in memory for A's VM and Volume identifiers; do not print response bodies.
+3. As B, call the same public `Volumes/Get` for A's known Volume ID. Then, as A, successfully read that same ID using A's tenant identity and verify A can still view its own VM and storage rows. Keep identities and credentials isolated.
+
+**Expected:** B sees its own VM and storage and can read its own Volume; A can read its own Volume. B's direct read of A's known Volume is denied or returns not found without the Volume record or its details. B cannot view A's VM or storage; A's VM and Volume identifiers do not appear in B's relevant successful responses, and direct navigation does not render A's details. A successful cross-tenant Volume read is a failure. Authentication failure, server error, missing positive controls or an unavailable second tenant makes the isolation check inconclusive, not a pass.
+
+### TC-UI-06: Warn before deleting attached disks
+
+**Interface Change:** Separate delete-confirmation UI in OSAC-8718.
+**Priority:** High
+**Tier / owner / harness:** Deployed E2E / QE / H-UI.
+**Dependency:** OSAC-8718 is intended for this release but must be implemented and deployed before this case can pass.
+
+1. On the verified run-owned two-disk VM, open the delete confirmation. Inspect the warning, then cancel and verify the VM and storage remain visible.
+2. Reopen the confirmation and, with authorization to delete this run-owned VM, confirm deletion. Wait until that VM is removed from the tenant's list.
+3. If a safe run-owned VM fixture with zero registered volumes is available, open its delete confirmation and cancel.
+
+**Expected:** For two registered volumes, the modal states the count and that attached disks are permanently deleted and the action cannot be undone; it does not list individual disks. Cancel leaves the VM and its storage visible. Confirm removes the selected VM from the list. With zero registered volumes, the existing confirmation has no disk-count sentence; if that fixture is unavailable, the zero-volume check is Not run. This case does not prove Volume-record ordering or physical-disk deletion; backend cases cover their own boundaries.
+
 ## Gaps
 
 ### Requirement Coverage Gaps
 
-The backend portions of the PRD's create, delete and status visibility behaviors have planned cases. The UI portion of visibility is outside this design and requires separate UI work. Extra physical disk allocation is accepted under Storage ownership and has no absence test or special merge gate. TC-P-01 retains actual API acceptance, including the unresolved LVMS topology compatibility, and TC-C-06's recovery contract remains an explicit release blocker until qualified against real API/database commits. Deletion coverage uses the accepted existing AAP/operator completion boundary and adds confirmed record removal before parent archival. TC-D-01 covers deployed ordering, TC-D-02 retry/confirmation failures, TC-D-03 early cancellation/restart/finalizer branches and TC-P-01 the real API/database contract.
+The backend portions of the PRD's create, delete and status visibility behaviors have planned cases. UI visibility is outside the backend design but has separately owned console cases in this plan. Extra physical disk allocation is accepted under Storage ownership and has no absence test or special merge gate. TC-P-01 retains actual API acceptance, including the unresolved LVMS topology compatibility, and TC-C-06's recovery contract remains an explicit release blocker until qualified against real API/database commits. Deletion coverage uses the accepted existing AAP/operator completion boundary and adds confirmed record removal before parent archival. TC-D-01 covers deployed ordering, TC-D-02 retry/confirmation failures, TC-D-03 early cancellation/restart/finalizer branches and TC-P-01 the real API/database contract.
 
 ### Interface Change Coverage Gaps
 
@@ -404,7 +495,7 @@ The backend portions of the PRD's create, delete and status visibility behaviors
 |-----------|-------|
 | IC-1 | TC-C-02, TC-S-01 |
 | IC-3 | TC-C-01, TC-C-05, TC-C-06, TC-P-01 |
-| IC-4 | TC-C-01, TC-C-05, TC-C-06, TC-V-01 |
+| IC-4 | TC-C-01, TC-C-05, TC-C-06, TC-V-01, TC-UI-01, TC-UI-03, TC-UI-05 |
 | IC-5 | TC-C-06, TC-D-01, TC-D-02, TC-D-03, TC-P-01 |
 | IC-6 | TC-C-06, TC-D-01, TC-D-02, TC-D-03, TC-S-01 |
 
@@ -417,26 +508,27 @@ The backend portions of the PRD's create, delete and status visibility behaviors
 | G4 | Existing AAP tests need a registered case that executes real DataVolume tasks and checks annotation while proving source/class selection is unchanged. | AAP DEV; add assertions to H3 in the OSAC-6040 implementation work. |
 | G5 | H4 needs fixtures for existing AAP job progression, early cancellation and test-owned Volume-record finalizer retention, plus ordered assertions for TC-D-01/03. Add them in an isolated stack using current AAP deletion tasks. Backend absence verification is not required by the accepted contract. | QE with VMaaS support; [OSAC-6040](https://redhat.atlassian.net/browse/OSAC-6040). Concrete QE Task not created. |
 | G6 | The PRD's standalone-delete wording conflicts with existing public Volume CRUD behavior. Clarify the requirement; this feature uses existing Volume API authorization and introduces no deletion-policy change. | PRD owner; [OSAC-6037](https://redhat.atlassian.net/browse/OSAC-6037). |
-| G7 | UI display of ComputeInstance Volume IDs is outside this backend design and plan. Link the separate UI design/work when its tracking issue is available. | UI owner; parent feature [OSAC-6037](https://redhat.atlassian.net/browse/OSAC-6037). |
+| G7 | UI console cases TC-UI-01–06 are not automated. TC-UI-06 depends on deployment of OSAC-8718, and safe fixtures are needed for empty states and pagination. UI CI is not yet connected. | QE and UI owner; [OSAC-7763](https://redhat.atlassian.net/browse/OSAC-7763), automation [OSAC-9313](https://redhat.atlassian.net/browse/OSAC-9313), [OSAC-8717](https://redhat.atlassian.net/browse/OSAC-8717), [OSAC-8718](https://redhat.atlassian.net/browse/OSAC-8718) and [OSAC-8858](https://redhat.atlassian.net/browse/OSAC-8858). |
 | G8 | Add Fulfillment Get/Delete cleanup before every existing parent-finalizer release path. Extend H2/H1 with TC-D-02/03 for partial deletion, pending records, lookup failures, cancellation and restart. Existing AAP/operator completion remains a consumed dependency. | Fulfillment DEV; [OSAC-6040](https://redhat.atlassian.net/browse/OSAC-6040). Concrete Tasks not created. No new AAP physical check, operator cleanup checkpoint or Volume API implementation is included. |
 | G9 | Add H5 pre-Create crash barriers, request traces and response-loss/restart cases for TC-C-06, plus real Delete/Get/finalizer-retention assertions for TC-P-01, including normal deletion-pending visibility and archival. Qualify name uniqueness, the private API's `system` creator independently of the parent creator, and exact parent-scope reads. Mocked clients cannot qualify the recovery release gate. | VMaaS DEV; [OSAC-6040](https://redhat.atlassian.net/browse/OSAC-6040), concrete implementation Task not created. |
+| G11 | TC-UI-03 requires ready-empty, pending, failed and other-condition fixtures; TC-UI-04 requires a six-disk fixture. Track each unavailable deployed scenario as Not run; component fixtures are supporting coverage only. | QE with UI/Fulfillment DEV; [OSAC-9313](https://redhat.atlassian.net/browse/OSAC-9313). |
+| G12 | Confirm the scope of tier-description details before adding a required assertion. Consistent resource-details interactions are tracked by OSAC-8990. The Storage help control remains covered by TC-UI-02. | UI owner and QE; [OSAC-8990](https://redhat.atlassian.net/browse/OSAC-8990), [OSAC-9313](https://redhat.atlassian.net/browse/OSAC-9313). |
 
 Registration-condition coverage is planned within TC-C-01/05/06 and TC-V-01. H1/H2 still need the Pending/Failed message, retry, workload handoff, public API visibility and existing CLI JSON/YAML assertions; Fulfillment DEV owns them under OSAC-6040. They add no new condition type or Storage observer. TC-C-05 now also maps to IC-4 because it checks the public failure and retry condition.
 
-No new Jira issues were created, and no follow-up URLs were inferred. The former Storage implementation/status-tracking cases TC-C-03 and TC-C-04 and gap G3 remain outside this feature. TC-C-05 covers known caller outcomes; TC-C-06 retains the lost-response and pre-Create crash contract using existing capabilities. TC-D-01/02/03 retain their IDs and IC mappings and exercise the accepted existing-workload/record-removal contract. Their earlier independent physical-cleanup assertions and the proposed H6 operator-checkpoint harness are superseded. TC-P-02 and H7 are retired after the user's physical-duplication agreement with Storage; their IDs are not reused. Actual API acceptance remains in TC-P-01, while zero-allocation/backend-operation qualification and its special merge gate are removed. Release qualification still requires the documented real API fixtures and passing record-recovery evidence.
+The former Storage implementation/status-tracking cases TC-C-03 and TC-C-04 and gap G3 remain outside this feature. TC-C-05 covers known caller outcomes; TC-C-06 retains the lost-response and pre-Create crash contract using existing capabilities. TC-D-01/02/03 retain their IDs and IC mappings and exercise the accepted existing-workload/record-removal contract. Their earlier independent physical-cleanup assertions and the proposed H6 operator-checkpoint harness are superseded. TC-P-02 and H7 are retired after the user's physical-duplication agreement with Storage; their IDs are not reused. Actual API acceptance remains in TC-P-01, while zero-allocation/backend-operation qualification and its special merge gate are removed. Release qualification still requires the documented real API fixtures and passing record-recovery evidence.
 
 ## Summary
 
 | Metric | Count |
 |--------|-------|
-| Planned test cases | 10 |
+| Planned test cases | 16 (10 backend, 6 UI) |
 | Critical | 8 |
-| High | 2 |
-| Medium | 0 |
+| High | 7 |
+| Medium | 1 |
 | Low | 0 |
-| Automated (planned) | 10 |
-| Manual | 0 |
+| Cases proposed for eventual automation | 16 |
+| UI cases automated | 0 / 6 |
 | Backend PRD groups with planned cases | 4 / 4 |
-| UI visibility covered by this plan | No; separately owned |
+| UI console cases | 6 planned; not automated |
 | Active backend interface changes with planned cases | 5 / 5 |
-| Cases executed during drafting/revision | 0 |
