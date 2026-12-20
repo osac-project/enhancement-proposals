@@ -456,7 +456,7 @@ Release any test-only barrier or failure injection during teardown and verify re
 **Tier / owner / harness:** Deployed E2E / QE / H-UI.
 
 1. In an isolated deployment with sufficient quota, capacity and supported per-VM disk limits, create a run-owned VM with one boot disk and at least five additional disks on the ready LVMS tier. Record the authorized status and Volume records. Wait for registration and open Storage. This fixture has not been verified on Titan60; if the deployment or catalog cannot support it safely, mark pagination Not run and have QE and UI owners establish a supported fixture under OSAC-9313.
-2. Inspect the first page, navigate to the next page and return; compare all displayed rows against the recorded records. Also inspect the two-disk VM from TC-UI-01.
+2. Visit every page in order and collect the displayed rows. Compare the complete collection against the recorded records for omissions and duplicates, then return to the first page. Also inspect the two-disk VM from TC-UI-01.
 
 **Expected:** The heading count matches the full registered list. With the default page size, the first page has five rows and subsequent pages expose the remaining rows without omissions or duplicates. Navigation returns to the original rows. The two-disk table has no pagination control. If six disks cannot be provisioned safely, this case is Not run; fixture-based component pagination tests do not replace it.
 
