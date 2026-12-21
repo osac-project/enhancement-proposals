@@ -38,42 +38,29 @@ clients require, and where are the exceptions?"
 
 ## In Scope
 
-- A single stated TLS floor for every OSAC-owned endpoint and client
-  across the monorepo components, readable from the published
-  documentation by a person with no source-code access: the floor, and
-  every exception with its reason, its actual minimum and its owner.
-  Nothing sits below the floor silently.
-- OSAC enforces its own fixed floor rather than honoring the OpenShift
-  cluster TLS security profile. OCP's Intermediate profile permits
-  TLS 1.2, below the line fulfillment-service already enforces, so
-  inheriting the cluster profile could silently lower the floor;
-  deployments pinned to a stricter profile are unaffected, and
-  deployments that cannot offer TLS 1.3 everywhere express it through
-  the exception policy. The decision and its consequences are recorded
-  in the deployment documentation, not left implicit in code.
-- The bundled Keycloak, OpenBao, Postgres and Kafka deployed by the
-  installer reject TLS below the floor in a fresh install, while
-  tenant login and the platform's own client traffic keep working.
-- Deployment documentation states the minimum TLS a customer-managed
-  Keycloak, OpenBao, Postgres or Kafka instance must offer, so
-  compatibility can be checked before the handshake fails in
-  production.
-- A CI scan of a test installation that fails the build when an OSAC
-  endpoint or client falls below the floor and is not on the published
-  exception list, and whose pass/fail result is visible on the
-  pipeline run.
-- Provisioning against a BMC appliance that cannot negotiate the floor
-  but meets the exception's TLS 1.2 minimum keeps working through the
-  documented exception; a BMC below that minimum fails provisioning
-  with an actionable message naming the firmware upgrade path.
+This increment covers TLS version policy for OSAC-owned server
+endpoints and outbound clients across VMaaS, CaaS, BMaaS, and MaaS,
+including Enclave deployments. It covers tenant sign-in, API and CLI
+access, bare-metal provisioning, and deployment with bundled or
+supported customer-managed identity, secrets, database, and messaging
+services. The floor and its CI evidence travel as one increment: the
+evidence is what shows whether the policy actually holds.
 
-These travel as one increment because each part makes the others
-meaningful: the scan is what makes the floor enforceable in CI rather
-than a document nobody checks, and the bundled and customer-managed
-settings are the same floor applied to the two deployment modes. The
-enforcement mechanics — which component enforces each TLS hop, the
-scanner's design, and the per-client evidence matrix — belong to the
-design EP and its test plan, not here.
+- What CI must show: retained, version-specific pass/fail evidence for
+  the in-scope endpoints and clients, with an endpoint or client below
+  the floor and absent from the published exception list failing the
+  run. Scanner mechanics and per-client proof belong to the design EP
+  and its test plan.
+- OSAC's documented TLS 1.3 floor is fixed: the OpenShift cluster TLS
+  profile cannot lower it. On clusters pinned to a stricter profile,
+  the stricter profile governs and OSAC's floor remains the minimum
+  OSAC itself enforces; a deployment that cannot offer TLS 1.3
+  everywhere expresses it through the exception policy, not through
+  the cluster profile.
+- The bundled services are held to the floor both in fresh installs
+  and in upgrades of existing installations that the installer
+  manages; in-place fleets that cannot yet meet the floor use the
+  exception policy.
 
 ## Out of Scope
 
@@ -94,9 +81,10 @@ design EP and its test plan, not here.
 ### Cloud Infrastructure Admin
 
 - As a Cloud Infrastructure Admin, I want a published statement of the
-  minimum TLS version every OSAC endpoint and client enforces, with the
-  enumerated exceptions, so that I can answer compliance questions
-  about the platform without reading source code.
+  minimum TLS version every OSAC endpoint and client enforces, with
+  every exception carrying its reason, its actual minimum and its
+  owner, so that I can answer compliance questions about the platform
+  without reading source code.
 - As a Cloud Infrastructure Admin, I want the CI pipeline to scan the
   deployed platform for TLS compliance and keep the scan results, so
   that I have evidence the floor holds on the version I am deploying,
@@ -104,13 +92,13 @@ design EP and its test plan, not here.
 
 ### Cloud Provider Admin
 
-- As a Cloud Provider Admin, I want every communication path the
-  platform serves, internal and external alike, to keep working and
-  stay secure when the floor is raised, so that the hardening is
-  invisible to tenants whose tools negotiate TLS 1.3 (every current
-  browser and the supported osac CLI do); integrations limited to
-  TLS 1.2 must be upgraded before the adoption, as the Tenant Admin
-  story states.
+- As a Cloud Provider Admin, I want the named workflows — browser
+  sign-in, API and CLI access, and connectivity to the supported
+  bundled or customer-managed services — to keep working and stay
+  secure when the floor is raised, so that the hardening is invisible
+  to tenants using TLS 1.3-capable tooling (current browsers and the
+  supported osac CLI qualify); integrations limited to TLS 1.2 must be
+  upgraded before the adoption, as the Tenant Admin story states.
 - As a Cloud Provider Admin, I want my tenants' own communication with
   the platform, from their tools to the services they consume, held to
   the same stated floor, so that I can answer their security questions
@@ -124,10 +112,15 @@ design EP and its test plan, not here.
   documentation, so that I can check compatibility before the
   handshake fails in production.
 - As a Cloud Infrastructure Admin provisioning bare metal, I want the
-  BMC and Netbox clients' TLS behavior to be an enumerated exception
-  (or a configurable minimum) rather than an accidental default, so
-  that provisioning against older hardware keeps working and I know
-  exactly what that cost is in security terms.
+  BMC client to be an enumerated exception with TLS 1.2 as its
+  documented minimum, so that provisioning against older hardware
+  keeps working; a BMC below that minimum fails provisioning with an
+  actionable message naming the firmware upgrade path, and I know
+  exactly what the exception costs in security terms.
+- As a Cloud Infrastructure Admin using NetBox for inventory, I want
+  the NetBox client to either meet the floor or carry its own
+  documented exception entry, decided separately from the BMC one, so
+  that I know which appliances the platform requires to be upgraded.
 
 ### Tenant Admin
 
@@ -150,7 +143,8 @@ design EP and its test plan, not here.
   the Keycloak floor change is invisible to users.
 - The supported AAP versions offer TLS 1.3 on their API endpoint; if
   verification finds an in-support AAP that does not, the AAP client
-  becomes an enumerated exception rather than a blocker.
+  is a candidate for the exception policy and goes through its review
+  like any other entry — it is not pre-approved here.
 - Real-world BMC firmware and Netbox appliances in the field include
   TLS 1.2-only implementations; the exception policy exists for them.
 
