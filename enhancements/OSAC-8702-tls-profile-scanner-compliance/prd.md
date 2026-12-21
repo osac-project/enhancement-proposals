@@ -12,15 +12,24 @@ Today a cloud provider can deploy OSAC and not know what TLS its moving
 parts actually require. The fulfillment-service API surface and the
 osac-ui proxy enforce a TLS 1.3 minimum (delivered by OSAC-4383), but
 every other component sits below that line: the operators' webhook and
-metrics servers, the operator's clients to fulfillment, the CSI driver's
-clients, the Kafka clients, and the bare-metal clients to BMC and Netbox
-all allow TLS 1.2 or fall back to library defaults. The bundled
-infrastructure services the installer deploys — Keycloak, OpenBao,
-Postgres, Kafka — run on their platform defaults (TLS 1.2), and nothing
-in CI checks any of it: a regression that silently lowers a TLS floor
-would ship unnoticed. For deployments that point OSAC at customer-managed
-Keycloak, OpenBao, Postgres, or Kafka instances, the TLS versions our
-clients require exist only as undocumented behavior in code.
+metrics servers, the operator's clients to fulfillment, the CSI
+driver's clients, the Kafka clients, and the bare-metal clients to BMC
+and Netbox all allow TLS 1.2 or fall back to library defaults. The
+bundled infrastructure services the installer deploys — Keycloak,
+OpenBao, Postgres, Kafka — run on their platform defaults (TLS 1.2),
+and nothing in CI checks any of it: a regression that silently lowers
+a TLS floor would ship unnoticed. For deployments that point OSAC at
+customer-managed Keycloak, OpenBao, Postgres, or Kafka instances, the
+TLS versions our clients require exist only as undocumented behavior
+in code.
+
+This affects every OSAC service — VMaaS, CaaS, BMaaS and MaaS all ride
+the same API surface, the same bundled infrastructure and the same
+internal clients, and the Enclave deployment experience inherits the
+installer's settings. The user workflows in scope: tenant login,
+consuming any service through the API or supported CLI, provisioning
+bare metal against fielded hardware, and deploying OSAC against
+customer-managed infrastructure services.
 
 If this is not addressed, OSAC carries a split security posture that is
 invisible to the people accountable for it, and the platform cannot
@@ -30,27 +39,41 @@ clients require, and where are the exceptions?"
 ## In Scope
 
 - A single stated TLS floor for every OSAC-owned endpoint and client
-  across the monorepo components, replacing the current split posture.
-- A documented exception policy: any endpoint or client that must stay
-  below the floor (hardware-facing clients are the expected cases) is
-  enumerated with its reason, its actual minimum, and its owner —
-  nothing silently below the floor.
-- The bundled infrastructure services (Keycloak, OpenBao, Postgres,
-  Kafka) deployed by the installer at the stated floor instead of
-  platform defaults.
-- Explicit, documented compatibility requirements for deployments that
-  point OSAC at customer-managed instances of those services, replacing
-  the implicit requirements that exist in code today.
-- A TLS scanner step in CI that runs against a test installation,
-  fails the build when an OSAC endpoint or client falls below the floor
-  and is not on the documented exception list, and retains its results
-  as evidence (a scan report archived as a CI artifact attached to the
-  pipeline run). The scanner consumes the same published exception
-  list the policy documents, so the scan and the docs cannot drift
-  apart.
-- A recorded decision on whether OSAC honors the OpenShift cluster TLS
-  security profile or enforces its own fixed floor, with the reasoning
-  and its consequences written down.
+  across the monorepo components, readable from the published
+  documentation by a person with no source-code access: the floor, and
+  every exception with its reason, its actual minimum and its owner.
+  Nothing sits below the floor silently.
+- OSAC enforces its own fixed floor rather than honoring the OpenShift
+  cluster TLS security profile. OCP's Intermediate profile permits
+  TLS 1.2, below the line fulfillment-service already enforces, so
+  inheriting the cluster profile could silently lower the floor;
+  deployments pinned to a stricter profile are unaffected, and
+  deployments that cannot offer TLS 1.3 everywhere express it through
+  the exception policy. The decision and its consequences are recorded
+  in the deployment documentation, not left implicit in code.
+- The bundled Keycloak, OpenBao, Postgres and Kafka deployed by the
+  installer reject TLS below the floor in a fresh install, while
+  tenant login and the platform's own client traffic keep working.
+- Deployment documentation states the minimum TLS a customer-managed
+  Keycloak, OpenBao, Postgres or Kafka instance must offer, so
+  compatibility can be checked before the handshake fails in
+  production.
+- A CI scan of a test installation that fails the build when an OSAC
+  endpoint or client falls below the floor and is not on the published
+  exception list, and whose pass/fail result is visible on the
+  pipeline run.
+- Provisioning against a BMC appliance that cannot negotiate the floor
+  but meets the exception's TLS 1.2 minimum keeps working through the
+  documented exception; a BMC below that minimum fails provisioning
+  with an actionable message naming the firmware upgrade path.
+
+These travel as one increment because each part makes the others
+meaningful: the scan is what makes the floor enforceable in CI rather
+than a document nobody checks, and the bundled and customer-managed
+settings are the same floor applied to the two deployment modes. The
+enforcement mechanics — which component enforces each TLS hop, the
+scanner's design, and the per-client evidence matrix — belong to the
+design EP and its test plan, not here.
 
 ## Out of Scope
 
@@ -104,7 +127,7 @@ clients require, and where are the exceptions?"
   BMC and Netbox clients' TLS behavior to be an enumerated exception
   (or a configurable minimum) rather than an accidental default, so
   that provisioning against older hardware keeps working and I know
-  exactly what that costs in security terms.
+  exactly what that cost is in security terms.
 
 ### Tenant Admin
 
@@ -131,28 +154,6 @@ clients require, and where are the exceptions?"
 - Real-world BMC firmware and Netbox appliances in the field include
   TLS 1.2-only implementations; the exception policy exists for them.
 
-## Decisions
-
-- **BMC provisioning outcome below the floor.** Provisioning continues
-  through the documented exception, not a hard failure: the bare-metal
-  BMC client is enumerated with TLS 1.2 as its actual minimum, and a BMC
-  that can negotiate that keeps provisioning (the story's requirement —
-  older hardware stays provisionable). A BMC below TLS 1.2 fails
-  provisioning with an actionable message that names the firmware
-  upgrade path. Reasoning: breaking provisioning on fielded hardware
-  would make the floor a deployment blocker, while a bounded exception
-  keeps the security cost explicit and reviewed.
-- **Fixed floor vs OpenShift cluster profile.** OSAC enforces its own
-  fixed floor (TLS 1.3) rather than honoring the cluster TLS security
-  profile. Reasoning: OCP's own Intermediate profile permits TLS 1.2,
-  which is below the line fulfillment-service already enforces, so
-  inheriting the cluster profile could silently lower our floor; a
-  fixed floor is also what makes the CI scanner's pass/fail rule
-  stable across clusters. Consequence: deployments on clusters
-  pinned to a stricter profile are unaffected, and deployments that
-  cannot offer TLS 1.3 everywhere must use the exception policy
-  rather than the cluster profile to express it.
-
 ## Dependencies
 
 - **OSAC-4383 (transport & API security hardening, closed):** delivered
@@ -165,41 +166,3 @@ clients require, and where are the exceptions?"
   customer-managed Keycloak a first-class deployment mode; the
   documented external-instance TLS requirement must land with or after
   it.
-
-## Acceptance Criteria
-
-- A person with no source-code access can state OSAC's TLS floor and
-  every exception to it from the published documentation alone.
-- The fixed-floor-vs-cluster-profile decision is recorded in the
-  deployment documentation with its reasoning and consequences, not
-  left implicit in code.
-- A CI run against a test installation scans the platform's TLS
-  endpoints and clients; the scan report is archived as a CI artifact
-  attached to the pipeline run (retained per the pipeline's artifact
-  retention policy), a below-floor endpoint or client *absent from
-  the exception list* fails the build, and a listed exception passes
-  with its entry recorded in the scan report.
-- OSAC's *clients* are held to the floor too, and not only by
-  assertion: an endpoint scan does not prove client behavior, so each
-  OSAC client (operators' webhook and metrics clients, fulfillment
-  clients, the CSI driver's and Kafka clients, the bare-metal BMC and
-  Netbox clients) is shown — via its own tests or recorded scan
-  evidence — to reject a below-floor peer, or is an enumerated
-  exception. A client with no evidence and no exception entry fails
-  the review, exactly as an endpoint would.
-- For every TLS hop in the platform, the component that *enforces* the
-  floor is named with evidence: the Gateway listeners' TLS
-  configuration on the ingress path, the Gateway-to-backend TLS
-  policy for the connection behind the Gateway, and each service's own
-  listener config where OSAC terminates TLS directly. Each hop either
-  has scan evidence at the floor or an explicit exception entry — no
-  hop is covered by silence.
-- The bundled Keycloak, OpenBao, Postgres, and Kafka in a fresh install
-  reject TLS below the floor; tenant login and the platform's own
-  client traffic continue to work.
-- Deployment documentation states the minimum TLS a customer-managed
-  Keycloak, OpenBao, Postgres, or Kafka instance must offer.
-- Provisioning against a BMC appliance that cannot negotiate the floor
-  but meets the exception's TLS 1.2 minimum continues to work through
-  the documented exception; a BMC below that minimum fails provisioning
-  with an actionable message naming the firmware upgrade path.
