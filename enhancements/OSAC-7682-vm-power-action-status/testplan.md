@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature:** OSAC-7682, Show progress and failures for VM start, stop and restart.
-- **Total planned test cases:** 27, including parameterized rows.
+- **Total planned test cases:** 30, including parameterized rows and the recovery variant.
 - **Requirements with planned cases:** 7 of 7 PRD requirement groups.
 - **Interface changes with planned cases:** 6 of 6. No cases have been run. See the execution matrix and gaps below.
 
@@ -26,7 +26,7 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 | TC-R4-01 | Confirm the observed Start or Stop outcome | IC-6 | critical |
 | TC-R4-02 | Withhold completion when the target observation is missing | IC-2 | critical |
 | TC-R5-01 | Bound the Restart snapshot lookup | IC-2 | critical |
-| TC-R5-02 | Verify a Restart with a running replacement | IC-6 | critical |
+| TC-R5-02 | Verify a Restart with a running replacement | IC-2, IC-6 | critical |
 | TC-R5-03 | Retain the last verified Restart time | IC-1 | critical |
 | TC-R6-01 | Keep report visibility within existing VM permissions | IC-1 | critical |
 | TC-R6-02 | Reject client writes to the report | IC-1 | critical |
@@ -241,6 +241,7 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 |---|---|---|---|
 | Start | `Stopped` | `START`, VM state `Running` | VM status `Running`, strategy `Always`, and a VMI in phase `Running` whose owner UID matches the VM UID. |
 | Stop | `Running` | `STOP`, VM state `Stopped` | VM status `Stopped`, strategy `Halted`, and no active VMI owned by that VM. A failed Kubernetes read does not count as absence. |
+| Stop | `Paused` | `STOP`, VM state `Stopped` | VM status `Stopped`, strategy `Halted`, and no active VMI owned by that VM. A failed Kubernetes read does not count as absence. |
 
 #### TC-R4-02: Withhold completion when the target observation is missing
 
@@ -248,7 +249,7 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 |---|---|---|
 | IC-2 | critical | automated |
 
-**Steps:** 1. Start with a VM observed as `Running`. 2. Give its matched Stop job a successful result. Observe the same VM UID with strategy `Halted` and status `Stopped`, but with an owned VMI that is still starting. 3. Reconcile and inspect the feedback report.
+**Steps:** 1. Start with a VM observed as `Running`. 2. Give its matched Stop job a successful result. Observe the same VM UID with strategy `Halted` and status `Stopped`, and use two controlled VMI reads in separate runs. Return an owned VMI that is still starting in one run and a target API read error in the other. 3. Reconcile and inspect the feedback report.
 **Expected:** The report is `UNVERIFIED` with no `finished_at`. It does not report `COMPLETED` or `FAILED` from that input.
 
 ### R5: Verified Restart outcome and restart time
@@ -277,19 +278,21 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 
 | Interface Change | Priority | Automation |
 |---|---|---|
-| IC-6 | critical | automated |
+| IC-2, IC-6 | critical | automated |
 
 ##### Steps
 
 1. In the deployed CLI lifecycle test, record the VM UID and its owned `Running` VMI UID. Submit one Restart with the existing CLI path.
 2. Read Get for the terminal report. When Get reports `COMPLETED`, read the VM and VMI in KubeVirt. Check the CLI's verified time against Get.
 3. In the browser lifecycle test, submit Restart from Details and check that Details and Get agree. Keep the existing three-minute wait for the browser flow.
+4. In an operator integration variant, reload the persisted predecessor snapshot after an operator restart. Deliver no predecessor deletion event. Return matched job success and a fresh read of a different, non-deleting `Running` VMI at the same key with the saved VM UID as controller owner.
 
 ##### Expected Results
 
 - Get reports `RESTART`, `COMPLETED`, and a verified time at or after acceptance. The legacy marker still identifies the processed request.
 - In the CLI test, the VM UID is unchanged. The VM owns a `Running` VMI with a different UID from the one recorded before Restart.
-- CLI Describe and VM Details show the verified time from Get, not the legacy request time.
+- CLI Describe and VM Details show the verified time from Get and describe the observed power cycle.
+- In the recovery variant, feedback reports `COMPLETED` and sets the verified time from the fresh read.
 
 #### TC-R5-03: Retain the last verified Restart time
 
@@ -384,12 +387,12 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 
 | Metric | Count |
 |---|---|
-| Total test cases | 27 |
-| Critical | 13 |
+| Total test cases | 30 |
+| Critical | 16 |
 | High | 12 |
 | Medium | 2 |
 | Low | 0 |
-| Automated | 27 |
+| Automated | 30 |
 | Manual | 0 |
 | Requirements with test cases | 7 / 7 |
 | Interface changes with test cases | 6 / 6 |
@@ -402,7 +405,7 @@ Commands are planned for implementation. They select existing suites. None was r
 |---|---|---|---|---|
 | R1-01, R1-02, R1-06, R3-01, R5-03, R6-01, R6-02 | Component integration, Fulfillment [DEV] | `fulfillment-service/internal/servers/compute_instances_server_test.go` | From `fulfillment-service/`, `ginkgo run --timeout 10m internal/servers`. Ginkgo and a container runtime for the PostgreSQL test container. | Real PostgreSQL and public/private server logic in process. R1-06 controls real transaction commit/rollback and captures the existing logger. Stubbed caller scopes and feedback inputs. No live identity provider or log collector. |
 | R1-03 | Contract, Fulfillment [DEV] | `fulfillment-service/internal/controllers/computeinstance/computeinstance_reconciler_function_test.go` | From `fulfillment-service/`, `go test ./internal/controllers/computeinstance`. | Real projection logic with test clients. Verifies the patch sent by Fulfillment, not deployment behavior. |
-| R1-02, R1-03, R2-01, R2-02, R4-02, R5-01 | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_controller_test.go` and `computeinstance_feedback_controller_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP, VM/VMI observations, and private Fulfillment client. R2-02 captures the existing logger; no live provider or log collector. PostgreSQL behavior is checked in the Fulfillment row. |
+| R1-02, R1-03, R2-01, R2-02, R4-02, R5-01, R5-02 (recovery) | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_controller_test.go` and `computeinstance_feedback_controller_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP, VM/VMI observations, and private Fulfillment client. R2-02 captures the existing logger; no live provider or log collector. PostgreSQL behavior is checked in the Fulfillment row. |
 | R7-01 (job engine and retry schedule) | Contract, Operator [DEV] | `osac-operator/internal/networktask/engine_test.go` | From `osac-operator/`, `go test ./internal/networktask`. | Real job engine with a controlled clock, fake Kubernetes client, and fake AAP. Checks the delay and launch decisions, not live AAP. |
 | R7-01 (ComputeInstance launch inputs) | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_provision_failure_test.go` and `computeinstance_networking_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP records decoded provision and delete inputs at the client boundary. No live AAP or playbook execution. |
 | R1-04 | Unit, CLI [DEV] | `fulfillment-service/internal/cmd/cli/get/get_cmd_test.go`, `fulfillment-service/internal/cmd/cli/describe/computeinstance/describe_computeinstance_test.go`, and `fulfillment-service/internal/rendering/table_renderer_compute_instance_test.go` | From `fulfillment-service/`, `go test ./internal/cmd/cli/get ./internal/cmd/cli/describe/computeinstance ./internal/rendering`. | Real renderers and command paths with test VM data. No live API. |

@@ -146,7 +146,7 @@ Fulfillment writes action IDs itself. The Fulfillment controller copies the stor
 
 ## Scale
 
-Each VM stores one report, one attempt binding, and one verified restart time. Only Restart adds a bounded lookup. List and Get add no provider reads.
+Each VM stores one report, one attempt binding, and one verified restart time. Restart adds a bounded pre-launch lookup and uses a fresh read to verify replacement. Stop reuses the existing VMI lookup when it supplies sufficient evidence. List and Get add no provider reads.
 
 ## Upgrade and Compatibility
 
@@ -165,7 +165,7 @@ The Fulfillment controller writes `{"actionID":"<uuid>","kind":"STOP"}` as the a
 ```text
 status.powerActionObservation (optional, operator-owned)
   actionID: UUID string; specFingerprint: nonempty string; attempt: positive int32
-  before?: {vmUID: nonempty string, vmState?: Running | Stopped, vmiUID?: nonempty string}
+  before?: {vmUID: nonempty string, vmState?: Running | Paused | Stopped, vmiUID?: nonempty string}
   state?: report state; retryStage?: retry stage; message?: safe string
   startedAt?: date-time; finishedAt?: date-time
 ```
@@ -195,11 +195,11 @@ For every provision or delete launch, serialize a hub object copy without the `o
 | `COMPLETED` | A matched job succeeded and OSAC verified the outcome below. |
 | `UNVERIFIED` | Work ended without proof, or OSAC lost the match to the action. Matching evidence can resolve it. |
 
-**Verify Start and Stop.** Save the VM UID and state from the existing read before launch. After matched success, require the same VM UID and requested strategy on a later pass. Start needs `Stopped` to `Running` and a running VMI owned by that VM. Stop needs `Running` to `Stopped` and no active owned VMI. A non-running VMI may still be active. A read error, missing VM, default status, or old OSAC phase cannot prove completion. Use the same checks for built-in and custom templates. Add no provider reads for Start or Stop. Add no guest readiness checks.
+**Verify Start and Stop.** Save the VM UID and state from the existing read before launch. After matched success, require the same VM UID and requested strategy on a later pass. Start needs `Stopped` to `Running` and a running VMI owned by that VM. Stop needs a pre-launch state of `Running` or `Paused` and a later observation of the same VM UID in `Stopped` with strategy `Halted`. For supported templates, the VMI uses the VM's namespace and name. Require the target API lookup at that key to return `NotFound` or an owned VMI in terminal phase `Succeeded` or `Failed`. Reuse the lookup already performed during reconciliation when it supplies this evidence. Use the raw result because `runningVMI` returns nil for both absence and non-running phases. A nonterminal VMI, owner mismatch, or read error leaves the outcome `UNVERIFIED` until a later observation supplies the evidence. A missing VM, default status, or old OSAC phase cannot prove completion. Apply these checks to built-in and custom templates. Add no guest readiness checks.
 
 **Verify Restart.** After acceptance and before the first matched launch, read the VMI directly from the target API. If the VM owns a `Running` instance that is not being deleted, save both UIDs with the reservation. Keep that snapshot across retries. Allow five seconds per read and retry once on a temporary API error or timeout. Stop after ten seconds total. Do not retry a successful read with no eligible instance. Launch as usual if the snapshot is missing.
 
-After matched success, confirm the saved instance ended after acceptance. Use the existing watches and reads to observe a different instance of the same VM reach `Running`. Use observations that establish this order. Do not infer replacement from a stale read or a timestamp alone. Verify the power cycle, not its cause. If the evidence is missing, report `UNVERIFIED`.
+After matched success, use a fresh read from the target API at the VM's namespace and name. Verify replacement when it returns a non-deleting `Running` VMI with a different UID and a controller owner UID matching the saved VM UID. The two UIDs observed at the same key establish replacement after the saved snapshot. Watches can trigger reconciliation. The persisted snapshot and fresh read also work after missed events or an operator restart. If evidence is incomplete, report `UNVERIFIED` and preserve the previous `last_verified_restart_at`. On verification, save the observation time. Use wording such as “VM power cycle observed” in the API, CLI, and UI. A guest shutdown under `Always` can also produce a replacement.
 
 ### Failure Handling and Recovery
 
