@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature:** OSAC-7682, Show progress and failures for VM start, stop and restart.
-- **Total planned test cases:** 30, including parameterized rows and the recovery variant.
+- **Total planned test cases:** 43, across 21 case IDs. Expanded groups are R1-05 (7), R1-07 (2), R1-08 (4), R2-01 (6), R4-01 (3), R4-02 (2), R5-01 (3), R5-02 (2), and R7-01 (2).
 - **Requirements with planned cases:** 7 of 7 PRD requirement groups.
 - **Interface changes with planned cases:** 6 of 6. No cases have been run. See the execution matrix and gaps below.
 
@@ -17,16 +17,18 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 | TC-R1-02 | Ignore late feedback for a replaced action | IC-2 | critical |
 | TC-R1-03 | Write the marker with the power change | IC-3 | high |
 | TC-R1-04 | List and describe the same report in CLI | IC-4 | high |
-| TC-R1-05 | Show pending and failed actions beside power state | IC-5 | high |
+| TC-R1-05 | Show all report states beside power state | IC-4, IC-5, IC-6 | high |
 | TC-R1-06 | Log acceptance only after persistence | IC-1 | high |
+| TC-R1-07 | Invalidate a report on an accepted combined update | IC-1, IC-2 | critical |
+| TC-R1-08 | Resolve a projected action without a matched reservation | IC-1, IC-2, IC-3 | critical |
 | TC-R2-01 | Classify matched job observations | IC-2 | high |
 | TC-R2-02 | Log significant outcomes with safe action context | IC-2 | high |
 | TC-R3-01 | Keep acceptance and first work times across retries | IC-1 | high |
 | TC-R3-02 | Refresh Details and measure age from acceptance | IC-6 | medium |
-| TC-R4-01 | Confirm the observed Start or Stop outcome | IC-6 | critical |
+| TC-R4-01 | Confirm the observed Start or Stop outcome | IC-1, IC-4, IC-6 | critical |
 | TC-R4-02 | Withhold completion when the target observation is missing | IC-2 | critical |
 | TC-R5-01 | Bound the Restart snapshot lookup | IC-2 | critical |
-| TC-R5-02 | Verify a Restart with a running replacement | IC-2, IC-6 | critical |
+| TC-R5-02 | Verify a Restart with a running replacement | IC-1, IC-2, IC-4, IC-6 | critical |
 | TC-R5-03 | Retain the last verified Restart time | IC-1 | critical |
 | TC-R6-01 | Keep report visibility within existing VM permissions | IC-1 | critical |
 | TC-R6-02 | Reject client writes to the report | IC-1 | critical |
@@ -39,9 +41,9 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 #### TC-R1-01: Accept, retain, and replace the report
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1 | Component integration | Fulfillment [DEV] | critical | automated |
 
 ##### Steps
 
@@ -62,40 +64,50 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 #### TC-R1-02: Ignore late feedback for a replaced action
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-2 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-2 | Component integration | Fulfillment [DEV] | critical | automated |
+| IC-2 | Component integration (Envtest) | Operator [DEV] | critical | automated |
 
-**Steps:** 1. Read the VM for Stop feedback, then accept Start before sending that feedback. 2. Retry the old feedback after the version conflict and read the VM again.
-**Expected:** The stale write returns `Aborted`. The re-read causes the sender to discard the old observation and Get preserves `START`, `WAITING`.
+##### Steps
+
+1. Read the VM for Stop feedback, then accept Start before sending that feedback. 2. Retry the old feedback after the version conflict and read the VM again.
+
+##### Expected Results
+
+The stale write returns `Aborted`. The re-read causes the sender to discard the old observation and Get preserves `START`, `WAITING`.
 
 **Rejected Start and Restart:** Start with `Halted` and a retained `STOP/COMPLETED` report. Submit `Always` and a new pending restart timestamp in the same Update.
+
 **Expected:** Update returns `FailedPrecondition`. Get returns the unchanged spec and report. The stored action ID stays unchanged.
 
 **Stop withdraws a Restart:** On a VM with `Always`, accept Restart but leave it pending. Submit Stop with a mask selecting only `spec.run_strategy`. Let the sender of the old Restart feedback read the VM after Stop is accepted.
+
 **Expected:** Update and Get show `Halted`, no `restart_requested_at`, and a new `STOP/WAITING` report. The stored action ID changes. The sender discards the old Restart observation and the Stop report stays unchanged.
 
 #### TC-R1-03: Write the marker with the power change
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-3 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-3 | Component integration | Fulfillment [DEV] | high | automated |
+| IC-3 | Component integration (Envtest) | Operator [DEV] | high | automated |
 
 ##### Steps
 
 1. Start with a running VM and accept Stop in Fulfillment. Change the instance type before the controller writes `Halted` to the hub.
-2. Observe the hub patch and the first operator reservation. Then supply matched job success and evidence that the VM stopped.
+2. Observe the hub patch, reconcile again with no change, and inspect the marker and the first operator reservation. Then supply matched job success and evidence that the VM stopped.
 
 ##### Expected Results
 
 - The hub patch includes `Halted`, the new size, and the accepted Stop ID and kind. The resize does not replace the waiting power report.
+- The no-op reconcile preserves the marker and its action ID.
 - The operator binds the Stop to the job that applies both settings. The report becomes `COMPLETED` after the VM outcome is verified.
 
 #### TC-R1-04: List and describe the same report in CLI
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-4 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-4 | Unit | CLI [DEV] | high | automated |
 
 ##### Steps
 
@@ -108,20 +120,26 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 - For the first VM, JSON and YAML contain the same action, state, timings, message, and retained verified restart time as the API. Describe shows those facts without presenting a provider diagnostic.
 - For the second VM, JSON and YAML omit both `power_action` and `last_verified_restart_at`; neither key has a `null` value or an empty object.
 
-#### TC-R1-05: Show pending and failed actions beside power state
+#### TC-R1-05: Show all report states beside power state
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-5 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-4, IC-5, IC-6 | Unit | CLI [DEV] | high | automated |
+| IC-4, IC-5, IC-6 | Unit | UI [DEV] | high | automated |
 
-**Steps:** 1. Open the VM list with fixtures for a waiting Start on `Stopped`, a failed Restart on `Running`, and a `Stopped` VM with no report.
-**Expected:** The rows respectively show `Start: Waiting`, `Restart: Failed`, and no action label. Each row still shows its power state.
+##### Steps
+
+Render the VM list, VM Details, CLI Get, and CLI Describe with a fixed VM power state and each of `WAITING`, `IN_PROGRESS`, `RETRYING`, `FAILED`, `COMPLETED`, `UNVERIFIED`, and an absent action report.
+
+##### Expected Results
+
+Each surface shows the matching action label beside the independent VM state. `UNVERIFIED` says the outcome was not verified and shows the safe reason on detail surfaces. An absent report produces no action label.
 
 #### TC-R1-06: Log acceptance only after persistence
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1 | Component integration | Fulfillment [DEV] | high | automated |
 
 **Tier and owner:** Component integration, Fulfillment [DEV]. Covers the design's Observability section through the existing server/PostgreSQL suite.
 
@@ -137,13 +155,46 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 - The rolled-back update leaves the stored spec and report unchanged and produces no acceptance record.
 - The no-op and non-power edit produce no new acceptance record.
 
+#### TC-R1-07: Invalidate a report on an accepted combined update
+
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2 | Component integration | Fulfillment [DEV] | critical | automated |
+
+##### Steps
+
+Start with an unset strategy and a retained Stop report. Run once with `RETRYING` and a retry stage, and once with `COMPLETED`. Submit `Always` and a new restart timestamp in one accepted Update. Inspect the saved ID and public report.
+
+##### Expected Results
+
+Both runs clear the old ID atomically. The unfinished report becomes `UNVERIFIED` with a safe explanation and no retry stage. The completed report retains its timestamps and result. Neither update records a classified action.
+
+#### TC-R1-08: Resolve a projected action without a matched reservation
+
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-3 | Component integration (Envtest) | Operator [DEV] | critical | automated |
+
+##### Steps
+
+Control projection, provider reads, and the job engine for each row. Inspect feedback, job launches, and Get.
+
+##### Expected Results
+
+| Scenario | Expected result |
+|---|---|
+| Running with applied `Always`; accept Stop then Start before projecting either | Start completes from fresh evidence with no `started_at` and no new job. |
+| Running when Start is projected while earlier Stop can still change VM state | Start cannot complete from the current running observation while that work remains. |
+| Clear Start strategy before reservation | Start becomes `UNVERIFIED` without job feedback. |
+| Older Restart advances the processed marker beyond the newer unbound Restart | Newer Restart becomes `UNVERIFIED`; verified restart time is retained. |
+
 ### R2: Distinguish waiting, work, retries, and final failure with safe explanations
 
 #### TC-R2-01: Classify matched job observations (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-2 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-2 | Component integration (Envtest) | Operator [DEV] | high | automated |
 
 ##### Steps
 
@@ -165,9 +216,9 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 #### TC-R2-02: Log significant outcomes with safe action context
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-2 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-2 | Component integration (Envtest) | Operator [DEV] | high | automated |
 
 **Tier and owner:** Envtest, Operator [DEV]. Covers the design's Observability section with controlled AAP and VM observations, not live provider execution or log storage.
 
@@ -188,9 +239,9 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 #### TC-R3-01: Keep acceptance and first work times across retries
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1 | high | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1 | Component integration | Fulfillment [DEV] | high | automated |
 
 ##### Steps
 
@@ -205,9 +256,9 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 #### TC-R3-02: Refresh Details and measure age from acceptance
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-6 | medium | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-6 | Unit | UI [DEV] | medium | automated |
 
 ##### Steps
 
@@ -223,15 +274,15 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 
 #### TC-R4-01: Confirm the observed Start or Stop outcome (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-6 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-4, IC-6 | E2E | VMaaS [QE] | critical | automated |
 
 ##### Steps
 
 1. In the browser lifecycle test, start from `{pre-action state}` and use the `{action}` button once. Observe the accepted-request toast. Read Details and Get until the requested power state and terminal report are visible. Use the existing three-minute bound per action. Do not assert an intermediate label.
 2. In the CLI lifecycle test, read the KubeVirt VM before the action. Confirm `{pre-action state}` and record the VM's `metadata.uid`. Submit the matching `run_strategy` change with `osac edit`. Poll Get with the suite's five-second delay and 60-attempt limit.
-3. When Get first reports `COMPLETED` for that action in the CLI test, read the VM and its instances from KubeVirt. Check the provider state then, without a separate wait for the target state.
+3. When Get first reports `COMPLETED` for that action in the CLI test, read the VM and its instances from KubeVirt. If the provider observations are incomplete, re-read within the same per-action polling window. Use an isolated VM and require the same action acceptance time and VM UID throughout. Fail at the existing bound if the evidence is missing.
 
 ##### Expected Results
 
@@ -245,20 +296,25 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 
 #### TC-R4-02: Withhold completion when the target observation is missing
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-2 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-2 | Component integration (Envtest) | Operator [DEV] | critical | automated |
 
-**Steps:** 1. Start with a VM observed as `Running`. 2. Give its matched Stop job a successful result. Observe the same VM UID with strategy `Halted` and status `Stopped`, and use two controlled VMI reads in separate runs. Return an owned VMI that is still starting in one run and a target API read error in the other. 3. Reconcile and inspect the feedback report.
-**Expected:** The report is `UNVERIFIED` with no `finished_at`. It does not report `COMPLETED` or `FAILED` from that input.
+##### Steps
+
+1. Start with a VM observed as `Running`. 2. Give its matched Stop job a successful result. Observe the same VM UID with strategy `Halted` and status `Stopped`, and use two controlled VMI reads in separate runs. Return an owned VMI that is still starting in one run and a target API read error in the other. 3. Reconcile and inspect the feedback report.
+
+##### Expected Results
+
+The report is `UNVERIFIED` with no `finished_at`. It does not report `COMPLETED` or `FAILED` from that input.
 
 ### R5: Verified Restart outcome and restart time
 
 #### TC-R5-01: Bound the Restart snapshot lookup (parameterized)
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-2 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-2 | Component integration (Envtest) | Operator [DEV] | critical | automated |
 
 ##### Steps
 
@@ -276,9 +332,10 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 
 #### TC-R5-02: Verify a Restart with a running replacement
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-2, IC-6 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-2, IC-4, IC-6 | Component integration (Envtest) | Operator [DEV] | critical | automated |
+| IC-1, IC-2, IC-4, IC-6 | E2E | VMaaS [QE] | critical | automated |
 
 ##### Steps
 
@@ -296,9 +353,9 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 
 #### TC-R5-03: Retain the last verified Restart time
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1 | Component integration | Fulfillment [DEV] | critical | automated |
 
 ##### Steps
 
@@ -319,9 +376,9 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 
 #### TC-R6-01: Keep report visibility within existing VM permissions
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1 | Component integration | Fulfillment [DEV] | critical | automated |
 
 ##### Steps
 
@@ -335,12 +392,17 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 
 #### TC-R6-02: Reject client writes to the report
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-1 | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1 | Component integration | Fulfillment [DEV] | critical | automated |
 
-**Steps:** Start with a VM that has a report and a verified restart time. With explicit public Update masks, try to write a fabricated `status.power_action` and, in a separate request, a different `status.last_verified_restart_at`. Read the VM again.
-**Expected:** Both writes return `InvalidArgument`. The stored report and verified restart time are unchanged.
+##### Steps
+
+Start with a VM that has a report and a verified restart time. With explicit public Update masks, try to write a fabricated `status.power_action` and, in a separate request, a different `status.last_verified_restart_at`. Read the VM again.
+
+##### Expected Results
+
+Both writes return `InvalidArgument`. The stored report and verified restart time are unchanged.
 
 **Existing deployed permissions check for TC-R6-01 and TC-R6-02:** See `docs/testing/fulfillment-service.md:67` in the OSAC repo. The deployed case checks authenticated Get and List, cross-tenant hiding, and rejection of public writes to provisioning failure status. It does not exercise the new power-action fields. The two planned cases above check those fields with simulated caller permissions.
 
@@ -348,9 +410,11 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 
 #### TC-R7-01: Keep execution and retry rules unchanged
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| — | critical | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| — | Unit | Operator [DEV] | critical | automated |
+| — | Component integration (Envtest) | Operator [DEV] | critical | automated |
+| — | E2E | VMaaS [QE] | critical | automated |
 
 ##### Steps
 
@@ -364,51 +428,61 @@ In the browser test, Details and Get agree. In both tests, Get reports the actio
 - Building those requests does not remove the reporting fields from the hub object.
 - Both runs use the same delay from failure to the next attempt. Reporting does not add a job or alter the captured VM phase or phase timestamp.
 
+For the deployed variant, launch provision and delete for a test VM whose hub object carries both reporting fields. Use authorized read access to the AAP jobs in the deployed VMaaS test environment. Decode only the serialized hub-object input for the matched job and assert both reporting fields are absent and `lastRestartedAt` is preserved. Do not log job payloads. The environment must provide access to both jobs' inputs for this coverage.
+
 #### TC-R7-02: Read a legacy response with no report
 
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-6 | medium | automated |
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-6 | Unit | UI [DEV] | medium | automated |
 
-**Steps:** 1. Open Details for a response with `Running` and a legacy restart marker but no `power_action`.
-**Expected:** Details shows `Running` and the existing power buttons. It shows neither an action badge nor a verified restart time.
+##### Steps
+
+1. Open Details for a response with `Running` and a legacy restart marker but no `power_action`.
+
+##### Expected Results
+
+Details shows `Running` and the existing power buttons. It shows neither an action badge nor a verified restart time.
 
 ## Gaps
 
 ### Requirement Coverage Gaps
 
-- **R4 and R5:** Deployed checks use the built-in VM template. Custom templates have not been verified. TC-R4-02 and TC-R5-01 use controlled observations to check that job success does not prove a power outcome when required evidence is missing.
+- **R4 and R5:** Deployed checks use the built-in VM template. Custom templates have not been verified. This plan records no confirmed owner or follow-up ticket for that coverage. TC-R4-02 and TC-R5-01 use controlled observations to check that job success does not prove a power outcome when required evidence is missing.
 
 ### Interface Change Coverage Gaps
 
-- All six interface changes have planned cases. The component harnesses do not by themselves prove live permission enforcement or provider outcomes. Deployed failure and retry coverage is not planned because the current workflow lacks deterministic fault control. TC-R2-01 and TC-R5-01 use controlled provider responses.
+- All six interface changes have planned cases. The component harnesses do not by themselves prove live permission enforcement or provider outcomes. Deployed failure and retry coverage is not planned because the current workflow lacks deterministic fault control. TC-R2-01 and TC-R5-01 use controlled provider responses. No confirmed owner or follow-up ticket is recorded for deployed failure and retry coverage.
 
 ## Summary
 
 | Metric | Count |
 |---|---|
-| Total test cases | 30 |
-| Critical | 16 |
-| High | 12 |
+| Total test cases | 43 |
+| Critical | 23 |
+| High | 18 |
 | Medium | 2 |
 | Low | 0 |
-| Automated | 30 |
+| Automated | 43 |
 | Manual | 0 |
 | Requirements with test cases | 7 / 7 |
 | Interface changes with test cases | 6 / 6 |
 
 ## Execution Matrix
 
+Unit checks exercise code with controlled dependencies. Component integration checks component behavior, including the Envtest harness with a real Kubernetes API and simulated providers. E2E checks deployed boundaries.
+
 Commands are planned for implementation. They select existing suites. None was run as part of the design. Paths and prerequisites below identify which part each suite can prove.
 
 | Cases | Tier and owner | Suite to extend | Command and prerequisites | Real and simulated dependencies |
 |---|---|---|---|---|
-| R1-01, R1-02, R1-06, R3-01, R5-03, R6-01, R6-02 | Component integration, Fulfillment [DEV] | `fulfillment-service/internal/servers/compute_instances_server_test.go` | From `fulfillment-service/`, `ginkgo run --timeout 10m internal/servers`. Ginkgo and a container runtime for the PostgreSQL test container. | Real PostgreSQL and public/private server logic in process. R1-06 controls real transaction commit/rollback and captures the existing logger. Stubbed caller scopes and feedback inputs. No live identity provider or log collector. |
-| R1-03 | Contract, Fulfillment [DEV] | `fulfillment-service/internal/controllers/computeinstance/computeinstance_reconciler_function_test.go` | From `fulfillment-service/`, `go test ./internal/controllers/computeinstance`. | Real projection logic with test clients. Verifies the patch sent by Fulfillment, not deployment behavior. |
-| R1-02, R1-03, R2-01, R2-02, R4-02, R5-01, R5-02 (recovery) | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_controller_test.go` and `computeinstance_feedback_controller_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP, VM/VMI observations, and private Fulfillment client. R2-02 captures the existing logger; no live provider or log collector. PostgreSQL behavior is checked in the Fulfillment row. |
-| R7-01 (job engine and retry schedule) | Contract, Operator [DEV] | `osac-operator/internal/networktask/engine_test.go` | From `osac-operator/`, `go test ./internal/networktask`. | Real job engine with a controlled clock, fake Kubernetes client, and fake AAP. Checks the delay and launch decisions, not live AAP. |
+| R1-01, R1-02, R1-06, R1-07, R3-01, R5-03, R6-01, R6-02 | Component integration, Fulfillment [DEV] | `fulfillment-service/internal/servers/compute_instances_server_test.go` | From `fulfillment-service/`, `ginkgo run --timeout 10m internal/servers`. Ginkgo and a container runtime for the PostgreSQL test container. | Real PostgreSQL and public/private server logic in process. R1-06 controls real transaction commit/rollback and captures the existing logger. Stubbed caller scopes and feedback inputs. No live identity provider or log collector. |
+| R1-03 | Component integration, Fulfillment [DEV] | `fulfillment-service/internal/controllers/computeinstance/computeinstance_reconciler_function_test.go` | From `fulfillment-service/`, `go test ./internal/controllers/computeinstance`. | Real projection logic with test clients. Verifies the patch sent by Fulfillment, not deployment behavior. |
+| R1-02, R1-03, R1-08, R2-01, R2-02, R4-02, R5-01, R5-02 (recovery) | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_controller_test.go` and `computeinstance_feedback_controller_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP, VM/VMI observations, and private Fulfillment client. R2-02 captures the existing logger; no live provider or log collector. PostgreSQL behavior is checked in the Fulfillment row. |
+| R7-01 (job engine and retry schedule) | Unit, Operator [DEV] | `osac-operator/internal/networktask/engine_test.go` | From `osac-operator/`, `go test ./internal/networktask`. | Real job engine with a controlled clock, fake Kubernetes client, and fake AAP. Checks the delay and launch decisions, not live AAP. |
 | R7-01 (ComputeInstance launch inputs) | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_provision_failure_test.go` and `computeinstance_networking_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP records decoded provision and delete inputs at the client boundary. No live AAP or playbook execution. |
-| R1-04 | Unit, CLI [DEV] | `fulfillment-service/internal/cmd/cli/get/get_cmd_test.go`, `fulfillment-service/internal/cmd/cli/describe/computeinstance/describe_computeinstance_test.go`, and `fulfillment-service/internal/rendering/table_renderer_compute_instance_test.go` | From `fulfillment-service/`, `go test ./internal/cmd/cli/get ./internal/cmd/cli/describe/computeinstance ./internal/rendering`. | Real renderers and command paths with test VM data. No live API. |
+| R1-04, R1-05 | Unit, CLI [DEV] | `fulfillment-service/internal/cmd/cli/get/get_cmd_test.go`, `fulfillment-service/internal/cmd/cli/describe/computeinstance/describe_computeinstance_test.go`, and `fulfillment-service/internal/rendering/table_renderer_compute_instance_test.go` | From `fulfillment-service/`, `go test ./internal/cmd/cli/get ./internal/cmd/cli/describe/computeinstance ./internal/rendering`. | Real renderers and command paths with test VM data. No live API. |
 | R1-05, R3-02, R7-02 | Unit, UI [DEV] | `osac-ui/libs/ui-components/src/components/vm/ListPage/VmTable.test.tsx` and `osac-ui/libs/ui-components/src/components/vm/VmDetailsPage.test.tsx` | From `osac-ui/`, `pnpm --filter @osac/app-frontend run test VmTable.test.tsx VmDetailsPage.test.tsx`. The refresh case needs the app's query options and a controlled clock. | Real UI components with mock Connect responses. No live gRPC, cluster, or browser deployment. |
 | R4-01 (display), R5-02 (display) | E2E, VMaaS [QE] | `osac-ui/apps/e2e-tests/src/vmaas/lifecycle.vm.spec.ts` | From `osac-ui/`, `bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=full_vm_power`. Requires the deployed VMaaS flow setup, test identity, CLI access, and Chromium. | Real UI, Fulfillment, database, hub operator, AAP, and KubeVirt. The suite owns its test VM and checks the displayed and API results without direct KubeVirt reads. |
 | R4-01 and R5-02 (VM and VMI evidence) | E2E, VMaaS [QE] | `tests/e2e/vmaas/regression/lifecycle/test_vm_lifecycle.py` | From the repo root, `uv run pytest -n 0 tests/e2e/vmaas/regression/lifecycle/`. Use the built-in VM template with provider networking disabled. Follow the suite README for storage, VM image, tenant, CLI, API, and cluster prerequisites. The test runner needs read access to the hub and VM clusters. | Real CLI, Fulfillment, database, hub operator, AAP, and KubeVirt. The suite reads VM and VMI evidence for its own test VM. No browser or simulated provider data. |
+| R7-01 (actual AAP inputs) | E2E, VMaaS [QE] | Deployed VMaaS lifecycle suite | Run the deployed VMaaS lifecycle suite with provision and delete job-input read access. | Real operator and AAP job inputs. |

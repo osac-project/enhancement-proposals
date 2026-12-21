@@ -3,7 +3,7 @@ title: vm-power-action-status
 authors:
   - clobrano
 creation-date: 2026-12-10
-last-updated: 2026-12-18
+last-updated: 2026-12-21
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7682
 prd: "prd.md"
@@ -14,9 +14,11 @@ see-also:
 
 # Show progress and failures for VM start, stop and restart
 
-This design proposes that Fulfillment store the latest accepted power action in the VM’s `status.power_action` field. The field records the action, its status, and its timestamps. It includes a safe explanation when available. The API returns this field to the CLI and UI. OSAC uses job and VM observations without changing the actions or retry rules.
+Fulfillment exposes the latest classified VM power action, timestamps, and safe explanation through the API, CLI, and UI.
 
 ## High-Level Design
+
+Today Start and Stop set `run_strategy`; Restart sets `restart_requested_at`. Fulfillment projects both to the hub, where the operator launches AAP work and observes KubeVirt. The UI reports request acceptance and VM phase. Neither phase nor the processed restart marker tells clients whether a specific action is waiting, retrying, failed, or verified complete.
 
 ### Definitions
 
@@ -26,7 +28,7 @@ This design proposes that Fulfillment store the latest accepted power action in 
 
 ### Flow
 
-The Fulfillment controller writes the power-action annotation (`osac.openshift.io/power-action-report`) on the hub `ComputeInstance`. It links operator observations to the accepted action.
+The hub annotation `osac.openshift.io/power-action-report` correlates operator observations with the accepted action.
 
 ```mermaid
 sequenceDiagram
@@ -48,20 +50,9 @@ sequenceDiagram
     F->>F: Update status.power_action
 ```
 
-The power-action annotation does not select, trigger, or change any job. The operator sends matching observations through the private API. Fulfillment updates `status.power_action`. For example: **Restart: Outcome not verified.** OSAC observed the VM running but could not confirm a power cycle after acceptance.
-
-The UI, CLI, or another API client makes a separate `Get` or `List` request. Fulfillment returns the VM’s power state and any stored `status.power_action`. Reading status does not start a job.
-
 ### Guard Rails
 
-1. Acceptance and the initial power-action status commit together, or neither commits.
-2. Only a newly accepted power action replaces the stored power-action status, including a retained final result.
-3. The operator ignores observations from older attempts and leaves a final result unchanged.
-4. Feedback uses a fresh Fulfillment read and its version lock to prevent older feedback from replacing a newer action or result.
-5. Neither the power-action status nor the power-action annotation changes job inputs, retry decisions, VM phase, or billing timestamps.
-6. Tenant Users, Tenant Admins, and Cloud Provider Admins can see the report only for VMs they already have permission to read.
-
-Tenant boundaries stay the same.
+Persist accepted intent and its report atomically. Match action ID and attempt, and use a fresh Fulfillment version for feedback. Preserve final results until a new classified action. Keep existing authorization, job and retry behavior, VM phase, and billing timestamps.
 
 ## API and Access Changes
 
@@ -74,17 +65,17 @@ Tenant boundaries stay the same.
 | IC-5: UI VM list | Shows action status beside power state. No action label without a report. | Existing VM read rules. |
 | IC-6: UI VM Details | Shows the same summary at the top. Details shows timing and safe explanations. | Existing VM read rules. |
 
-Add these fields to `ComputeInstanceStatus` in the private proto. Generate the public schema without `power_action_id`.
+Add these private proto fields and omit `power_action_id` from the public schema.
 
 ```protobuf
-ComputeInstancePowerAction power_action = 15;
-optional google.protobuf.Timestamp last_verified_restart_at = 16;
-optional string power_action_id = 17 [(cleanapi.field).private = true];
+ComputeInstancePowerAction power_action = 18;
+optional google.protobuf.Timestamp last_verified_restart_at = 19;
+optional string power_action_id = 20 [(cleanapi.field).private = true];
 ```
 
-The draft for OSAC-7158 also uses field 15. Reconcile numbering at implementation. Fulfillment generates the private UUID on acceptance.
+Use fields 18–20 to leave field 15 available to OSAC-7158. Fulfillment generates the private UUID. Public Update rejects either reporting field with `InvalidArgument` when selected by the mask. The provisioning failure ordinal describes an AAP attempt that can combine configuration and power changes. The power report exposes the action and retry stage; attempt ordinals remain private.
 
-Creation does not set `power_action`, even if the VM is already `Running`. It remains absent until the first recorded Start, Stop, or Restart; later actions replace the retained report. `last_verified_restart_at` remains absent until a verified successful Restart. CLI JSON and YAML omit absent fields rather than emitting `null` or empty objects.
+The report is absent until the first classified action. The verified time is absent until the first verified Restart. CLI JSON and YAML omit unset fields.
 
 ```protobuf
 message ComputeInstancePowerAction {
@@ -130,19 +121,15 @@ enum ComputeInstancePowerActionRetryStage {
 
 Use UTC timestamps. Require `kind`, `state`, `accepted_at`, and `updated_at` through proto validation. Reject zero (`UNSPECIFIED`), unknown values, and invalid retry stages.
 
-Describe and Details show `last_verified_restart_at`, the observation time of the latest verified successful Restart. Save it when OSAC first observes that restart's replacement instance running, after the prior instance ended. Only another verified successful Restart updates it. Pending, failed, or unverified Restarts and later Start or Stop actions leave it unchanged. Absence means no verified restart. Do not retain separate last-success timestamps for Start or Stop.
-
-After its own power request succeeds, the UI fetches fresh VM data for open views. The UI keeps the existing 10-second refresh interval. No view needs to show every intermediate state. Details shows age since `accepted_at` while an outcome is unresolved. Details shows the date and time for each known timestamp and follows the existing accessibility rules. The action label stays separate from the VM state. For example: `Running` and `Restart: Failed`.
+Describe and Details show the latest verified Restart observation time. Only another verified Restart updates it. Details shows known timestamps and unresolved action age. The UI refreshes open views after acceptance and every 10 seconds. It shows VM state and action status separately, for example `Running` and `Restart: Failed`.
 
 ## Observability
 
-Use existing component loggers for accepted power actions and significant outcome changes, including `UNVERIFIED`. Log acceptance only after Fulfillment persists it. Include the VM ID, action ID, action kind, outcome, and a safe reason when available to connect the outcome to its request. Do not log unchanged polls, credentials, raw provider output, or full resource payloads.
-
-No new metrics, logging service, history API, or log-retention guarantee. The power-action status names the missing evidence when OSAC cannot verify an outcome.
+Log acceptance after commit and significant outcome changes, including `UNVERIFIED`. Use existing loggers with VM ID, action ID, kind, outcome, and safe reason. Omit unchanged polls, credentials, provider output, and resource payloads.
 
 ## Security
 
-Fulfillment writes action IDs itself. The Fulfillment controller copies the stored action ID into the power-action annotation on the hub `ComputeInstance`. The controller does not take the action ID from tenant-supplied annotations. Public status excludes job IDs, links, task names, logs, and provider text. Messages use fixed text based on existing safe failure categories.
+Fulfillment generates action IDs and the controller projects them from stored records. Public status uses fixed safe messages and excludes job identifiers, links, task names, logs, and provider text.
 
 ## Scale
 
@@ -152,11 +139,11 @@ Each VM stores one report, one attempt binding, and one verified restart time. R
 
 Do not backfill. Preserve `status.last_restarted_at` on both APIs and the hub for replay prevention. It holds the processed request time, not a verified success. Describe labels it `Last Processed Restart Request`.
 
-Apply the updated hub `ComputeInstance` schema before the operator writes the new status fields. The UI reads `status.power_action` after the separately approved update to its pinned API bindings.
+Roll out the updated hub schema before operator status writes. Update pinned UI bindings through their approval process.
 
 ## Deployment
 
-Use the existing component rollout. There is no new setting or service. The same AAP templates and execution environment remain in place.
+Use the existing rollout, AAP templates, and execution environment.
 
 ## Implementation
 
@@ -176,7 +163,7 @@ status.powerActionObservation (optional, operator-owned)
 
 [OSAC #3141](https://github.com/osac-project/osac/pull/3141) rejects a new pending Restart when the stored or requested strategy is `Halted`. A Stop that clears a pending Restart records only Stop. Clearing a field does not request an action. Save the new spec, action ID, and `WAITING` report together. Do not record Create, rejections, no-ops, or replays.
 
-Create requires a strategy after defaults. A masked Update can clear it. An update that restores `Always` and adds a pending Restart can still pass validation. Fixing that gap is outside this design. For this case, clear the prior action ID without creating a report. Change a prior `WAITING`, `IN_PROGRESS`, or `RETRYING` report to `UNVERIFIED` and clear `retry_stage`. Explain: “OSAC could not confirm this action after a newer power update.”
+A masked Update can clear strategy, then restore `Always` and add a pending Restart in one accepted update. The latest-action report covers classified Start, Stop, and Restart requests. Accept the combined update and clear the prior action ID atomically. Retain a final report with its original timestamps. Change a prior `WAITING`, `IN_PROGRESS`, or `RETRYING` report to `UNVERIFIED` and clear `retry_stage`. Explain: “OSAC could not confirm this action after a newer power update.”
 
 **Match job observations to the accepted action.**
 
@@ -184,18 +171,24 @@ Create requires a strategy after defaults. A masked Update can clear it. An upda
 2. At reservation, match the marked action to `Always` for Start, `Halted` for Stop, or a pending restart signal for Restart. Save the action ID, existing spec fingerprint, and attempt together. A resize can share this job and report separately. Only actual retries keep the binding; a later configuration job cannot take it over.
 3. Match the observation’s action ID to a fresh Fulfillment read before the locked write. Power feedback changes only its report and, on verified Restart, its retained time. If recovered inputs cannot be matched, report `UNVERIFIED`.
 
+After projecting an action, reconcile its report even when no job is reserved. If the applicable intent disappears before binding (for example, Start is cleared or the processed marker overtakes Restart), report `UNVERIFIED` for the current action ID using a fresh read and version check. Allow later matching evidence to resolve it.
+
+If the latest projected Start or Stop already matches the applied spec and no job is needed, require fresh target-state evidence and no outstanding power-changing work. Then report `COMPLETED` with the observation time and leave `started_at` absent. Keep waiting while earlier work can change the state. This also handles a Stop followed by Start before either is projected. Restart requires a matched successful job and replacement evidence.
+
 For every provision or delete launch, serialize a hub object copy without the `osac.openshift.io/power-action-report` annotation or `status.powerActionObservation`. Keep `lastRestartedAt` and all other inputs unchanged.
 
 | State | Evidence required |
 |---|---|
 | `WAITING` | Fulfillment accepted the action. OSAC has no evidence of a running attempt, failed attempt, or outcome. |
-| `IN_PROGRESS` | AAP reports a matched attempt running. OSAC has no recorded failure for this action. A reserved job entry is not enough. |
-| `RETRYING` | A matched attempt failed and the existing engine decided to retry. Report a scheduled or running retry only when the engine or AAP confirms that stage. |
+| `IN_PROGRESS` | Raw AAP status shows the first matched attempt running. A reservation alone is insufficient. |
+| `RETRYING` | A matched attempt failed and the existing engine decided to retry. Use engine state for scheduling and raw AAP state for a running retry. |
 | `FAILED` | The existing engine reports final failure for the matched attempt. This says the attempt failed, not that the VM is off or unusable. |
-| `COMPLETED` | A matched job succeeded and OSAC verified the outcome below. |
+| `COMPLETED` | OSAC verified the outcome after matched success or the already-applied Start or Stop check. |
 | `UNVERIFIED` | Work ended without proof, or OSAC lost the match to the action. Matching evidence can resolve it. |
 
-**Verify Start and Stop.** Save the VM UID and state from the existing read before launch. After matched success, require the same VM UID and requested strategy on a later pass. Start needs `Stopped` to `Running` and a running VMI owned by that VM. Stop needs a pre-launch state of `Running` or `Paused` and a later observation of the same VM UID in `Stopped` with strategy `Halted`. For supported templates, the VMI uses the VM's namespace and name. Require the target API lookup at that key to return `NotFound` or an owned VMI in terminal phase `Succeeded` or `Failed`. Reuse the lookup already performed during reconciliation when it supplies this evidence. Use the raw result because `runningVMI` returns nil for both absence and non-running phases. A nonterminal VMI, owner mismatch, or read error leaves the outcome `UNVERIFIED` until a later observation supplies the evidence. A missing VM, default status, or old OSAC phase cannot prove completion. Apply these checks to built-in and custom templates. Add no guest readiness checks.
+**Verify Start and Stop.** For matched jobs, save pre-launch VM UID and state. After success, require the same VM UID, requested strategy, and transition from `Stopped` to `Running` for Start or from `Running` or `Paused` to `Stopped` for Stop. Apply the final-state checks below to both matched and already-applied actions.
+
+Use the VMI at the VM's namespace and name. Start requires an owned running VMI. Stop requires `NotFound` or an owned VMI in terminal phase `Succeeded` or `Failed`. Reuse the raw reconciliation lookup when sufficient. The `runningVMI` helper conflates absence with non-running phases. Nonterminal VMIs, owner mismatches, read errors, and missing, default, or stale VM state leave the outcome `UNVERIFIED`.
 
 **Verify Restart.** After acceptance and before the first matched launch, read the VMI directly from the target API. If the VM owns a `Running` instance that is not being deleted, save both UIDs with the reservation. Keep that snapshot across retries. Allow five seconds per read and retry once on a temporary API error or timeout. Stop after ten seconds total. Do not retry a successful read with no eligible instance. Launch as usual if the snapshot is missing.
 
@@ -207,18 +200,11 @@ After matched success, use a fresh read from the target API at the VM's namespac
 |---|---|---|---|
 | Matched attempt fails | Copy the existing retry or final decision. Use a safe explanation such as `The power action attempt timed out.` | Existing retry behavior. | Retry or failure beside the unchanged VM power state. |
 | Older feedback races with acceptance | The version lock rejects the stale update. | Feedback reads again and ignores observations for the replaced action. | The new action stays visible. |
-| A successful job does not establish the power outcome | Keep the last proven facts and leave `finished_at` unset. | Existing observations can supply missing evidence. No new job timeout or retry. | `Outcome not verified`, with a safe reason. |
-
-### Gotchas
-
-- A queued AAP retry can have a local job state of `Running`. The raw AAP job state decides whether the retry is actually underway.
-- A processed marker and a `Running` VM do not prove an observed power cycle.
-- A config rerun is not a failed power attempt. It does not update a retained final result or create a retry label.
-- The power-action status records only the latest facts. Refresh may show the final result first.
+| A successful job leaves the power outcome uncertain | Keep the last proven facts and leave `finished_at` unset. | Existing observations can supply missing evidence. No new job timeout or retry. | `Outcome not verified`, with a safe reason. |
 
 ## Validation Strategy
 
-Test locked updates, tenant reads, and verified time retention in Fulfillment. Use controlled observations to test matching, retries, and missing evidence in the operator. Test CLI and UI against the public report. Extend deployed VM lifecycle checks to compare Start, Stop, and Restart reports with KubeVirt.
+Use Fulfillment integration tests for locked writes and authorization, operator tests for matching and evidence, and CLI/UI tests for rendering. Deployed tests check KubeVirt outcomes and actual AAP launch inputs.
 
 ## Alternatives
 
