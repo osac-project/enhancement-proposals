@@ -5,6 +5,7 @@
 | Author(s)   | Ofer Bochan |
 | Jira        | [OSAC-8702](https://redhat.atlassian.net/browse/OSAC-8702) |
 | Date        | 2026-12-17 |
+| Milestone   | TBD — to be assigned with PM once the design EP is estimated |
 
 ## Problem Statement
 
