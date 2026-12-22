@@ -472,8 +472,12 @@ avoid redundant contracts.
 
 The companion [testplan](testplan.md) defines requirement- and
 interface-anchored cases. Unit and component-integration coverage belongs to
-the owning `[DEV]` work; no new provider-backed QE journey is required because
-the operator/AAP boundary and delivered bytes do not change.
+the owning `[DEV]` work. Eight `[QE]` case groups (18 parameter-expanded
+cases) add deployed-environment evidence for the Secret API and CLI and for
+tenant isolation of Windows Secret references, through the installed gateway
+and `osac` CLI of a full OSAC deployment. They are planned, not implemented or
+run, and they do not exercise operator, AAP or provider provisioning, which
+this change does not alter.
 
 ### Unit Tests
 
@@ -515,9 +519,21 @@ the operator/AAP boundary and delivered bytes do not change.
 
 ### E2E Tests
 
-No new deployed provider E2E is required. Existing Windows provisioning tests
-already own the unchanged `userdata`-to-`Unattend.xml` boundary; this proposal
-changes admission before that boundary.
+The `[QE]` cases (TC-FR1-03, TC-FR1-04, TC-FR2-05, TC-FR2-06, TC-FR2-07,
+TC-NFR1-03, TC-FR7-02, TC-NFR2-03) run through a deployed OSAC stack: the
+release-matched `osac` CLI, gateway, tenant identities, Fulfillment,
+PostgreSQL and Vault. They check byte-exact round trip, rejection of malformed,
+oversized, non-UTF-8 and directive input with no persisted Secret and no
+content in API or CLI output, immutability, and rejection of cross-project,
+shared and other-tenant Windows Secret references. The suite is proposed at
+`tests/e2e/vmaas/regression/test_windows_user_data_secret.py`; it does not
+exist yet and CI does not yet select that directory.
+
+The earlier statement that existing Windows provisioning tests cover the
+boundary was not verified: no suite under `tests/e2e/` exercises Windows user
+data Secrets today, and this proposal adds none beyond the Secret and
+reference-admission cases above. The testplan's Gaps section records what the
+deployed tier does not cover.
 
 ### Planning Evidence Matrix
 
@@ -527,7 +543,8 @@ changes admission before that boundary.
 | Secret XML, Hub, and immutability rules | FR-2, NFR-1, FR-7, FR-8 / IC-1 | Unit/server integration | `internal/servers/secret_validation_test.go`, `private_secrets_server_test.go`, `user_data_validation_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/` | In-process servers and real test PostgreSQL where suite fixtures apply; Vault controlled |
 | OS/type/access and update-mask validation | FR-3, NFR-2, FR-4 / IC-2 | Unit/server integration | `internal/servers/user_data_secret_validation_test.go`, `private_compute_instances_server_test.go`, `compute_instances_server_test.go`, `private_baremetal_instances_server_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/` | In-process servers, real test PostgreSQL, controlled tenancy/Vault; no operator/AAP |
 | CLI parser and help | FR-1, FR-2 / IC-3 | Unit | `internal/cmd/cli/create/secret/create_secret_cmd_test.go` | `go test ./internal/cmd/cli/create/secret` from `fulfillment-service/` | Real Cobra command/parser; API client controlled or omitted by case |
-| Public API/CLI workflow | FR-1, FR-2, FR-3, NFR-2 / IC-1, IC-2, IC-3 | Component integration | Proposed `it/it_windows_user_data_secret_test.go` | `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` from repository root | Deployed Fulfillment, auth, PostgreSQL, Vault; fixture DiskImages; operator/AAP/provider omitted |
+| Public API/CLI workflow | FR-1, FR-2, FR-3, NFR-2 / IC-1, IC-2, IC-3 | Component integration | `it/it_windows_user_data_secret_test.go` | `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` from repository root | Deployed Fulfillment, auth, PostgreSQL, Vault; fixture DiskImages; operator/AAP/provider omitted |
+| Secret API/CLI and Windows Secret reference isolation in the installed stack (`[QE]`) | FR-1, FR-2, NFR-1, FR-7, NFR-2 / IC-1, IC-2, IC-3 / TC-FR1-03, TC-FR1-04, TC-FR2-05, TC-FR2-06, TC-FR2-07, TC-NFR1-03, TC-FR7-02, TC-NFR2-03 | E2E | Proposed `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` | Proposed `uv run pytest -n 0 tests/e2e/vmaas/regression/test_windows_user_data_secret.py` from the repository root; deployed full OSAC | Real gateway, tenants, Fulfillment, PostgreSQL, Vault, `osac` CLI; operator/AAP/provider not exercised; planned, Not run |
 | Documentation | FR-5 / IC-4 | Documentation review | `docs/guides/secrets-guide.md`, `docs/guides/developer/computeinstance-guide.md`, proto comments | Pre-commit and reviewer inspection | No behavioral runtime boundary |
 
 ## Graduation Criteria
@@ -563,8 +580,12 @@ The osac-operator and AAP contracts do not change; both receive the same
 
 ## Infrastructure Needed
 
-None. Existing proto generation, Fulfillment Kind integration, and
-documentation validation infrastructure are sufficient.
+The `[DEV]` work needs only existing proto generation, Fulfillment Kind
+integration, and documentation validation infrastructure. The `[QE]` cases need
+a full OSAC deployment (for example the CI-replica single-node cluster), a
+second tenant and private API access (all provided by `tests/e2e/conftest.py`),
+and a CI selection of `tests/e2e/vmaas/regression/`, which is currently
+unresolved.
 
 ---
 
