@@ -57,13 +57,14 @@ evidence is what shows whether the policy actually holds.
   OSAC itself enforces; a deployment that cannot offer TLS 1.3
   everywhere expresses it through the exception policy, not through
   the cluster profile.
-- The bundled services are held to the floor both in fresh installs
-  and in upgrades of existing installations that the installer
-  manages; in-place fleets that cannot yet meet the floor use the
-  exception policy.
+- The bundled services are held to the floor in fresh installs.
 
 ## Out of Scope
 
+- Upgrades of existing installations. OSAC does not support upgrades
+  yet, so the floor applies to what the installer deploys today; how
+  an in-place fleet reaches the floor is scoped when upgrade support
+  lands.
 - Storage TLS certificate validation and its dev opt-out
   ([OSAC-8236](https://redhat.atlassian.net/browse/OSAC-8236), in
   progress) — only the protocol-version floor of storage endpoints
@@ -89,23 +90,6 @@ evidence is what shows whether the policy actually holds.
   deployed platform for TLS compliance and keep the scan results, so
   that I have evidence the floor holds on the version I am deploying,
   and I am told when it does not.
-
-### Cloud Provider Admin
-
-- As a Cloud Provider Admin, I want the named workflows — browser
-  sign-in, API and CLI access, and connectivity to the supported
-  bundled or customer-managed services — to keep working and stay
-  secure when the floor is raised, so that the hardening is invisible
-  to tenants using TLS 1.3-capable tooling (current browsers and the
-  supported osac CLI qualify); integrations limited to TLS 1.2 must be
-  upgraded before the adoption, as the Tenant Admin story states.
-- As a Cloud Provider Admin, I want my tenants' own communication with
-  the platform, from their tools to the services they consume, held to
-  the same stated floor, so that I can answer their security questions
-  with one number.
-
-### Cloud Infrastructure Admin
-
 - As a Cloud Infrastructure Admin deploying OSAC against
   customer-managed Keycloak, OpenBao, Postgres, or Kafka, I want the
   TLS requirement those instances must meet stated in the deployment
@@ -121,6 +105,20 @@ evidence is what shows whether the policy actually holds.
   the NetBox client to either meet the floor or carry its own
   documented exception entry, decided separately from the BMC one, so
   that I know which appliances the platform requires to be upgraded.
+
+### Cloud Provider Admin
+
+- As a Cloud Provider Admin, I want the named workflows — browser
+  sign-in, API and CLI access, and connectivity to the supported
+  bundled or customer-managed services — to keep working and stay
+  secure when the floor is raised, so that the hardening is invisible
+  to tenants using TLS 1.3-capable tooling (current browsers and the
+  supported osac CLI qualify); integrations limited to TLS 1.2 must be
+  upgraded before the adoption, as the Tenant Admin story states.
+- As a Cloud Provider Admin, I want my tenants' own communication with
+  the platform, from their tools to the services they consume, held to
+  the same stated floor, so that I can answer their security questions
+  with one number.
 
 ### Tenant Admin
 
