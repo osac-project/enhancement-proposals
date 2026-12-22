@@ -143,6 +143,7 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 
 **Preconditions:** a logged-in tenant user in a project, a unique Secret name per run (shown here as `windows-answer`), and `Unattend.xml` containing: `<?xml version="1.0" encoding="utf-8"?><unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup"><ComputerName>qe-win</ComputerName></component></settings></unattend>`.
 **Steps:** 1. Run `osac create secret --name windows-answer --type=windows-user-data --from-file=userdata=Unattend.xml`. → 2. Get the Secret through the public API.
+**Tier:** canonical tier is the Kind `it/` CLI round-trip spec (`fulfillment-service/it/it_windows_user_data_secret_test.go`), the only active test that performs both steps. The unit CLI suite only checks that `parseSecretType` maps `windows-user-data` and is listed as supplemental coverage, not as this case.
 **Expected:** The command prints the created name and ID, and Get returns type `WINDOWS_USER_DATA` with `data["userdata"]` byte-equal to the file.
 
 #### TC-FR1-03: [QE] Installed CLI creates and reads back a Windows user-data Secret
@@ -169,8 +170,8 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 ##### Expected Results
 
 - Step 1 exits 0 and stdout contains the name and a UUID (the `_created_secret_id` pattern); stdout and stderr do not contain the sentinel.
-- Step 2 reports type `SECRET_TYPE_WINDOWS_USER_DATA` (or the CLI's rendering of it) and `data.userdata` base64-decodes to bytes identical to the file, including the BOM.
-- Step 3: delete exits 0 and the following `osac get secrets <unique> -o json` exits 0 and prints an empty JSON array (`[]`), because the CLI lists by name before fetching; the check asserts the Secret is absent from the output, not a not-found error.
+- Step 2 reports type `SECRET_TYPE_WINDOWS_USER_DATA` (or the CLI's rendering of it) and `data.userdata` base64-decodes to bytes identical to the file, including the BOM. (Confirm at implementation: the `data.userdata` JSON rendering by `osac get secrets -o json` is not verified in CLI code.)
+- Step 3: delete exits 0 and the following `osac get secrets <unique> -o json` is expected to exit 0 and print an empty JSON array (`[]`) because the CLI lists by name before fetching; the check asserts the Secret is absent from the output, not a not-found error. (Confirm at implementation: the `[]` output and exit code are not verified in CLI code.)
 
 ### FR-2: Require nonempty UTF-8 XML at Secret creation and limit acceptance to format validation
 
@@ -423,6 +424,14 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 |-----------------|----------|------------|
 | IC-2 | critical | automated |
 
+##### Preconditions
+
+- Group preconditions (FR-3) plus an available Linux DiskImage, a Windows
+  DiskImage and a DiskImage with unspecified guest OS family.
+- A `USER_DATA` and a `WINDOWS_USER_DATA` Secret in the caller's project, each
+  with a valid `userdata` value, and a valid inline-data instance for the Update
+  rows.
+
 ##### Steps
 
 1. For each image/type row, exercise both Create and Update. For Update,
@@ -482,6 +491,11 @@ Each table row runs once for Create and once for Update: six cases total.
 |-----------------|----------|------------|
 | IC-2 | critical | automated |
 
+##### Preconditions
+
+- A Windows DiskImage, a second valid `WINDOWS_USER_DATA` Secret in the same
+  project as the replacement, and the Windows instance created in the Steps.
+
 ##### Steps
 
 1. Create a supported Windows instance with a valid typed Secret and snapshot
@@ -503,6 +517,12 @@ Each table row runs once for Create and once for Update: six cases total.
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-2 | high | automated |
+
+##### Preconditions
+
+- A Windows DiskImage, a same-project `WINDOWS_USER_DATA` Secret with a valid
+  `userdata` value, and, for the obsolete-image row, a DiskImage that can be
+  marked obsolete after the instance is created.
 
 ##### Steps
 
@@ -530,6 +550,13 @@ Each table row runs once for Create and once for Update: six cases total.
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-2 | critical | automated |
+
+##### Preconditions
+
+- A Windows DiskImage, a tenant user whose visibility is limited to the caller's
+  project, and a valid `WINDOWS_USER_DATA` Secret in each of: another project of
+  the same tenant, the shared tenant, and another tenant.
+- A Windows instance created with valid inline data for the Update rows.
 
 ##### Steps
 
@@ -588,8 +615,8 @@ The baseline row uses the same caller, project, spec and arguments, with a rando
 | Reference | Expected Result |
 |---|---|
 | Windows Secret in project 2 of tenant1 | `InvalidArgument` with message `there is no secret with identifier or name '<id>'`; no sentinel, XML or project-2 name in the message; no ComputeInstance is found. |
-| Windows Secret in the shared tenant | `InvalidArgument` with message `there is no secret with identifier or name '<id>'` (the scoped lookup does not find a shared Secret; the explicit `shared secrets cannot be used` text is reachable only on the bare-metal path); no ComputeInstance is found. |
-| Windows Secret owned by tenant2 | `InvalidArgument` whose message contains `object.spec.user_data_source.secret` and `not found` (the reference validator rejects first); it does not contain the tenant2 Secret's name, project or content; no ComputeInstance is found. |
+| Windows Secret in the shared tenant | `InvalidArgument` with message `there is no secret with identifier or name '<id>'` (the scoped lookup does not find a shared Secret; the explicit `shared secrets cannot be used` text is reachable only on the bare-metal path; confirm at implementation); no ComputeInstance is found. |
+| Windows Secret owned by tenant2 | `InvalidArgument` whose message contains `object.spec.user_data_source.secret` and `not found` (the reference validator rejects first; confirm the exact message at implementation); it does not contain the tenant2 Secret's name, project or content; no ComputeInstance is found. |
 | Baseline: unknown Secret ID, same caller, project and arguments | `InvalidArgument` whose message contains `object.spec.user_data_source.secret` and `not found`. Cross-project and shared rows must be `InvalidArgument` too and disclose nothing the baseline does not; their text may differ because they are rejected by the in-handler lookup after the reference validator passes, so the check compares the status code and the absence of foreign names, projects and content, not the full text. |
 
 After every row the owner still reads its Secret unchanged. Cleanup, in a finalizer: the project-2 Secret (project-aware delete), the shared Secret (`private_grpc` `Secrets/Delete`), the tenant2 Secret, the membership (`_delete_owned_membership`) and project 2 (`Projects/Delete` by `jwt_grpc_tenant1_admin`).
@@ -682,6 +709,10 @@ FR-5 is documentation-only and is recorded under Requirement Coverage Gaps.
 
 ## Gaps
 
+No Jira stories or acceptance criteria are linked to these cases yet; the
+index has no Story/AC column, and traceability runs through the FR/NFR and IC
+identifiers only.
+
 Each entry names an owner role and a tracking field (issue key or `none`); no
 key is invented.
 
@@ -739,14 +770,23 @@ would record ownership but would not count as coverage.
   is exercised in the deployed stack by the existing
   `tests/e2e/vmaas/sanity/test_compute_instance_user_data.py`; this feature
   adds no case to it. Owner: the fulfillment-service `[DEV]` owner. Tracking: none.
-- **Cut `[QE]` rows (duplicates of active Kind `it/` specs):** the former
-  TC-FR1-04 (public API round trip and generic `USER_DATA` control), the
-  missing-key, truncated-document and duplicate-attribute rows of TC-FR2-05, the
-  UTF-8-declaring-UTF-16 row of TC-FR2-07, and the DOCTYPE-only and CLI-malformed
-  rows of TC-NFR1-03. No deployed-only risk could be named for them beyond what
-  TC-FR1-03 and the remaining rows already cover. Generic `USER_DATA` regression
-  stays with the DEV tests and the existing deployed Linux sanity suite. Owner:
-  the `[QE]` suite author. Tracking: none.
+- **Cut `[QE]` rows:** the former TC-FR1-04 (public API round trip and generic
+  `USER_DATA` control), the missing-key, truncated-document and
+  duplicate-attribute rows of TC-FR2-05, the UTF-8-declaring-UTF-16 row of
+  TC-FR2-07, and the DOCTYPE-only and CLI-malformed rows of TC-NFR1-03. The
+  active Kind `it/` specs in `fulfillment-service/it/it_windows_user_data_secret_test.go`
+  cover only: the CLI round trip (64 KiB with UTF-8 BOM, public Get, describe,
+  delete), the CLI malformed-XML case, and a 4-entry creation table (missing
+  `userdata` key, 65,537 bytes, UTF-16 declaration, bare `<!DOCTYPE unattend>`).
+  Of the cut rows, the missing-key, UTF-16-declaration, DOCTYPE-only and
+  CLI-malformed rows (and truncated-document, via the CLI malformed case) match
+  an active spec. The public-API round trip and the generic `USER_DATA`
+  control are not in any active spec (the generic control exists only in the
+  skipped `XIt` spec), and no duplicate-attribute entry exists in `it/`; those
+  rows are covered by `[DEV]` in-process tests only. No deployed-only risk
+  beyond TC-FR1-03 and the remaining rows was named for the cut rows. Generic
+  `USER_DATA` regression stays with the DEV tests and the existing deployed Linux
+  sanity suite. Owner: the `[QE]` suite author. Tracking: none.
 - **UI:** no UI cases. The GUI test plan is waiting for team input; the UI work
   is tracked in [OSAC-8741](https://redhat.atlassian.net/browse/OSAC-8741) and
   osac PR [#2974](https://github.com/osac-project/osac/pull/2974). Unresolved:
@@ -763,15 +803,15 @@ paths marked proposed do not exist yet.
 | Supplemental static validation: shared enum contract (`proto`) [DEV] | FR-1 / IC-1 / none (build check, not a test case; TC-FR1-01 is covered by the public workflow row below) | Supplemental static generation and lint, not a test tier; private source produces public and Go API values | `proto/private/osac/private/v1/secret_type.proto` and generated outputs | `make generate && make lint` from `proto/`; CleanAPI/Buf toolchain installed | Real generators; no runtime service or persistence | Planned; implemented in OSAC-7712; not re-run for this plan | None |
 | Secret create validation (`fulfillment-service`) [DEV] | FR-2, NFR-1 / IC-1 / TC-FR2-01, TC-FR2-02, TC-FR2-03, TC-FR2-04, TC-NFR1-01, TC-NFR1-02 | Component integration (server/database); request validation occurs before Vault/database commit | `internal/servers/secret_validation_test.go`, `private_secrets_server_test.go`, `user_data_validation_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/`; test PostgreSQL available through suite setup | In-process real server validation and real PostgreSQL where suite fixtures apply; Vault double `vault.NewMockSecretStore` (`private_secrets_server_test.go`) and a local `httptest.NewServer` recording requests (`user_data_validation_test.go`); no deployed API | Planned; implemented; not re-run for this plan | Inline invalid-UTF-8 row stays DEV (see Gaps) |
 | Secret lifecycle/backend (`fulfillment-service`) [DEV] | FR-7, FR-8 / IC-1 / TC-FR7-01, TC-FR8-01 | Component integration (server/database); update-mask and private Hub admission boundary | `internal/servers/private_secrets_server_test.go`, `secrets_server_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/` | In-process servers and real test PostgreSQL; doubles `vault.NewMockSecretStore`, `NewMockHubSecretFetcher` and `auth.NewMockTenancyLogic` (`private_secrets_server_test.go`) | Planned; implemented; not re-run for this plan | FR-8 has no deployed case (see Gaps) |
-| Compute/BMI reference compatibility (`fulfillment-service`) [DEV] | FR-2, FR-3, NFR-2, FR-4 / IC-2 / TC-FR2-04, TC-FR3-01, TC-FR3-02, TC-FR3-03, TC-FR3-04, TC-FR3-05, TC-NFR2-01, TC-NFR2-02, TC-FR4-01 | Component integration (server/database); Windows inline UTF-8 validation, create/update exact type and access, mask selection, unchanged-reference checks, immutability, canonicalization, and no-persistence boundary | `internal/servers/user_data_secret_validation_test.go`, `private_compute_instances_server_test.go`, `private_baremetal_instances_server_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/` | In-process private servers and real test PostgreSQL; doubles include `auth.NewMockTenancyLogic` (restricted-visibility case in `user_data_secret_validation_test.go`) and `vault.NewMockSecretStore` (`private_baremetal_instances_server_test.go`); the doubles used in `private_compute_instances_server_test.go` were not individually checked; no operator/AAP/provider | Planned; implemented; not re-run for this plan | None |
-| Public Update adapter (`fulfillment-service`) [DEV] | FR-3, NFR-2 / IC-2 / TC-FR3-03 (exact-source success), TC-FR3-04 (source clear) | Component integration (server/database); public adapter forwards typed refs and preserves immutable-source rejection | `internal/servers/compute_instances_server_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/` | In-process public/private adapters and real PostgreSQL; `auth.NewMockTenancyLogic` (`compute_instances_server_test.go`), other doubles not individually checked; no deployed service or provider | Planned; implemented; not re-run for this plan | None |
-| CLI token/help (`fulfillment-service`) [DEV] | FR-1, FR-2 / IC-3 / TC-FR1-02 | Unit; Cobra parser, help, and request construction | `internal/cmd/cli/create/secret/create_secret_cmd_test.go` | `go test ./internal/cmd/cli/create/secret` from `fulfillment-service/` | Real command/parser/filesystem; gRPC client double or omitted per case (not individually checked) | Planned; implemented; not re-run for this plan | None |
-| Public Secret/VM workflow (`fulfillment-service`) [DEV] | FR-1, FR-2, FR-3, NFR-2, FR-4 / IC-1, IC-2, IC-3 / TC-FR1-01, TC-FR1-02, TC-FR2-01, TC-FR2-03, TC-FR2-04, TC-FR3-01, TC-FR3-02 (Create rows), TC-NFR2-01 (Create rows), TC-NFR2-02 (Create/Get) | Component integration; Kind-deployed public/private APIs, auth, storage, reference validation, and CLI | `fulfillment-service/it/it_windows_user_data_secret_test.go` | `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` from repository root; compatible Kind cluster and installer prerequisites | Deployed Fulfillment, Keycloak/auth, PostgreSQL, and Vault in Kind; fixture DiskImages; operator, AAP, KubeVirt and provider omitted | Planned; the Secret and BareMetalInstance specs are active, the ComputeInstance admission spec is skipped (`XIt`) | [OSAC-8472](https://redhat.atlassian.net/browse/OSAC-8472) |
+| Compute/BMI reference compatibility (`fulfillment-service`) [DEV] | FR-2, FR-3, NFR-2, FR-4 / IC-2 / TC-FR2-04, TC-FR3-01, TC-FR3-02, TC-FR3-03, TC-FR3-04, TC-FR3-05, TC-NFR2-01, TC-NFR2-02, TC-FR4-01 | Component integration (server/database); Windows inline UTF-8 validation, create/update exact type and access, mask selection, unchanged-reference checks, immutability, canonicalization, and no-persistence boundary | `internal/servers/user_data_secret_validation_test.go`, `private_compute_instances_server_test.go`, `private_baremetal_instances_server_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/` | In-process private servers and real test PostgreSQL; doubles are the suite-level gomock `auth.NewMockTenancyLogic` (total visibility) and `auth.NewMockAttributionLogic` (`servers_suite_test.go`), a restricted-visibility `auth.NewMockTenancyLogic` (`user_data_secret_validation_test.go`) and `vault.NewMockSecretStore` (`private_baremetal_instances_server_test.go`); `private_compute_instances_server_test.go` adds no other double and creates its Secrets through the real `secretsDao`, so Secret access in the TC-FR3 and TC-NFR2 cases uses real DAOs under the mocked tenancy; no operator/AAP/provider | Planned; implemented; not re-run for this plan | None |
+| Public Update adapter (`fulfillment-service`) [DEV] | FR-3, NFR-2 / IC-2 / TC-FR3-03 (exact-source success), TC-FR3-04 (source clear) | Component integration (server/database); public adapter forwards typed refs and preserves immutable-source rejection | `internal/servers/compute_instances_server_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/` | In-process public/private adapters and real PostgreSQL; suite-level `auth.NewMockTenancyLogic`/`auth.NewMockAttributionLogic` plus local foreign- and project-visibility `auth.NewMockTenancyLogic` instances (`compute_instances_server_test.go`); no other double; no deployed service or provider | Planned; implemented; not re-run for this plan | None |
+| CLI token/help (`fulfillment-service`) [DEV] | FR-1 / IC-3 / none: supplemental parser check (`parseSecretType` entry `windows-user-data`), not a case; TC-FR1-02 maps to the Kind `it/` row | Unit; Cobra flag registration and the `--type`/`--from-file` parsers | `internal/cmd/cli/create/secret/create_secret_cmd_test.go` | `go test ./internal/cmd/cli/create/secret` from `fulfillment-service/` | Real parser functions and temp files on the filesystem; no gRPC client, double or fake (the suite tests only the pure parsers and flag registration, so no request is built or sent) | Planned; implemented; not re-run for this plan | None |
+| Public Secret/VM workflow (`fulfillment-service`) [DEV] | FR-1, FR-2, FR-4 / IC-1, IC-3 / Exercised by the active specs: TC-FR1-02 (canonical tier: CLI create plus public Get), TC-FR2-01 (truncated-document and missing-key rows), TC-FR2-03 (65,536-byte accept through the CLI; 65,537-byte reject with padded well-formed XML), TC-FR2-04 (UTF-8 BOM through the CLI; UTF-16 declaration through the Secret API), TC-NFR1-01 (bare `<!DOCTYPE unattend>` only), TC-FR4-01 (BareMetalInstance rows, skipped when BMaaS is disabled). Not exercised by any active spec: TC-FR1-01 (the public API appears only as fixture setup, DEV in-process only), and TC-FR3-01, TC-FR3-02 (Create rows), TC-NFR2-01 (Create rows), TC-NFR2-02, which belong to the `XIt` ComputeInstance spec skipped under OSAC-8472 | Component integration; Kind-deployed public/private APIs, auth, storage, reference validation, and CLI | `fulfillment-service/it/it_windows_user_data_secret_test.go` | `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` from repository root; compatible Kind cluster and installer prerequisites | Deployed Fulfillment, Keycloak/auth, PostgreSQL, and Vault in Kind; fixture DiskImages; operator, AAP, KubeVirt and provider omitted | Planned; two CLI specs, the 4-entry Secret creation table and the BareMetalInstance spec are active; the ComputeInstance admission spec is skipped (`XIt`) | [OSAC-8472](https://redhat.atlassian.net/browse/OSAC-8472) |
 | Secret CLI round trip in the installed stack [QE] | FR-1 / IC-3 / TC-FR1-03 | E2E; release-matched CLI, gateway, tenant JWT, Fulfillment, PostgreSQL and Vault of a full deployment | Proposed `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` | Proposed: `uv run pytest -n 0 tests/e2e/vmaas/regression/test_windows_user_data_secret.py` from the osac repository root; deployed full OSAC (CI-replica SNO), CLI built from the cluster's ref | Real gateway, Keycloak identities, Fulfillment public API, PostgreSQL, Vault, `osac` CLI; operator/AAP/providers not exercised | Planned; Not run (suite not implemented) | Runs under the `regression` marker in scheduled and manual full-tier runs only (see preconditions) |
 | Secret creation rejection in the installed stack [QE] | FR-2, NFR-1 / IC-1 / TC-FR2-05, TC-FR2-06, TC-FR2-07, TC-NFR1-03 | E2E; rejected input through the deployed gateway leaves no Secret and no content in API output | Proposed `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` plus a proposed XML fixture builder | Proposed: same command as above; also `uv run pytest --collect-only tests/e2e/vmaas/regression/` and `uv run ruff check tests/e2e/` from the repository root | Real as above; parser corpus, Vault write count, parse order and server-side file/network access not asserted (DEV in-process) | Planned; Not run | Inline invalid UTF-8 stays DEV (see Gaps) |
 | Secret update and delete in the installed stack [QE] | FR-7 / IC-1 / TC-FR7-02 | E2E; deployed `Secrets/Update`/`Delete` | Proposed `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` | Proposed: same command as above | Real as above | Planned; Not run | None |
 | Tenant/project isolation of Windows Secret references [QE] | NFR-2 / IC-2 / TC-NFR2-03 | E2E; real two-tenant public `ComputeInstances/Create` rejects a foreign reference at lookup | Proposed `tests/e2e/vmaas/regression/test_windows_user_data_secret.py`; reuses `jwt_grpc_tenant1`, `jwt_grpc_tenant1_admin`, `jwt_grpc_tenant2_admin`, `private_grpc`, `ssh_key_registry/helpers.py` (`_create_owned_secret` extended with a project argument) | Proposed: same command as above; project 2 needs a membership for `tenant1-user`; a shared-tenant Secret needs private API access | Real tenants, gateway and Fulfillment; Linux `default_disk_image` used because lookup precedes the OS type check; rejected requests never reach the operator | Planned; Not run | DEV spec skipped, [OSAC-8472](https://redhat.atlassian.net/browse/OSAC-8472) |
-| Linux user-data regression in the deployed stack (existing) | FR-4 / IC-2 | E2E; existing deployed Linux `USER_DATA` Secret to ComputeInstance journey | `tests/e2e/vmaas/sanity/test_compute_instance_user_data.py` | `uv run pytest -n 0 tests/e2e/vmaas/sanity/test_compute_instance_user_data.py` from the repository root; deployed VMaaS prerequisites | Real Fulfillment, operator, AAP, KubeVirt and guest per `docs/testing/e2e.md` | Existing suite; no new case; not run for this plan | None |
+| Linux user-data regression in the deployed stack (existing) | FR-4 / IC-2 / none: supplemental existing coverage outside the case matrix (no TC ID, no `[QE]` owner, not counted in the totals) | E2E; existing deployed Linux `USER_DATA` Secret to ComputeInstance journey | `tests/e2e/vmaas/sanity/test_compute_instance_user_data.py` | `uv run pytest -n 0 tests/e2e/vmaas/sanity/test_compute_instance_user_data.py` from the repository root; deployed VMaaS prerequisites | Real Fulfillment, operator, AAP, KubeVirt and guest per `docs/testing/e2e.md` | Existing suite; supplemental, not a planned case; not run for this plan | None |
 | User/API documentation (`docs`, `proto`) | FR-5 / IC-4 / gap only | Documentation/static review | `docs/guides/secrets-guide.md`, `docs/guides/developer/computeinstance-guide.md`, proto comments | Applicable pre-commit checks from repository root; human review required | No runtime boundary; not claimed as behavioral coverage | Not applicable | Documentation review only |
 
 Test doubles do not establish the real dependency's behavior: the `[DEV]`
