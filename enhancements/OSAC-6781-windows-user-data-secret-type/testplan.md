@@ -69,15 +69,14 @@ Status `implemented` means a spec on `origin/main` exercises the behavior (the
 matrix names it); `proposed` means no such spec exists yet. No case was run for
 this plan.
 
-Stories: none yet for any group (pending decomposition under the QE Epic
-[OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800) and its QE Task
-[OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857)); the DEV
-implementation Task is [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712).
-No Story key is assigned to a case, and none is invented here.
+Stories: `[DEV]` cases map to the implementation Task [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712); `[QE]`
+cases map to the QE Task [OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857) under the QE Epic
+[OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800). Per-case Stories are created by decomposition and are
+not invented here.
 
 | ID | Owner | Scenario | IC | Priority | Canonical tier | Status |
 |----|-------|----------|----|----------|----------------|--------|
-| TC-FR1-01 | [DEV] | Public API exposes and stores the dedicated type | IC-1 | critical | Component integration (server/database) | implemented |
+| TC-FR1-01 | [DEV] | Public API exposes and stores the dedicated type | IC-1 | critical | Unit (public server over a mocked private server) | implemented |
 | TC-FR1-02 | [DEV] | CLI creates a Windows user-data Secret | IC-3 | high | Component integration (Kind) | implemented |
 | TC-FR1-03 | [QE] | Installed CLI creates and reads back a Windows user-data Secret | IC-3 | high | E2E (deployed) | proposed |
 | TC-FR2-01 | [DEV] | Creation rejects invalid XML forms (9 variants) | IC-1 | high | Component integration (server/database) | implemented |
@@ -168,7 +167,7 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 
 ### FR-1: Expose the dedicated type through the public API and CLI
 
-**Story:** none yet (pending decomposition under OSAC-7800/7857).
+**Story:** `[DEV]` cases: [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712) (implementation Task); `[QE]` cases: [OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857) (QE Task under [OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800)). Per-case Stories pending decomposition.
 
 #### TC-FR1-01: [DEV] Public API exposes and stores the dedicated type
 
@@ -176,7 +175,7 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 |-----------------|----------|------------|
 | IC-1 | critical | automated |
 
-**Tier / status:** canonical tier is Component integration (server/database), implemented in `fulfillment-service/internal/servers/secrets_server_test.go` ("maps user-data Secret types to the private contract", L235-283, Create type mapping and data omission; "returns the type and exact data in Get responses", L350-389; List, L285-319). The public server is built over `mockPrivateSecretsServer`, so these specs prove the public type mapping and data redaction, not the Vault/PostgreSQL store; the store round trip is exercised by the Kind `it/` CLI spec (TC-FR1-02, supplemental here).
+**Tier / status:** canonical tier is Unit (the public server over `mockPrivateSecretsServer`, no database), implemented in `fulfillment-service/internal/servers/secrets_server_test.go` ("maps user-data Secret types to the private contract", L235-283, Create type mapping and data omission; "returns the type and exact data in Get responses", L350-389; List, L285-319). The public server is built over `mockPrivateSecretsServer`, so these specs prove the public type mapping and data redaction, not the Vault/PostgreSQL store; the store round trip is exercised by the Kind `it/` CLI spec (TC-FR1-02, supplemental here).
 **Preconditions:** a tenant user (any project member) in a project with Vault as the default Secret backend; a unique Secret name per run that no existing Secret uses; and this valid XML fixture as `data["userdata"]`: `<?xml version="1.0" encoding="utf-8"?><unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup"><ComputerName>qe-win</ComputerName></component></settings></unattend>`.
 **Steps:** 1. Create a Secret through the public API with type `WINDOWS_USER_DATA` and the fixture XML. → 2. Get the Secret through the public API.
 **Expected:** Create and Get return type `WINDOWS_USER_DATA`; Get returns the submitted `userdata` bytes, while the Create response follows the existing mutating-response data-omission contract.
@@ -221,7 +220,7 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 
 ### FR-2: Require nonempty UTF-8 XML at Secret creation and limit acceptance to format validation
 
-**Story:** none yet (pending decomposition under OSAC-7800/7857).
+**Story:** `[DEV]` cases: [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712) (implementation Task); `[QE]` cases: [OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857) (QE Task under [OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800)). Per-case Stories pending decomposition.
 
 ##### Shared Preconditions
 
@@ -389,7 +388,7 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 
 ### NFR-1: Reject directives, perform no external resolution, and keep errors content-free
 
-**Story:** none yet (pending decomposition under OSAC-7800/7857).
+**Story:** `[DEV]` cases: [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712) (implementation Task); `[QE]` cases: [OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857) (QE Task under [OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800)). Per-case Stories pending decomposition.
 
 ##### Shared Preconditions
 
@@ -468,7 +467,7 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 
 ### FR-3: Windows VM references require the dedicated type and retain image-OS checks
 
-**Story:** none yet (pending decomposition under OSAC-7800/7857).
+**Story:** `[DEV]` cases: [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712) (implementation Task); `[QE]` cases: [OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857) (QE Task under [OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800)). Per-case Stories pending decomposition.
 
 ##### Shared Preconditions
 
@@ -612,7 +611,7 @@ Each table row runs once for Create and once for Update: six cases total.
 
 ### NFR-2: Preserve project/tenant boundaries and omit resolved data
 
-**Story:** none yet (pending decomposition under OSAC-7800/7857).
+**Story:** `[DEV]` cases: [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712) (implementation Task); `[QE]` cases: [OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857) (QE Task under [OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800)). Per-case Stories pending decomposition.
 
 #### TC-NFR2-01: [DEV] VM create/update preserves Secret access boundaries (parameterized)
 
@@ -645,7 +644,7 @@ instance unchanged.
 |---|---|
 | Windows Secret in another project of the same tenant | Both operations return `InvalidArgument` whose message contains `there is no secret`, with no Secret data. |
 | Windows Secret in the shared tenant | Both operations return `InvalidArgument` whose message contains `there is no secret`: the ComputeInstance lookup is scoped to the instance's tenant and project (`NewScopedDAOLookupFunc`), so a shared Secret is not found. The text `shared secrets cannot be used as user_data_source.secret references` is reachable only on the unscoped path used for BareMetalInstances (`validateUserDataSecret`, `user_data_secret_validation.go`). |
-| Windows Secret owned by another tenant | Both operations return `InvalidArgument` whose message contains `there is no secret`, without revealing the foreign Secret's name or content. |
+| Windows Secret owned by another tenant | Both operations return `InvalidArgument` whose message contains `there is no secret` (in-process the tenancy double bypasses the reference validator; the deployed text is asserted in TC-NFR2-03: `reference validation failed ... not found`, same `InvalidArgument`, no foreign content), without revealing the foreign Secret's name or content. |
 
 Verified against `private_compute_instances_server_test.go`: the cross-project Create table (L5533), the update-scope table (L5579-5643, including its "shared Secret" and "other tenant" entries) and the scope table (L6178-6201). No in-process spec on `origin/main` creates a ComputeInstance that references a shared-tenant or other-tenant Windows Secret, so those two Create variants are proposed; they use the same `validateAndResolveUserDataSecret` path as the implemented Update variants, and TC-NFR2-03 gives deployed evidence for them.
 
@@ -696,7 +695,7 @@ After every row the owner still reads its Secret unchanged. Cleanup, in a finali
 
 ### FR-4: Preserve Linux USER_DATA and BareMetalInstance behavior
 
-**Story:** none yet (pending decomposition under OSAC-7800/7857).
+**Story:** `[DEV]` cases: [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712) (implementation Task); `[QE]` cases: [OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857) (QE Task under [OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800)). Per-case Stories pending decomposition.
 
 #### TC-FR4-01: [DEV] Linux, unspecified OS, and bare-metal types remain exact (parameterized)
 
@@ -731,7 +730,7 @@ FR-5 is documentation-only and is recorded under Requirement Coverage Gaps.
 
 ### FR-7: Make data for the new type immutable
 
-**Story:** none yet (pending decomposition under OSAC-7800/7857). Design-owner extension, not PRD-approved (pending alignment).
+**Story:** `[DEV]` cases: [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712) (implementation Task); `[QE]` cases: [OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857) (QE Task under [OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800)). Per-case Stories pending decomposition. Design-owner extension, not PRD-approved (pending alignment).
 
 #### TC-FR7-01: [DEV] Windows user-data Secret data is immutable
 
@@ -771,7 +770,7 @@ FR-5 is documentation-only and is recorded under Requirement Coverage Gaps.
 
 ### FR-8: Reject the new type for Hub-backed Secrets
 
-**Story:** none yet (pending decomposition under OSAC-7800/7857). Design-owner extension, not PRD-approved (pending alignment).
+**Story:** `[DEV]` cases: [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712) (implementation Task); `[QE]` cases: [OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857) (QE Task under [OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800)). Per-case Stories pending decomposition. Design-owner extension, not PRD-approved (pending alignment).
 
 #### TC-FR8-01: [DEV] Hub-backed Windows user-data Secret is rejected
 
@@ -817,7 +816,8 @@ no key is invented.
   proto comments cover the creation/use/security/compatibility contract.
   Owner: the documentation reviewer of the owning `[DEV]` story.
 - **FR-3 deployed positive path (Windows VM accepts the dedicated type):** required
-  deployed boundary uncovered until OSAC-8472 un-skips; no deployed evidence for
+  Kind `it/` integration boundary (design, Integration Tests; `[DEV]`-owned)
+  uncovered until OSAC-8472 un-skips; no deployed evidence for
   Windows VM acceptance. The only deployed spec is the skipped `XIt`; TC-NFR2-03
   is a rejection-isolation case on a Linux image and is not a substitute. See the
   deployed-tier gaps. Owner: the fulfillment-service `[DEV]` owner. Tracking:
@@ -844,7 +844,7 @@ Each item is intentionally not covered by a `[QE]` case. A follow-up ticket
 would record ownership but would not count as coverage.
 
 - **FR-3 (a Windows VM accepts or rejects the typed Secret, TC-FR3-01 to
-  TC-FR3-05):** required deployed boundary uncovered until OSAC-8472 un-skips;
+  TC-FR3-05):** required Kind `it/` integration boundary (design, Integration Tests; `[DEV]`-owned) uncovered until OSAC-8472 un-skips;
   no deployed evidence for Windows VM acceptance. The deployed `it/` spec, the
   `XIt` "admits canonical Windows references and isolates rejected references"
   in `fulfillment-service/it/it_windows_user_data_secret_test.go`, is skipped
@@ -911,7 +911,7 @@ test tier and carries no test case.
 |---|---|---|---|---|---|---|---|
 | Supplemental static validation: shared enum contract (`proto`) [DEV] | FR-1 / IC-1 / no test case (build check only) | Supplemental static generation and lint, not a test tier; private source produces public and Go API values | `proto/private/osac/private/v1/secret_type.proto` and generated outputs | `make generate && make lint` from `proto/`; CleanAPI/Buf toolchain installed | Real generators; no runtime service or persistence | Implemented in OSAC-7712; not re-run for this plan | None |
 | Secret create validation (`fulfillment-service`) [DEV] | FR-2, NFR-1 / IC-1 / canonical: TC-FR2-01, TC-FR2-02, TC-FR2-03, TC-FR2-04 (Secret API and helper rows), TC-NFR1-01, TC-NFR1-02. Supplemental: the Kind `it/` rows in the public workflow row | Component integration (server/database); request validation occurs before Vault/database commit | `internal/servers/secret_validation_test.go`, `private_secrets_server_test.go`, `user_data_validation_test.go`, `secrets_validation_integration_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/`; a container runtime (`podman`, else `docker`) to start the PostgreSQL test container (`internal/database/database_container.go`, used by `servers_suite_test.go`) | In-process real server validation and real PostgreSQL where suite fixtures apply; Vault double `vault.NewMockSecretStore` (`private_secrets_server_test.go`) and a local `httptest.NewServer` recording requests (`user_data_validation_test.go`); no deployed API | Implemented; not re-run for this plan | Inline invalid-UTF-8 row stays DEV (see Gaps) |
-| Secret create/lifecycle/backend (`fulfillment-service`) [DEV] | FR-1, FR-7, FR-8 / IC-1 / canonical: TC-FR1-01 (public type mapping, data omission, Get/List type), TC-FR7-01, TC-FR8-01 | Component integration (server/database); public adapter type mapping and redaction, update-mask and private Hub admission boundary | `internal/servers/secrets_server_test.go` (TC-FR1-01: L235-283, L285-319, L350-389), `private_secrets_server_test.go` (TC-FR7-01, TC-FR8-01) | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/`; a container runtime (`podman`, else `docker`) to start the PostgreSQL test container (`internal/database/database_container.go`, used by `servers_suite_test.go`) | In-process servers; TC-FR1-01 runs the public server over `mockPrivateSecretsServer` (no real store, so the persisted round trip is supplemental via the Kind `it/` CLI spec); the private specs use real test PostgreSQL with doubles `vault.NewMockSecretStore`, `NewMockHubSecretFetcher` and `auth.NewMockTenancyLogic` | Implemented; not re-run for this plan | FR-8 has no deployed case (see Gaps) |
+| Secret create/lifecycle/backend (`fulfillment-service`) [DEV] | FR-1, FR-7, FR-8 / IC-1 / canonical: TC-FR1-01 (public type mapping, data omission, Get/List type), TC-FR7-01, TC-FR8-01 | Unit for TC-FR1-01 (public server over a mocked private server); Component integration (server/database) for TC-FR7-01 and TC-FR8-01; public adapter type mapping and redaction, update-mask and private Hub admission boundary | `internal/servers/secrets_server_test.go` (TC-FR1-01: L235-283, L285-319, L350-389), `private_secrets_server_test.go` (TC-FR7-01, TC-FR8-01) | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/`; a container runtime (`podman`, else `docker`) to start the PostgreSQL test container (`internal/database/database_container.go`, used by `servers_suite_test.go`) | In-process servers; TC-FR1-01 runs the public server over `mockPrivateSecretsServer` (no real store, so the persisted round trip is supplemental via the Kind `it/` CLI spec); the private specs use real test PostgreSQL with doubles `vault.NewMockSecretStore`, `NewMockHubSecretFetcher` and `auth.NewMockTenancyLogic` | Implemented; not re-run for this plan | FR-8 has no deployed case (see Gaps) |
 | Compute/BMI reference compatibility (`fulfillment-service`) [DEV] | FR-3, NFR-2, FR-4 / IC-2 / canonical: TC-FR3-01 to TC-FR3-05, TC-NFR2-01, TC-NFR2-02, TC-FR4-01. Supplemental: the inline-API rows of TC-FR2-04 (`private_compute_instances_server_test.go` L5645-5725) and the BareMetalInstance catalog-item policy spec (`private_baremetal_instance_catalog_items_server_test.go` L544) | Component integration (server/database); create/update exact type and access, mask selection, unchanged-reference checks, immutability, canonicalization, and no-persistence boundary | `internal/servers/user_data_secret_validation_test.go`, `private_compute_instances_server_test.go`, `private_baremetal_instances_server_test.go`; proposed additions: a `WINDOWS_USER_DATA` entry in `user_data_secret_validation_test.go` and a BareMetalInstance create row in `private_baremetal_instances_server_test.go` (TC-FR4-01), a Windows Secret-backed response/log sentinel assertion (TC-NFR2-02), and Create rows for shared-tenant and other-tenant references (TC-NFR2-01) | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/`; a container runtime (`podman`, else `docker`) to start the PostgreSQL test container (`internal/database/database_container.go`, used by `servers_suite_test.go`) | In-process private servers and real test PostgreSQL; doubles are the suite-level gomock `auth.NewMockTenancyLogic` (total visibility) and `auth.NewMockAttributionLogic` (`servers_suite_test.go`), a restricted-visibility `auth.NewMockTenancyLogic` (`user_data_secret_validation_test.go`) and `vault.NewMockSecretStore` (`private_baremetal_instances_server_test.go`); `private_compute_instances_server_test.go` adds no other double and creates its Secrets through the real `secretsDao`; no operator/AAP/provider | Implemented except the proposed rows named in the index Status column (TC-NFR2-01 two Create rows, TC-NFR2-02, TC-FR4-01 two rows); not re-run for this plan | The proposed rows are DEV follow-ups |
 | Public Update adapter (`fulfillment-service`) [DEV] | FR-3, NFR-2 / IC-2 / supplemental to TC-FR3-03 (exact-source success) and TC-FR3-04 (source clear); no canonical case | Component integration (server/database); public adapter forwards typed refs and preserves immutable-source rejection | `internal/servers/compute_instances_server_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/`; a container runtime (`podman`, else `docker`) to start the PostgreSQL test container (`internal/database/database_container.go`, used by `servers_suite_test.go`) | In-process public/private adapters and real PostgreSQL; suite-level `auth.NewMockTenancyLogic`/`auth.NewMockAttributionLogic` plus local foreign- and project-visibility `auth.NewMockTenancyLogic` instances; no other double; no deployed service or provider | Implemented; not re-run for this plan | None |
 | CLI token/help (`fulfillment-service`) [DEV] | FR-1 / IC-3 / supplemental parser check (`parseSecretType` entry `windows-user-data`), not a case | Unit; Cobra flag registration and the `--type`/`--from-file` parsers | `internal/cmd/cli/create/secret/create_secret_cmd_test.go` | `go test ./internal/cmd/cli/create/secret` from `fulfillment-service/` | Real parser functions and temp files on the filesystem; no gRPC client, double or fake (no request is built or sent) | Implemented; not re-run for this plan | None |
@@ -953,7 +953,7 @@ combination.
 | PRD-aligned requirements with test cases | 6 / 7 (FR-5 documentation-only gap) |
 | Design-owner extensions with test cases (FR-7, FR-8; not PRD-approved, pending alignment) | 2 / 2 |
 | Interface changes with test cases | 3 / 4 |
-| Required deployed boundary uncovered | FR-3 positive path (until OSAC-8472 un-skips) |
+| Required Kind `it/` integration boundary uncovered | FR-3 positive path (until OSAC-8472 un-skips) |
 
 ---
 
