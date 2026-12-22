@@ -82,7 +82,8 @@ the PRD and to feature-owner decisions. All but FR-7 and FR-8 label PRD clauses
 (FR-2's UTF-8, BOM and 64 KiB detail refines the PRD's "well-formed XML").
 FR-7 (immutable data) and FR-8 (Hub-backed rejection) are design-owner
 decisions that the PRD does not state; they are pending alignment with the PRD
-and the product owner and are not approved by this document.
+and the product owner and are not approved by this document. The identifiers
+have no FR-6; the numbering skips from FR-5 to FR-7.
 
 | ID | Requirement |
 |---|---|
@@ -477,9 +478,8 @@ interface-anchored cases. Unit and component-integration coverage belongs to
 the owning `[DEV]` work. Seven `[QE]` case groups (12 parameter-expanded
 cases) add deployed-environment evidence for the Secret API and CLI and for
 tenant isolation of Windows Secret references, through the installed gateway
-and `osac` CLI of a full OSAC deployment. They are planned, not implemented or
-run, and they do not exercise operator, AAP or provider provisioning, which
-this change does not alter.
+and `osac` CLI of a full OSAC deployment. They do not exercise operator, AAP or
+provider provisioning, which this change does not alter.
 
 ### Unit Tests
 
@@ -521,28 +521,24 @@ this change does not alter.
 
 ### E2E Tests
 
-The `[QE]` cases (TC-FR1-03, TC-FR2-05, TC-FR2-06, TC-FR2-07, TC-NFR1-03,
-TC-FR7-02, TC-NFR2-03) run through a deployed OSAC stack: the
-release-matched `osac` CLI, gateway, tenant identities, Fulfillment,
-PostgreSQL and Vault. Each names a deployed-only risk that the in-process and
-Kind `it/` tiers cannot show; rows that only restated an active Kind `it/` spec
-(CLI round trip, CLI malformed case, missing-key, 65,537-byte, UTF-16-declaration
-and DOCTYPE entries) were cut. They check a byte-exact CLI round trip, rejection of zero-length,
-oversized, non-UTF-8 and file-entity directive input with no persisted Secret
-and no content in API output, immutability, and rejection of cross-project,
-shared and other-tenant Windows Secret references against an unknown-ID
-baseline. The suite is proposed at
-`tests/e2e/vmaas/regression/test_windows_user_data_secret.py`; it does not
-exist yet. It must carry `pytestmark = pytest.mark.regression`, which the
-5-times-daily schedule on `main` and the manual full-tier PR variant select;
-the PR default and merge queue select only `sanity`. FR-3 deployed
-admission remains `[DEV]`-owned and skipped under OSAC-8472.
+- The `[QE]` cases run through a deployed OSAC stack: the release-matched `osac`
+  CLI, gateway, tenant identities, Fulfillment, PostgreSQL and Vault. Each names
+  a deployed-only risk that the in-process and Kind `it/` tiers cannot show, and
+  none repeats an active Kind `it/` spec.
+- They check a byte-exact CLI round trip, rejection of zero-length, oversized,
+  non-UTF-8 and file-entity directive input with no persisted Secret and no
+  content in API output, immutability, and rejection of cross-project, shared
+  and other-tenant Windows Secret references against an unknown-ID baseline.
+- The suite is proposed at
+  `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` and carries
+  `pytestmark = pytest.mark.regression`. The scheduled and manual full-tier runs
+  (`e2e-vmaas-full-install.yml`) select that marker; the PR default and merge
+  queue select only `sanity`.
 
-The earlier statement that existing Windows provisioning tests cover the
-boundary was not verified: no suite under `tests/e2e/` exercises Windows user
-data Secrets today, and this proposal adds none beyond the Secret and
-reference-admission cases above. The testplan's Gaps section records what the
-deployed tier does not cover.
+No suite under `tests/e2e/` exercises Windows user-data Secrets today. FR-3
+deployed admission remains `[DEV]`-owned and its Kind `it/` spec is skipped under
+OSAC-8472, so no deployed evidence covers Windows VM acceptance. The testplan's
+Gaps section records what the deployed tier does not cover.
 
 ### Planning Evidence Matrix
 
@@ -553,7 +549,7 @@ deployed tier does not cover.
 | OS/type/access and update-mask validation | FR-3, NFR-2, FR-4 / IC-2 | Unit/server integration | `internal/servers/user_data_secret_validation_test.go`, `private_compute_instances_server_test.go`, `compute_instances_server_test.go`, `private_baremetal_instances_server_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/` | In-process servers, real test PostgreSQL; doubles are the suite-level `auth.NewMockTenancyLogic` and `auth.NewMockAttributionLogic`, plus `vault.NewMockSecretStore` in the bare-metal tests (Secrets elsewhere come from the real DAO); no operator/AAP |
 | CLI parser and help | FR-1 / IC-3 (supplemental parser check, not a case) | Unit | `internal/cmd/cli/create/secret/create_secret_cmd_test.go` | `go test ./internal/cmd/cli/create/secret` from `fulfillment-service/` | Real flag registration and parser functions with temp files; no gRPC client, double or fake |
 | Public API/CLI workflow (active: CLI round trip, CLI malformed case, 4-entry creation table, BareMetalInstance spec; ComputeInstance admission spec skipped under OSAC-8472) | FR-1, FR-2, FR-4, NFR-1 / IC-1, IC-3 | Component integration | `it/it_windows_user_data_secret_test.go` | `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` from repository root | Deployed Fulfillment, auth, PostgreSQL, Vault; fixture DiskImages; operator/AAP/provider omitted |
-| Secret API/CLI and Windows Secret reference isolation in the installed stack (`[QE]`) | FR-1, FR-2, NFR-1, FR-7, NFR-2 / IC-1, IC-2, IC-3 / TC-FR1-03, TC-FR2-05, TC-FR2-06, TC-FR2-07, TC-NFR1-03, TC-FR7-02, TC-NFR2-03 | E2E | Proposed `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` | Proposed `uv run pytest -n 0 tests/e2e/vmaas/regression/test_windows_user_data_secret.py` from the repository root; deployed full OSAC | Real gateway, tenants, Fulfillment, PostgreSQL, Vault, `osac` CLI; operator/AAP/provider not exercised; planned, Not run |
+| Secret API/CLI and Windows Secret reference isolation in the installed stack (`[QE]`) | FR-1, FR-2, NFR-1, FR-7, NFR-2 / IC-1, IC-2, IC-3 / TC-FR1-03, TC-FR2-05, TC-FR2-06, TC-FR2-07, TC-NFR1-03, TC-FR7-02, TC-NFR2-03 | E2E | Proposed `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` | Proposed `uv run pytest -n 0 tests/e2e/vmaas/regression/test_windows_user_data_secret.py` from the repository root; deployed full OSAC | Real gateway, tenants, Fulfillment, PostgreSQL, Vault, `osac` CLI; operator/AAP/provider not exercised; proposed, not run |
 | Documentation | FR-5 / IC-4 | Documentation review | `docs/guides/secrets-guide.md`, `docs/guides/developer/computeinstance-guide.md`, proto comments | Pre-commit and reviewer inspection | No behavioral runtime boundary |
 
 Test doubles do not establish the real dependency's behavior; real Vault,
@@ -593,13 +589,11 @@ The osac-operator and AAP contracts do not change; both receive the same
 
 ## Infrastructure Needed
 
-The `[DEV]` work needs only existing proto generation, Fulfillment Kind
-integration, and documentation validation infrastructure. The `[QE]` cases need
-a full OSAC deployment (for example the CI-replica single-node cluster), a
-second tenant and private API access (all provided by `tests/e2e/conftest.py`),
-and the `regression` pytest marker on the suite, which the scheduled and manual
-full-tier VMaaS runs select (`.github/workflows/e2e-vmaas-full-install.yml`,
-`.github/e2e-policy.yml`); no other CI change is needed.
+The `[DEV]` work needs the existing proto generation, Fulfillment Kind
+integration and documentation validation infrastructure. The `[QE]` cases need a
+full OSAC deployment with a second tenant and private API access (provided by
+`tests/e2e/conftest.py`) and the `regression` marker on the suite; no other CI
+change is needed.
 
 ---
 
