@@ -431,7 +431,7 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 ##### Preconditions
 
 - Public Secrets server over real PostgreSQL with debug request/response body logging enabled (`secrets_validation_integration_test.go` builds the logger with `SetBodies(true)`), and a captured log buffer.
-- Malformed document `<unattend><password>SENTINEL-<random></password></unattend>` (no closing root tag) in `data["userdata"]`, with a unique Secret name; the sentinel is the credential-like string `SENTINEL-<random>`.
+- Malformed document `<unattend><password>SENTINEL-<random></password>` (no closing root tag) in `data["userdata"]`, with a unique Secret name; the sentinel is the credential-like string `SENTINEL-<random>`.
 
 ##### Steps
 
