@@ -84,9 +84,12 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
   `GRPCClient.call`/`call_unchecked` in `tests/e2e/core/grpc_client.py`;
   `unique_name` in `tests/e2e/core/helpers.py`; and the Secret and cleanup
   helpers in `tests/e2e/vmaas/regression/ssh_key_registry/helpers.py`
-  (`_secrets`, `_create_owned_secret`, `_cleanup_secrets`, `_rpc_status`,
-  `_create_project_secret`).
-- **New, proposed helpers (do not exist yet):** a runtime XML fixture builder
+  (`_secrets`, `_create_owned_secret`, `_cleanup_secrets`, `_rpc_status`). The
+  existing `_create_project_secret` hard-codes `--type ssh-public-key` and the
+  `public_key` field, so it cannot create a Windows Secret and is not reused.
+- **New, proposed helpers (do not exist yet):** a project-scoped Windows
+  Secret creation helper (type-parameterized, modeled on
+  `_create_project_secret`), a runtime XML fixture builder
   (UTF-8 BOM, size padding, malformed, directive and UTF-16 byte variants) and
   a wrapper that sends `Secrets/Create` with byte-valued `data` through
   `grpcurl` (values are base64 in the JSON request).
@@ -108,7 +111,8 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 |-----------------|----------|------------|
 | IC-1 | critical | automated |
 
-**Steps:** 1. Create a Secret through the public API with type `WINDOWS_USER_DATA` and valid `data["userdata"]` XML. → 2. Get the Secret through the public API.
+**Preconditions:** a tenant user in a project, a unique Secret name per run, and this valid XML fixture as `data["userdata"]`: `<?xml version="1.0" encoding="utf-8"?><unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup"><ComputerName>qe-win</ComputerName></component></settings></unattend>`.
+**Steps:** 1. Create a Secret through the public API with type `WINDOWS_USER_DATA` and the fixture XML. → 2. Get the Secret through the public API.
 **Expected:** Create and Get return type `WINDOWS_USER_DATA`; Get returns the submitted `userdata` bytes, while the Create response follows the existing mutating-response data-omission contract.
 
 #### TC-FR1-02: [DEV] CLI creates a Windows user-data Secret
@@ -117,7 +121,8 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 |-----------------|----------|------------|
 | IC-3 | high | automated |
 
-**Steps:** 1. Run `osac create secret --name windows-answer --type=windows-user-data --from-file=userdata=Unattend.xml` with a valid XML file. → 2. Get the Secret through the public API.
+**Preconditions:** a logged-in tenant user in a project, a unique Secret name per run (shown here as `windows-answer`), and `Unattend.xml` containing: `<?xml version="1.0" encoding="utf-8"?><unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup"><ComputerName>qe-win</ComputerName></component></settings></unattend>`.
+**Steps:** 1. Run `osac create secret --name windows-answer --type=windows-user-data --from-file=userdata=Unattend.xml`. → 2. Get the Secret through the public API.
 **Expected:** The command prints the created name and ID, and Get returns type `WINDOWS_USER_DATA` with `data["userdata"]` byte-equal to the file.
 
 #### TC-FR1-03: [QE] Installed CLI creates and reads back a Windows user-data Secret
@@ -415,7 +420,8 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 |-----------------|----------|------------|
 | IC-2 | critical | automated |
 
-**Steps:** 1. Create a ComputeInstance selecting a Windows DiskImage and a valid `WINDOWS_USER_DATA` Secret by name. → 2. Get the ComputeInstance.
+**Preconditions:** a tenant user in a project; an available Windows DiskImage (guest OS family Windows); a `WINDOWS_USER_DATA` Secret with unique name created from the TC-FR1-01 fixture XML in the same project; a valid instance type, network attachment and storage tier.
+**Steps:** 1. Create a ComputeInstance selecting the Windows DiskImage and the Secret by name. → 2. Get the ComputeInstance.
 **Expected:** Create succeeds; Get contains the canonical Secret ID and name and retains the Windows DiskImage reference.
 
 #### TC-FR3-02: [DEV] VM create/update rejects OS/type mismatches (parameterized)
@@ -573,7 +579,7 @@ instance unchanged.
 ##### Preconditions
 
 - Shared QE preconditions, plus `default_instance_type`, `default_network_attachment`, `default_storage_tier` and `vm_template`.
-- Valid `WINDOWS_USER_DATA` Secrets (unique names, sentinel in the XML): in a second project of tenant1 (created by `jwt_grpc_tenant1_admin`, reusing `_create_project_secret`); in the `shared` tenant (created through `private_grpc` with `metadata.tenant` `shared`, as in `test_secret_registry.py`); in tenant2 (created by `jwt_grpc_tenant2_admin`).
+- Valid `WINDOWS_USER_DATA` Secrets (unique names, sentinel in the XML): in a second project of tenant1 (created by `jwt_grpc_tenant1_admin` through the proposed project-scoped Windows Secret helper); in the `shared` tenant (created through `private_grpc` with `metadata.tenant` `shared`, as in `test_secret_registry.py`); in tenant2 (created by `jwt_grpc_tenant2_admin`).
 
 ##### Steps
 
