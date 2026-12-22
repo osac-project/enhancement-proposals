@@ -26,11 +26,11 @@ flowchart LR
   API --> Events["OSAC Events"]
 ```
 
-1. Create saves the schedule and emits the usual object event. The scheduler lists schedules at startup, watches for changes and recalculates timers. Re-list after disconnect and resume from durable scheduler progress.
+1. Create saves the schedule and emits an object event. The scheduler lists at startup and recalculates timers on changes. After disconnect, re-list current specs and recover missed revisions before resuming affected schedules.
 2. Evaluate five-field cron in IANA zones. Record gap matches as MISSED before arbitration. Run repeated minutes at the first UTC instant. Select the latest effective revision, breaking minute ties by version. Retain revisions and grant references while they can dispatch. [Locked: D3]
 3. Group occurrences in the scheduler by tenant, target and UTC minute. Check current grants before counting conflicts. Persist group membership and decisions in scheduler storage. Advance progress after recording decisions.
 4. Submit eligible VM intent through ComputeInstances.Update. Recover ambiguous responses under the VM Update contract in Open questions.
-5. Use VM feedback to finalize runs. Write outcomes through versioned schedule status updates. Fulfillment publishes the usual object-change events.
+5. Finalize from VM feedback. A successful status Update stores the report. Its run state describes the outcome. Fulfillment publishes object-change events.
 
 ### VM power integration for 0.7
 
@@ -69,7 +69,7 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 
 IC-1 covers R1–R6. IC-2 and IC-3 cover R1–R3. IC-4 covers R3–R7. R1–R7 are the local PRD trace references in the test plan.
 
-Update accepts action, cron and zone. Target is immutable. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions and Aborted for stale versions. Latest run follows occurrence order. A terminal update sets last_completed_run to the finalized occurrence, even when latest_run already shows a newer one. Events Watch publishes that ScheduledOperation snapshot. The schedule exposes the latest occurrence and the most recent finalization. Earlier outcomes belong in Events history.
+Update accepts action, cron and zone. Target is immutable. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions and Aborted for stale versions. Latest run follows occurrence order. A terminal update sets last_completed_run to the finalized occurrence, even when latest_run already shows a newer one. Events Watch publishes that ScheduledOperation snapshot. Each run records the action from its effective revision. Later edits leave that action intact. Earlier outcomes belong in Events history.
 
 ## Observability
 
@@ -103,7 +103,7 @@ Deploy a separate scheduler pod and subproject with its own durable storage. It 
 | Schedule progress (scheduler) | Last accounted UTC minute per schedule |
 | Event publication | ScheduledOperation status snapshot through existing object changes |
 
-Proposed public protobuf. Define ComputeInstanceReference alongside ComputeInstance in compute_instance_type.proto. At creation, resolve either ID or project and name within the tenant and persist the immutable target ID.
+Proposed public protobuf reuses ComputeInstanceReference and ServiceAccountReference. Resolve references within the schedule tenant and persist IDs. The VM uses ID or project and name. The service account uses ID or name in the default project.
 
 ```proto
 message ScheduledOperation {
@@ -124,11 +124,6 @@ message ScheduledOperationTarget {
     ComputeInstanceReference compute_instance = 1;
   }
 }
-message ComputeInstanceReference {
-  string id = 1; // Server-assigned VM ID.
-  string name = 2; // VM name in project.
-  string project = 3; // Project for name lookup.
-}
 enum ScheduledOperationState {
   SCHEDULED_OPERATION_STATE_UNSPECIFIED = 0;
   SCHEDULED_OPERATION_STATE_PENDING = 1;
@@ -146,10 +141,11 @@ message ScheduledOperationRun {
   google.protobuf.Timestamp due_timestamp = 3;
   google.protobuf.Timestamp accepted_timestamp = 4;
   google.protobuf.Timestamp completed_timestamp = 5;
+  string action = 6; // Action from the revision that produced this run.
 }
 ```
 
-Add an optional name selector to ServiceAccountReference, which currently accepts an ID. Resolve the name within the schedule tenant and persist its ID on create or authorized edit. Use UserReference for human attribution where needed. Scheduled execution in 0.7 uses a service account. [Locked: D5]
+Resolve the service account on create or authorized edit. Use UserReference for human attribution. [Locked: D5]
 
 ### Failure Handling and Recovery
 
@@ -188,13 +184,17 @@ None.
 
 ## Open questions
 
+### Schedule revision recovery
+
+Re-list returns current specs. Confirm a replayable change source or retained revision history for missed edits. Pause affected dispatch and preserve progress across an unknown interval until authoritative revisions are recovered. Account for expired occurrences without catch-up.
+
 ### VM completion evidence
 
 Prefer fresh OSAC feedback during a bounded grace window, which extends the deadline. A qualifying observation can complete a run while it remains unsuperseded. The handler issues the action once and continues consuming normal feedback. An active refresh would require a VM integration capability.
 
 Alternatively, keep the deadline fixed and accept delayed evidence during the window if it proves completion by the deadline and before supersession. Comparing cached phase alone provides no freshness evidence. If the selected condition remains unsatisfied at window close, finalize FAILED with the expected state.
 
-VMaaS and Fulfillment maintainers need to confirm the evidence contract, deadline and window length.
+Evaluate state_transition_time as evidence of when the VM entered its reported state. It persists for unchanged state and can fall back to observation time. Confirm its ordering against accepted and superseding intent, including when the VM already matches. VMaaS and Fulfillment maintainers own the evidence contract and timeout.
 
 ### Delegated dispatch
 
@@ -202,17 +202,19 @@ Fulfillment authorization maintainers need to confirm which external identity or
 
 ### VM Update contract
 
-Verify whether existing Update supports conditional writes against newer power intent, cutoff and grant revocation. Record any missing guarantee as an API requirement within the existing transaction model. Determine what proves acceptance after a lost response, newer write or target deletion. A matching VM state alone cannot prove acceptance. Keep uncertain work recoverable and block blind resubmission.
+Confirm that VM acceptance can enforce cutoff, current grant and newer-intent ordering. Reject dispatch if schedule deletion committed first. A scheduler-side read alone leaves a race. For lost responses, propose a stable execution ID and a durable acceptance result recoverable after newer writes or target deletion. Matching VM state cannot prove acceptance. Block blind resubmission. Any API changes must preserve one transaction per request.
 
 ### Events history
 
-Evaluate the audit log for lookup by schedule ID, tenant visibility, retention and access after deletion. Confirm how it would meet the PRD’s OSAC Events requirement. Current Watch excludes disconnected delivery. [Events Watch contract](https://github.com/osac-project/osac/blob/main/proto/public/osac/public/v1/events_service.proto)
+AuditRecord captures API outcomes and omits payloads and error details. A successful status write therefore cannot supply run state and reason from audit alone. Confirm tenant-visible retrieval through OSAC Events by schedule ID, including retention and access after deletion. Current Watch excludes disconnected delivery. [Events Watch contract](https://github.com/osac-project/osac/blob/main/proto/public/osac/public/v1/events_service.proto)
 
 ---
 
 ## Provenance
 
-Authored: respond @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Phases: draft, revise, respond, respond, respond, respond, respond, respond, respond, respond, respond, revise, respond, respond, respond
+Authored: draft @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
+Final: respond @ design 0.18.1 - aa334df, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"3bf4464","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":false,"origin_untracked":false} -->
+> Context changed between draft and respond.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.18.1","ai_workflows":"aa334df","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->

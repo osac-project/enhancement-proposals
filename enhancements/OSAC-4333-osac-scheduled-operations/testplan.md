@@ -135,10 +135,10 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 **Steps**
 
 1. Read the unrun schedule through API and CLI in A and through API, CLI and VM UI in V.
-2. In C, accept a run and delay its matching feedback, then release qualifying feedback. Drive later failed and missed occurrences and retrieve each latest result.
+2. In C, accept a run and delay its matching feedback, then release qualifying feedback. In a separate run, accept Start, edit the schedule to Stop while Start is pending, then release the Start feedback. Drive later failed and missed occurrences and retrieve each latest result.
 3. In A and V, schedule a Start on a stopped test VM and wait for real VM feedback. Read the completed result for the same schedule ID through API and CLI, and also through the VM UI in V.
 
-**Expected results** Initially the result is absent. Accepted work awaiting observation is PENDING. Qualifying feedback yields SUCCESS. The highest occurrence replaces the result with relevant UTC times and reasons. In deployed runs, each applicable surface reports SUCCESS for the same occurrence and agrees on its due and completion times, accounting for UI time-zone formatting.
+**Expected results** Initially the result is absent. Accepted work awaiting observation is PENDING. Qualifying feedback yields SUCCESS. The pending Start still reports Start after the edit to Stop. The highest occurrence replaces the result with relevant UTC times and reasons. In deployed runs, each applicable surface reports SUCCESS for the same occurrence and agrees on its due and completion times, accounting for UI time-zone formatting.
 
 ### R4 Calendar handling and missed runs
 
@@ -181,10 +181,10 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 **Steps**
 
 1. Advance to the due minute and observe accepted intent while the VM is in its prior state.
-2. Supply qualifying observed state in C or observe the real transition in V.
+2. Supply qualifying observed state in C or observe the real transition in V. In C, also exercise the evidence contract when the VM already matches and no new transition occurs.
 3. In C, supply obsolete evidence and, separately, feedback during the reconciliation window under the selected policy.
 
-**Expected results** Acceptance while the VM remains in its prior state yields PENDING. Qualifying observation yields SUCCESS and an event. Obsolete and grace-window evidence assertions follow the selected policy once defined.
+**Expected results** Acceptance while the VM remains in its prior state yields PENDING. Qualifying observation yields SUCCESS and an event. Obsolete, already-satisfied and grace-window evidence assertions follow the selected policy once defined.
 
 #### TC-R5-02. Expire completion deadline (IC-1, IC-4)
 
@@ -236,13 +236,13 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 **Steps**
 
-1. Persist a due group in scheduler storage. Restart before dispatch and verify recovery uses the same membership and revisions.
+1. Persist a due group and restart before dispatch. In another variant, disconnect the worker, make two edits effective in different UTC minutes, then reconnect with only the latest spec in List. Recover the missing revisions through the agreed source.
 2. Stop before VM Update and recover both within and after the eligible minute.
-3. In separate variants, lose the VM Update response or interrupt status publication. Use the selected contract to distinguish accepted from unaccepted intent. Repeat with a newer write or target deletion before recovery.
+3. Commit VM Update and drop its response. Recover via the proposed execution ID and agreed acceptance evidence. Repeat with a newer write or target deletion before recovery. In another variant, interrupt status publication.
 4. Use two Starts for one VM. Crash after recording the group decisions and again after projecting only the first schedule status. Resume and inspect both schedules.
-5. Race schedule deletion against VM Update in both orders.
+5. Under the agreed acceptance contract, pause after the scheduler reads the schedule. Commit deletion before VM acceptance. Repeat with acceptance committed first.
 
-**Expected results** The group and revisions survive restart. Expired, unaccepted work is MISSED. Under the agreed Update contract, recovery preserves newer intent and resumes observation of accepted work without another power write. Recovery completes partial status projection for both members. Schedule deletion before acceptance blocks dispatch. Prior acceptance can still report its outcome.
+**Expected results** The group and revisions survive restart. List alone cannot resolve the revision gap. Affected dispatch and progress pause while the gap is unverified. After recovery, expired occurrences use their actual revisions and report MISSED without catch-up. Under the agreed Update contract, recovery preserves newer intent and resumes observation of accepted work without another power write. Recovery completes partial status projection for both members. Schedule deletion before acceptance blocks dispatch. Prior acceptance can still report its outcome.
 
 ### R7 Historical outcomes
 
@@ -254,7 +254,7 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 **Steps**
 
-1. In C, keep the 10:00 run pending, record the 10:01 run as MISSED and then finalize 10:00 with qualifying feedback. Read the schedule and capture its terminal Watch snapshot.
+1. In C, keep the 10:00 run pending, record the 10:01 run as MISSED and then finalize 10:00 with qualifying feedback. Read the schedule and capture its terminal Watch snapshot. Compare a successful status Update reporting MISSED with the MISSED outcome on the object.
 2. Halt the relay, complete two runs and restore publication. Inject failure after send.
 3. Once maintainers confirm the history contract, reconnect after two runs in A and V and retrieve the outcomes by schedule ID. Repeat after schedule deletion and as tenant B. If audit history is selected, verify its link to the corresponding Events outcomes.
 
@@ -270,7 +270,7 @@ All seven PRD requirement groups have cases. Exact feedback correlation and the 
 
 All four interface changes have cases. History retrieval and retention boundaries and the execution-context integration need decisions before adding policy-specific assertions.
 
-The VM Update and authorization contracts need confirmation before finalizing supersession, cutoff, revocation and ambiguous-response assertions. Scheduler storage and audit history are proposed and unverified.
+Confirm revision replay and the VM Update and authorization contracts before finalizing recovery, cutoff, deletion, revocation and supersession assertions. Historical retrieval remains open.
 
 ## Summary
 
