@@ -144,7 +144,7 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 
 - Step 1 exits 0 and stdout contains the name and a UUID (the `_created_secret_id` pattern); stdout and stderr do not contain the sentinel.
 - Step 2 reports type `SECRET_TYPE_WINDOWS_USER_DATA` (or the CLI's rendering of it) and `data.userdata` base64-decodes to bytes identical to the file, including the BOM.
-- Step 3: delete exits 0 and the following get returns a not-found error.
+- Step 3: delete exits 0 and the following `osac get secrets <unique> -o json` exits 0 and prints an empty JSON array (`[]`), because the CLI lists by name before fetching; the check asserts the Secret is absent from the output, not a not-found error.
 
 #### TC-FR1-04: [QE] Public API contract against the deployed service
 
@@ -584,7 +584,7 @@ instance unchanged.
 
 | Reference | Expected Result |
 |---|---|
-| Windows Secret in another project of tenant1 | `InvalidArgument`; the message contains no sentinel or XML; no ComputeInstance is found. |
+| Windows Secret in another project of tenant1 | `InvalidArgument` carrying the reference-lookup rejection (the scope-denial reason or `there is no secret with identifier or name '<id>'`), not a secret-type mismatch message; the message contains no sentinel or XML; no ComputeInstance is found. Because the image is Linux, a type-mismatch `InvalidArgument` would also be returned if the lookup wrongly succeeded, so the access-specific message is what proves isolation. |
 | Windows Secret in the shared tenant | `InvalidArgument` whose message contains `shared secrets cannot be used as user_data_source.secret references`; no ComputeInstance is found. |
 | Windows Secret owned by tenant2 | `InvalidArgument` stating there is no such secret, without revealing the foreign Secret's name, project or content; no ComputeInstance is found. |
 
