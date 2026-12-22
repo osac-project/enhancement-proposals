@@ -531,9 +531,12 @@ provider provisioning, which this change does not alter.
   and other-tenant Windows Secret references against an unknown-ID baseline.
 - The suite is proposed at
   `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` and carries
-  `pytestmark = pytest.mark.regression`. The scheduled and manual full-tier runs
-  (`e2e-vmaas-full-install.yml`) select that marker; the PR default and merge
-  queue select only `sanity`.
+  `pytestmark = pytest.mark.regression`. In `e2e-vmaas-full-install.yml` the
+  scheduled run (suite `vmaas`) and a manual run with suite `vmaas/regression`
+  or tier `full` select that marker; a manual run with the default
+  `vmaas/sanity`, the PR default and the merge queue select only `sanity`. Until
+  a run selects the regression tier for these cases, their execution is an open
+  dependency; no owner or ticket exists for adding that selection.
 
 No suite under `tests/e2e/` exercises Windows user-data Secrets today. FR-3
 deployed admission remains `[DEV]`-owned and its Kind `it/` spec is skipped under
