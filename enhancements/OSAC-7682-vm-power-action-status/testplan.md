@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature:** OSAC-7682, Show progress and failures for VM start, stop and restart.
-- **Total planned test cases:** 48, across 22 case IDs. Expanded groups are R1-05 (7), R1-07 (2), R1-08 (4), R1-09 (5), R2-01 (6), R4-01 (3), R4-02 (2), R5-01 (3), R5-02 (2), and R7-01 (2).
+- **Total planned test cases:** 49, across 23 case IDs, including one deferred execution. Expanded groups are R1-05 (7), R1-07 (2), R1-08 (4), R1-09 (5), R2-01 (6), R4-01 (3), R4-02 (2), R5-01 (3), R5-02 (2), and R7-01 (2).
 - **Requirements with planned cases:** 7 of 7 PRD requirement groups.
 - **Interface changes with planned cases:** 6 of 6. No cases have been run. See the execution matrix and gaps below.
 
@@ -24,6 +24,7 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 | TC-R1-09 | Classify a strategy change with a replayed Restart timestamp | IC-1 | critical |
 | TC-R2-01 | Classify matched job observations | IC-2 | high |
 | TC-R2-02 | Log significant outcomes with safe action context | IC-2 | high |
+| TC-R2-03 | Show retry and terminal failure in deployed VM Details (deferred) | IC-1, IC-6 | high |
 | TC-R3-01 | Keep acceptance and first work times across retries | IC-1 | high |
 | TC-R3-02 | Refresh Details and measure age from acceptance | IC-6 | medium |
 | TC-R4-01 | Confirm the observed Start or Stop outcome | IC-1, IC-4, IC-6 | critical |
@@ -258,6 +259,25 @@ No row creates a Restart report or changes the processed marker or verified rest
 - None of the new power-action records contains the fake credentials, raw provider-output strings, or resource-payload marker.
 - Unchanged reconciliations add no power-action records.
 
+#### TC-R2-03: Show retry and terminal failure in deployed VM Details (deferred)
+
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1, IC-6 | E2E | VMaaS [QE], proposed | high | automated |
+
+**Prerequisite:** An isolated deployed VMaaS environment with an AAP fault control scoped to the matched jobs for one test VM. It must surface a retryable failure, hold the next attempt long enough to observe the retry report, and produce a final failure through the existing retry policy. The fixture must remove the fault control before cleaning up the VM. The case remains deferred until this prerequisite is available.
+
+##### Steps
+
+1. Create a running VM and submit Restart from VM Details. Record the accepted action's timestamp from Get to correlate subsequent observations.
+2. Cause the first matched AAP attempt to fail before changing the VM. Wait for Get and VM Details to report the retry while the fixture holds the next attempt.
+3. Release the attempt and drive the matched work to final failure under the configured retry policy. Poll Get and VM Details within the suite's bounded action wait.
+
+##### Expected Results
+
+- Get and VM Details show `RETRYING` and then `FAILED` for the accepted Restart, with a safe failure explanation when available.
+- Details displays the VM power state separately and agrees with Get on each observed outcome. The report does not indicate completion or advance the last verified restart time.
+
 ### R3: Outstanding age and timestamps
 
 #### TC-R3-01: Keep acceptance and first work times across retries
@@ -475,18 +495,19 @@ Details shows `Running` and the existing power buttons. It shows neither an acti
 
 ### Interface Change Coverage Gaps
 
-- All six interface changes have planned cases. The component harnesses do not by themselves prove live permission enforcement or provider outcomes. Deployed failure and retry coverage is not planned because the current workflow lacks deterministic fault control. TC-R2-01 and TC-R5-01 use controlled provider responses. No confirmed owner or follow-up ticket is recorded for deployed failure and retry coverage.
+- All six interface changes have planned cases. The component harnesses do not by themselves prove live permission enforcement or provider outcomes. TC-R2-03 plans deployed failure and retry coverage and remains deferred until the environment has deterministic, per-VM AAP fault control. TC-R2-01 and TC-R5-01 continue to use controlled provider responses. No confirmed owner or follow-up ticket is recorded for deployed failure and retry coverage.
 
 ## Summary
 
 | Metric | Count |
 |---|---|
-| Total test cases | 48 |
+| Total test cases | 49 |
 | Critical | 28 |
-| High | 18 |
+| High | 19 |
 | Medium | 2 |
 | Low | 0 |
-| Automated | 48 |
+| Automated | 49 |
+| Deferred (included above) | 1 |
 | Manual | 0 |
 | Requirements with test cases | 7 / 7 |
 | Interface changes with test cases | 6 / 6 |
@@ -509,3 +530,4 @@ Commands are planned for implementation. They select existing suites. None was r
 | R4-01 (display), R5-02 (display) | E2E, VMaaS [QE] | `osac-ui/apps/e2e-tests/src/vmaas/lifecycle.vm.spec.ts` | From `osac-ui/`, `bash apps/e2e-tests/run_scripts/run-ui-e2e.sh --tag=full_vm_power`. Requires the deployed VMaaS flow setup, test identity, CLI access, and Chromium. | Real UI, Fulfillment, database, hub operator, AAP, and KubeVirt. The suite owns its test VM and checks the displayed and API results without direct KubeVirt reads. |
 | R4-01 and R5-02 (VM and VMI evidence) | E2E, VMaaS [QE] | `tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py` for Start/Stop and `tests/e2e/vmaas/sanity/test_compute_instance_restart.py` for Restart | From the repo root, `uv run pytest -n 0 tests/e2e/vmaas/sanity/`. Use the built-in VM template and each suite's deployed prerequisites, including metering for the existing Restart suite. The test runner needs read access to the hub and VM clusters. | Real CLI, Fulfillment, database, hub operator, AAP, and KubeVirt. The suite reads VM and VMI evidence for its own test VM. No browser or simulated provider data. |
 | R7-01 (actual AAP inputs) | E2E, VMaaS [QE] | `tests/e2e/vmaas/sanity/test_compute_instance_restart.py` | From the repo root, `uv run pytest -n 0 tests/e2e/vmaas/sanity/test_compute_instance_restart.py` with the deployed prerequisites and provision and delete job-input read access. | Real operator and AAP job inputs. |
+| R2-03 (deferred) | E2E, VMaaS [QE] proposed | `osac-ui/apps/e2e-tests/src/vmaas/lifecycle.vm.spec.ts` | Extend the deployed VM power-action browser flow once a scoped AAP fault fixture is available. | Real browser, Fulfillment, operator, AAP, and KubeVirt. A test-scoped fixture controls the matched AAP attempts. |
