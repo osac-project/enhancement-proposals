@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature:** OSAC-7682, Show progress and failures for VM start, stop and restart.
-- **Total planned test cases:** 43, across 21 case IDs. Expanded groups are R1-05 (7), R1-07 (2), R1-08 (4), R2-01 (6), R4-01 (3), R4-02 (2), R5-01 (3), R5-02 (2), and R7-01 (2).
+- **Total planned test cases:** 48, across 22 case IDs. Expanded groups are R1-05 (7), R1-07 (2), R1-08 (4), R1-09 (5), R2-01 (6), R4-01 (3), R4-02 (2), R5-01 (3), R5-02 (2), and R7-01 (2).
 - **Requirements with planned cases:** 7 of 7 PRD requirement groups.
 - **Interface changes with planned cases:** 6 of 6. No cases have been run. See the execution matrix and gaps below.
 
@@ -21,6 +21,7 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 | TC-R1-06 | Log acceptance only after persistence | IC-1 | high |
 | TC-R1-07 | Invalidate a report on an accepted combined update | IC-1, IC-2 | critical |
 | TC-R1-08 | Resolve a projected action without a matched reservation | IC-1, IC-2, IC-3 | critical |
+| TC-R1-09 | Classify a strategy change with a replayed Restart timestamp | IC-1 | critical |
 | TC-R2-01 | Classify matched job observations | IC-2 | high |
 | TC-R2-02 | Log significant outcomes with safe action context | IC-2 | high |
 | TC-R3-01 | Keep acceptance and first work times across retries | IC-1 | high |
@@ -187,6 +188,28 @@ Control projection, provider reads, and the job engine for each row. Inspect fee
 | Running when Start is projected while earlier Stop can still change VM state | Start cannot complete from the current running observation while that work remains. |
 | Clear Start strategy before reservation | Start becomes `UNVERIFIED` without job feedback. |
 | Older Restart advances the processed marker beyond the newer unbound Restart | Newer Restart becomes `UNVERIFIED`; verified restart time is retained. |
+
+#### TC-R1-09: Classify a strategy change with a replayed Restart timestamp
+
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1 | Component integration | Fulfillment [DEV] | critical | automated |
+
+##### Steps
+
+Seed a processed Restart marker, a retained report, and a saved action ID. Submit an Update with a mask containing the replayed timestamp and, for the strategy-change rows, the new strategy. Read the persisted action ID and the report returned by Update and Get.
+
+##### Expected Results
+
+| Strategy change | Submitted timestamp at hub precision | Report |
+|---|---|---|
+| `Halted` → `Always` | Equal to marker | New ID, `START/WAITING` |
+| `Halted` → `Always` | Older than marker | New ID, `START/WAITING` |
+| `Always` → `Halted` | Equal to marker | New ID, `STOP/WAITING` |
+| `Always` → `Halted` | Older than marker | New ID, `STOP/WAITING` |
+| No strategy change | Older than marker | Retained report and ID unchanged |
+
+No row creates a Restart report or changes the processed marker or verified restart time.
 
 ### R2: Distinguish waiting, work, retries, and final failure with safe explanations
 
@@ -458,12 +481,12 @@ Details shows `Running` and the existing power buttons. It shows neither an acti
 
 | Metric | Count |
 |---|---|
-| Total test cases | 43 |
-| Critical | 23 |
+| Total test cases | 48 |
+| Critical | 28 |
 | High | 18 |
 | Medium | 2 |
 | Low | 0 |
-| Automated | 43 |
+| Automated | 48 |
 | Manual | 0 |
 | Requirements with test cases | 7 / 7 |
 | Interface changes with test cases | 6 / 6 |
@@ -476,7 +499,7 @@ Commands are planned for implementation. They select existing suites. None was r
 
 | Cases | Tier and owner | Suite to extend | Command and prerequisites | Real and simulated dependencies |
 |---|---|---|---|---|
-| R1-01, R1-02, R1-06, R1-07, R3-01, R5-03, R6-01, R6-02 | Component integration, Fulfillment [DEV] | `fulfillment-service/internal/servers/compute_instances_server_test.go` | From `fulfillment-service/`, `ginkgo run --timeout 10m internal/servers`. Ginkgo and a container runtime for the PostgreSQL test container. | Real PostgreSQL and public/private server logic in process. R1-06 controls real transaction commit/rollback and captures the existing logger. Stubbed caller scopes and feedback inputs. No live identity provider or log collector. |
+| R1-01, R1-02, R1-06, R1-07, R1-09, R3-01, R5-03, R6-01, R6-02 | Component integration, Fulfillment [DEV] | `fulfillment-service/internal/servers/compute_instances_server_test.go` | From `fulfillment-service/`, `ginkgo run --timeout 10m internal/servers`. Ginkgo and a container runtime for the PostgreSQL test container. | Real PostgreSQL and public/private server logic in process. R1-06 controls real transaction commit/rollback and captures the existing logger. Stubbed caller scopes and feedback inputs. No live identity provider or log collector. |
 | R1-03 | Component integration, Fulfillment [DEV] | `fulfillment-service/internal/controllers/computeinstance/computeinstance_reconciler_function_test.go` | From `fulfillment-service/`, `go test ./internal/controllers/computeinstance`. | Real projection logic with test clients. Verifies the patch sent by Fulfillment, not deployment behavior. |
 | R1-02, R1-03, R1-08, R2-01, R2-02, R4-02, R5-01, R5-02 (recovery) | Envtest, Operator [DEV] | `osac-operator/internal/controller/computeinstance_controller_test.go` and `computeinstance_feedback_controller_test.go` in the same directory | From `osac-operator/`, `make test`. Needs Envtest assets prepared by the target. | Real Kubernetes API server and etcd. Fake AAP, VM/VMI observations, and private Fulfillment client. R2-02 captures the existing logger; no live provider or log collector. PostgreSQL behavior is checked in the Fulfillment row. |
 | R7-01 (job engine and retry schedule) | Unit, Operator [DEV] | `osac-operator/internal/networktask/engine_test.go` | From `osac-operator/`, `go test ./internal/networktask`. | Real job engine with a controlled clock, fake Kubernetes client, and fake AAP. Checks the delay and launch decisions, not live AAP. |

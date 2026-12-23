@@ -3,7 +3,7 @@ title: vm-power-action-status
 authors:
   - clobrano
 creation-date: 2026-12-10
-last-updated: 2026-12-21
+last-updated: 2026-12-23
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7682
 prd: "prd.md"
@@ -161,7 +161,7 @@ status.powerActionObservation (optional, operator-owned)
 
 **Record a new power action.** Under the row lock, compare the stored spec with the validated Update. A change to `Always` records Start. A change to `Halted` records Stop. Both rules apply to an unset prior strategy. Templates must honor an explicit strategy. A changed `spec.restart_requested_at` (`spec.restartRequestedAt` on the hub) records Restart if it is newer than the processed marker or no marker exists. Compare timestamps at hub precision.
 
-[OSAC #3141](https://github.com/osac-project/osac/pull/3141) rejects a new pending Restart when the stored or requested strategy is `Halted`. A Stop that clears a pending Restart records only Stop. Clearing a field does not request an action. Save the new spec, action ID, and `WAITING` report together. Do not record Create, rejections, no-ops, or replays.
+[OSAC #3141](https://github.com/osac-project/osac/pull/3141) rejects a new pending Restart when the stored or requested strategy is `Halted`. A Stop that clears a pending Restart records only Stop. Clearing a field does not request an action. Save the new spec, action ID, and `WAITING` report together. Do not record Create, rejections, or no-ops. With an existing processed marker, a submitted Restart timestamp at or before that marker at hub precision is a replay. Ignore it for action classification. An accepted strategy change still records Start or Stop with a new ID and `WAITING`. A replay-only update leaves the report unchanged.
 
 A masked Update can clear strategy, then restore `Always` and add a pending Restart in one accepted update. The latest-action report covers classified Start, Stop, and Restart requests. Accept the combined update and clear the prior action ID atomically. Retain a final report with its original timestamps. Change a prior `WAITING`, `IN_PROGRESS`, or `RETRYING` report to `UNVERIFIED` and clear `retry_stage`. Explain: “OSAC could not confirm this action after a newer power update.”
 
