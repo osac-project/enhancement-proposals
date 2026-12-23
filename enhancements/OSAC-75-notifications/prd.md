@@ -58,8 +58,9 @@ Recorded events are never silently lost on either path.
   part of the first iteration.
 - Platform pipeline health: Operator-facing faults such as dead-letter queues or failed components stay on the
   monitoring stack.
-- Tenant User–managed subscriptions: Tenant Users do not create filters or webhook endpoints. Personal preference
-  surfaces may come later.
+- Tenant User–managed subscriptions: Tenant Users do not create filters or webhook endpoints. User-scoped notification
+  Preferences may come later. The UI names subscription surfaces "Preferences" today; the scope stays tenant-wide for
+  the first iteration.
 - Email, SMS, Slack, and other subscription channels beyond webhook are deferred for the first iteration. Inbox remains
   in scope.
 - Custom templates, digest or batched email.

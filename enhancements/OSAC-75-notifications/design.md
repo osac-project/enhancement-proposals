@@ -3,7 +3,7 @@ title: notifications
 authors:
   - jubah@redhat.com
 creation-date: 2026-11-06
-last-updated: 2026-11-16
+last-updated: 2026-12-24
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-75
 prd:
@@ -26,7 +26,8 @@ dedicated controller. Producers such as fulfillment-service, metering, and billi
 per-tenant Kafka topics. The `osac-notifications` consumes these events, creates inbox and delivery objects through
 the private API, and asynchronously fans out to the per-user inbox and to matching Tenant Admin webhook subscriptions.
 An **announcement** is a broadcast notification (for example maintenance or a policy notice) for a large group (tenant
-or platform) and can only be created/deleted by Tenant or Cloud Provider Admins. Announcements appear as a UI banner.
+or platform) and can only be created/deleted by Tenant or Cloud Provider Admins. Announcements appear as a UI banner
+and as per-user inbox rows (see **Announcements**).
 
 ## Motivation
 
@@ -50,7 +51,7 @@ without blocking the producer when a webhook is down.
 - Stateful alarms and alert management such as silence and inhibition.
 - Additional channels such as email, SMS, and Slack.
 - Digests and custom message templates.
-- Tenant User managed subscriptions. Only Tenant Admins manage webhook subscriptions in this iteration.
+- Tenant User managed subscriptions (user-scoped **Preferences**). Only Tenant Admins manage webhook subscriptions in this iteration.
 - Turning Watch or `osac.events.<tenant>` streams into notifications automatically.
 - Webhook signing-secret rotation. v1 returns a secret once on create. Admins may delete and recreate a subscription
   until rotation ships.
@@ -60,7 +61,8 @@ without blocking the producer when a webhook is down.
 
 Producers publish CloudEvents to per tenant Kafka topics. The osac-notifications controller consumes each event,
 validates it, and creates the accepted event through the Notifications API. It then processes the event payload along two paths.
-For Tenant Users, it creates inbox rows from the event’s `recipients`. Announcements skip inbox fan-out. For Tenant Admins,
+For Tenant Users, it creates inbox rows from the event’s `recipients`. Announcements do not go through Kafka. They fan
+out at create time. See **Announcements**. For Tenant Admins,
 a subscription pattern is used. When subscription matching is enabled, it evaluates active subscriptions against the event,
 and for each match it sends to the webhook channel on that subscription. For the first iteration, the fulfillment
 service is the only producer and webhook is the only supported channel for subscription.
@@ -141,7 +143,7 @@ sequenceDiagram
 - Managed with public `Notifications` methods. Optional webhook fan-out when `osacmatchsubscriptions` is true.
 - If `data.resource` is set, List and Get may hide the item. See **RBAC / Tenancy**.
 - After create, only `spec.state` is mutable via public `Notifications.Update`. All other
-  `spec` fields are immutable. Announcements do not use `spec.state`.
+  `spec` fields are immutable. Announcement copies use `spec.state` like any inbox row. The announcement master does not.
 
 **Announcements**
 - Ingress is the Admin public API only. Kafka rejects `announcement`.
@@ -150,7 +152,17 @@ sequenceDiagram
 - **Cloud Provider Admin** creates and deletes when `scope` is `platform`.
   The server sets `metadata.tenant` to the fixed system tenant `osac-system`
   so name uniqueness stays per tenant.
-- One announcement object is enough for a UI banner. Per-user inbox rows are out of scope for v1. See **Alt E**.
+- Create fans out in the same transaction. The server inserts one **master** row (empty `recipient_id`) plus one
+  **copy** per existing human user (tenant scope: users in the tenant; platform scope: all users). Each copy carries
+  `spec.recipient_id`, `spec.state` set to `unread`, and the `osac.notifications/source-announcement` annotation with
+  the master’s id. The master carries nothing.
+- The master is what admins list and delete in the Broadcasts tab. Copies are ordinary inbox rows. State, read/unread,
+  and dismiss work with no special cases.
+- **No backfill.** Users created after the announcement do not see it. **No expiry.**
+- Admin delete removes the master and every copy by source annotation, in one transaction. A user never sees a
+  dangling row.
+- The inbox and the bell drawer show identical content by construction. Both list the caller’s own rows.
+- Fan-out happens inline in the Admin create path, not in `osac-notifications`. See **Alt E**.
 
 ##### Tenant Admin subscription
 
@@ -158,6 +170,7 @@ A Tenant Admin creates a subscription with a CEL filter and an HTTPS webhook URL
 is returned once and not stored in `spec` field. It is not returned from `List` or `Get` endpoints.
 The Admin can list, get, update (including pause and unpause), and delete subscriptions in their tenant.
 Delivery history uses `NotificationSubscriptionDeliveries`. See **Types and contracts** for the object shape.
+The UI calls these surfaces **Preferences**. See **Notification preferences (naming)**.
 
 **Matching an incoming event**
 
@@ -244,9 +257,9 @@ must not contain credentials.
 |`NotificationSubscriptionDeliveries`|`Update`|Controller updates delivery status after send attempts.|Private|
 |`Notifications`|`Create`|Tenant Admin or Cloud Provider Admin creates an announcement.|Public|
 |`Notifications`|`Create`|Controller creates event-driven inbox items from Kafka fan-out.|Private|
-|`Notifications`|`List`|List the caller’s event-driven notifications and visible announcements (tenant and platform).|Public|
-|`Notifications`|`Get`|Get an event-driven notification or announcement by id.|Public|
-|`Notifications`|`Update`|Mark an event-driven inbox item read or unread by updating only `spec.state`. All other `spec` fields are immutable. Not used for announcements.|Public|
+|`Notifications`|`List`|List the caller’s inbox rows: event-driven notifications and announcement copies. Announcement masters are visible per `spec.scope`.|Public|
+|`Notifications`|`Get`|Get an inbox item or an announcement by id.|Public|
+|`Notifications`|`Update`|Mark an inbox item read or unread by updating only `spec.state` (event-driven items and announcement copies). All other `spec` fields are immutable. The announcement master is not updated through this method.|Public|
 |`Notifications`|`Delete`|Delete the caller’s event-driven notification, or remove an announcement per role rules below.|Public|
 
 Controllers use the private methods. Tenants, admins, and the console use the public methods.
@@ -254,9 +267,11 @@ Controllers use the private methods. Tenants, admins, and the console use the pu
 **List requests** take `offset`, `limit`, an optional `filter`, and an optional `order`. The `filter` field is a CEL
 expression evaluated against each candidate object. Examples:
 
-- Announcements for the UI banner: `this.spec.kind == "announcement"`
-- Unread event-driven inbox items: `this.spec.kind != "announcement" && this.spec.state == "unread"`
+- Announcements for the UI banner: `this.spec.kind == "announcement" && this.spec.recipient_id == ""`
+- Unread inbox items: `this.spec.state == "unread"`
 - Deliveries for one subscription: `this.spec.subscription.id == "sub-acme-quota-warn"`
+
+The CEL `contains` operator matches case-insensitively. Enum and equality filters are unaffected.
 
 ### UX Alignment
 
@@ -457,8 +472,8 @@ message NotificationSpec {
 }
 ```
 
-Public `Notifications.Update` may change only `spec.state` on event-driven inbox items.
-Any other `spec` path is rejected. Announcements do not use `Update`. Database immutability triggers are in
+Public `Notifications.Update` may change only `spec.state` on inbox items: event-driven items and announcement copies.
+Any other `spec` path is rejected. The announcement master is not mutable through public `Update`. Database immutability triggers are in
 **Persistence**.
 
 Examples below are shapes returned by `Get` or `List`.
@@ -558,7 +573,8 @@ Deliveries are system-created on a subscription match. The server assigns a new 
 }
 ```
 
-`spec.state` for inbox items is an enum with v1 values `unread` and `read`. Announcements do not use this field.
+`spec.state` for inbox items is an enum with v1 values `unread` and `read`. Announcement copies use this field like any
+inbox row. The master does not.
 
 **Example announcement `Notification`** (tenant scope):
 
@@ -580,7 +596,29 @@ Deliveries are system-created on a subscription match. The server assigns a new 
 }
 ```
 
+The example above is the master row. The server also creates one copy per existing user. Each copy carries `spec.recipient_id`,
+`spec.state` set to `unread`, and the `osac.notifications/source-announcement` annotation with the master’s id.
+
 A platform announcement (by CPA admin) uses `spec.scope` set to `platform` and `metadata.tenant` set to `osac-system`.
+
+#### Default recipients
+
+Producers decide recipients. No user configuration is needed for the defaults.
+
+- Quota threshold warnings go to tenant admins: the users bound to the built-in `tenant-admin` role in the tenant.
+- Quota request decisions (approved or denied) go to the requester.
+- Resource failed stays with the creator.
+- Billing failure notifications are deferred until a billing producer exists. None exists today.
+
+An empty recipient list is valid. For example, a tenant with no admins records the event with zero recipients and nothing fans out.
+
+#### Notification preferences (naming)
+
+The UI calls subscription surfaces **Preferences**. The tab is "Preferences", the wizard is "Notification preferences", and the action is "Save".
+
+Today a preference is a tenant-scoped webhook subscription. Tenant Admins manage it. The object shape and the API are unchanged.
+
+User-scoped preferences and additional channels (Slack, email) are future work. The name anticipates them.
 
 #### Persistence
 
@@ -589,6 +627,8 @@ resources. The tables are:
 
 - `notifications`: inbox items and announcements (`Notification`). Event-driven inbox rows are unique on
   `(metadata.tenant, spec.event.source, spec.event.id, spec.recipient_id)`.
+  Announcement copies are ordinary rows. They carry the `osac.notifications/source-announcement` annotation with the
+  master’s id. Admin delete removes the master and its copies in one transaction.
   Immutability: `check_immutable_columns` on promoted columns such as `id` and `tenant`, and
   `check_immutable_data_fields` on immutable JSON paths in `data` (`spec.kind`, `spec.severity`, `spec.type`,
   `spec.event`, `spec.recipient_id`, `spec.scope`, `spec.title`, `spec.description`, `spec.resource`,
@@ -638,7 +678,8 @@ answer who should receive an inbox notification.
 |Concern|Who decides|Mechanism|
 |---|---|---|
 |**Who gets an inbox notification**|**Producer**|`data.recipients`|
-|**Who sees an announcement**|**`spec.scope`**|Set to either `tenant` or `platform`|
+|**Who gets an announcement copy**|**Create-time fan-out**|One copy per existing user in `spec.scope` (tenant or platform)|
+|**Who sees an announcement master**|**`spec.scope`**|Set to either `tenant` or `platform`. Masters power the UI banner.|
 |**May this caller see this inbox item**|**fulfillment-service**|If `data.resource` is set, evaluate with the caller’s identity|
 |**Webhook subscribers**|Tenant Admin subscriptions + CEL|Only when `osacmatchsubscriptions` is true|
 
@@ -652,6 +693,7 @@ answer who should receive an inbox notification.
 |A match during pause is lost.|`retained` deliveries per **Webhook delivery**.|
 |SSRF via webhook URL.|URL checks in **Webhook delivery**.|
 |Wrong role or forged tenant or `scope` on announcement Create.|Server-set tenant. Reject client `spec.source`. Role rules in **RBAC / Tenancy**.|
+|Announcement copies outlive the master.|Copies are deleted with the master in one transaction.|
 |Resource visibility check unavailable.|Fail closed for `data.resource` items.|
 
 ## Drawbacks
@@ -677,9 +719,28 @@ Rejected because that explodes the topic count and `kind` field is part of Cloud
 
 Rejected because Standard Webhooks HMAC covers authenticity and replay for tenant HTTPS URLs.
 
-### Alt E — Per-user announcement expand
+### Alt E — Per-user announcement fan-out (chosen)
 
-Rejected for v1 because one announcement object and a UI banner are enough (`scope` `tenant` or `platform`).
+Chosen. This reverses the earlier v1 call, where one shared row was enough.
+
+Create inserts the master and one copy per existing user, in one transaction. Copies are ordinary inbox rows. They carry
+`spec.recipient_id`, `spec.state` set to `unread`, and the `osac.notifications/source-announcement` annotation with the
+master’s id. Masters carry nothing. There is no backfill: users created later do not see old announcements. There is no
+expiry. Admin delete removes the master and every copy by source annotation, in one transaction.
+
+Reasons:
+
+- Copies need no new machinery. State, read/unread, dismiss, and mark-all-as-read work unchanged.
+- Bell drawer and inbox show identical content by construction. Both list the caller’s own rows.
+- Copies link to the master through a generic annotation. No new proto field or API.
+- Announcements never enter through Kafka, so the fan-out lives in the Admin create path, not in `osac-notifications`.
+
+Rejected:
+
+- One shared row plus a per-user state table (normalized): needs UNION queries and write-path special cases in the
+  generic single-table list machinery. Buys nothing at OSAC scale.
+- Keep the shared row and unify in the UI only: read and dismiss semantics cannot match without per-user state. The
+  shared row is the root of the drawer and inbox split.
 
 ## Infrastructure Needed
 
