@@ -76,7 +76,7 @@ not invented here.
 
 | ID | Owner | Scenario | IC | Priority | Canonical tier | Status |
 |----|-------|----------|----|----------|----------------|--------|
-| TC-FR1-01 | [DEV] | Public API exposes and stores the dedicated type | IC-1 | critical | Unit (public server over a mocked private server) | implemented |
+| TC-FR1-01 | [DEV] | Public API exposes the dedicated type | IC-1 | critical | Unit (public server over a mocked private server) | implemented |
 | TC-FR1-02 | [DEV] | CLI creates a Windows user-data Secret | IC-3 | high | Component integration (Kind) | implemented |
 | TC-FR1-03 | [QE] | Installed CLI creates and reads back a Windows user-data Secret | IC-3 | high | E2E (deployed) | proposed |
 | TC-FR2-01 | [DEV] | Creation rejects invalid XML forms (9 variants) | IC-1 | high | Component integration (server/database) | implemented |
@@ -169,7 +169,7 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
 
 **Story:** `[DEV]` cases: [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712) (implementation Task); `[QE]` cases: [OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857) (QE Task under [OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800)). Per-case Stories pending decomposition.
 
-#### TC-FR1-01: [DEV] Public API exposes and stores the dedicated type
+#### TC-FR1-01: [DEV] Public API exposes the dedicated type
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
@@ -865,6 +865,14 @@ would record ownership but would not count as coverage.
   nothing about the server. The case stays with DEV (protobuf boundary); the
   deployed byte-valued path is covered by TC-FR2-07. Owner: the
   fulfillment-service `[DEV]` owner.
+- **Kind `it/` non-UTF-8 rejection (IC-1, TC-FR2-04 Secret API row):** the
+  design (Integration Tests) requires the Kind `it/` suite to reject non-UTF-8
+  input, but the active Kind spec sends only UTF-8 text, including the
+  UTF-8-text-declaring-UTF-16 row; it has no raw invalid-byte row. Raw bytes
+  are covered in process (TC-FR2-04) and, proposed, by the deployed `[QE]` case
+  TC-FR2-07, which does not replace the Kind `it/` row. Separate from the FR-3
+  gap. Unresolved. Owner: the fulfillment-service `[DEV]` owner: add a Kind
+  `it/` raw-byte row, or align the design with the UTF-8-only spec.
 - **BareMetalInstance (FR-4):** the rejection of `WINDOWS_USER_DATA` for a
   BareMetalInstance is covered only by the active Kind `it/` spec "keeps
   BareMetalInstance user data restricted to generic USER_DATA" in
