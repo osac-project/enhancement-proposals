@@ -225,8 +225,9 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 1. Run with all grants active.
 2. Repeat after revoking the Stop grant. Include an unrelated due action for A2.
+3. With only the two Starts due, pause just before acceptance. In separate variants delete one schedule or revoke only its grant, then resume.
 
-**Expected results** All three authorized opposing occurrences become MISSED without a power-intent write. In the second run Stop is FAILED for authorization, both Starts can share one acceptance, and A2 dispatches independently.
+**Expected results** All three authorized opposing occurrences become MISSED without a power-intent write. In the second run Stop is FAILED for authorization, both Starts can share one acceptance, and A2 dispatches independently. In each two-Start variant the remaining eligible Start produces one VM write. The deleted member has no acceptance. The revoked member reports FAILED for authorization.
 
 #### TC-R6-03. Recover across acceptance and deletion races (IC-1, IC-4)
 
@@ -236,11 +237,11 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 **Steps**
 
-1. Persist a due group and restart before dispatch. In another variant, disconnect the worker, make two edits effective in different UTC minutes, then reconnect with only the latest spec in List. Recover the missing revisions through the agreed source.
+1. Persist a due group and restart before dispatch. In another variant, disconnect the worker, make two edits effective in different UTC minutes, then reconnect with only the latest spec in List. Recover through the agreed source. For grouped Watch, also crash after delivery but before persisting a revision. Check replay or gap detection before dispatch resumes.
 2. Stop before VM Update and recover both within and after the eligible minute.
 3. Commit VM Update and drop its response. Recover via the proposed execution ID and agreed acceptance evidence. Repeat with a newer write or target deletion before recovery. In another variant, interrupt status publication.
 4. Use two Starts for one VM. Crash after recording the group decisions and again after projecting only the first schedule status. Resume and inspect both schedules.
-5. Under the agreed acceptance contract, pause after the scheduler reads the schedule. Commit deletion before VM acceptance. Repeat with acceptance committed first.
+5. Under the agreed acceptance contract, pause after the scheduler reads the schedule. Commit deletion before VM acceptance. Repeat with acceptance committed first. If a finalizer is selected, verify that deletion blocks new dispatch while an accepted run reports its outcome. Exercise bounded cleanup after worker failure.
 
 **Expected results** The group and revisions survive restart. List alone cannot resolve the revision gap. Affected dispatch and progress pause while the gap is unverified. After recovery, expired occurrences use their actual revisions and report MISSED without catch-up. Under the agreed Update contract, recovery preserves newer intent and resumes observation of accepted work without another power write. Recovery completes partial status projection for both members. Schedule deletion before acceptance blocks dispatch. Prior acceptance can still report its outcome.
 

@@ -34,7 +34,7 @@ flowchart LR
 
 ### VM power integration for 0.7
 
-Start maps to Always and Stop to Halted. Authorized opposite actions all become MISSED. Same-direction occurrences can share one write. Missing targets or unverifiable grants yield FAILED. Check the due-minute cutoff at the guarded write. A write at or after cutoff yields MISSED. A timely write counts if committed, even after cutoff. Acceptance also requires current delegation. A newer accepted power change supersedes older intent. Gate dispatch on the Update and authorization contracts below.
+Start maps to Always and Stop to Halted. Authorized opposite actions all become MISSED. Eligible same-direction occurrences can share one write. Recheck eligibility per member before acceptance. Missing targets or unverifiable grants yield FAILED. Check the due-minute cutoff at the guarded write. A write at or after cutoff yields MISSED. A timely write counts if committed, even after cutoff. Acceptance also requires current delegation. A newer accepted power change supersedes older intent. Gate dispatch on the Update and authorization contracts below.
 
 Qualifying observed state completes the run. The proposed deadline is five minutes plus the reconciliation policy in the open question on VM completion evidence. Policy 2 finalizes a superseded pending run as FAILED. Policy 1 retains the supersession marker for delayed evidence. [Locked: D4]
 
@@ -160,7 +160,7 @@ Resolve the service account on create or authorized edit. Use UserReference for 
 
 ### Gotchas
 
-- Schedule deletion cancels future dispatch. Accepted actions can still report outcomes.
+- A deletion timestamp blocks new dispatch. Consider a finalizer to retain status for accepted runs. Define a bounded cleanup policy for timeout or scheduler failure. A finalizer alone cannot guard acceptance.
 - Schedules survive target deletion. A future multi-target schedule can remain when some or all targets disappear.
 - New handlers define target, permission, grouping, acceptance and observation.
 
@@ -186,7 +186,7 @@ None.
 
 ### Schedule revision recovery
 
-Re-list returns current specs. Confirm a replayable change source or retained revision history for missed edits. Pause affected dispatch and preserve progress across an unknown interval until authoritative revisions are recovered. Account for expired occurrences without catch-up.
+Evaluate private Events Watch with a stable consumer group. Groups can replay retained changes after disconnect. Delivery does not acknowledge scheduler persistence. Test a crash between delivery and persistence. Use retained revisions if replay leaves a gap. Pause affected dispatch and progress until revisions are recovered. Skip expired occurrences.
 
 ### VM completion evidence
 
@@ -202,11 +202,11 @@ Fulfillment authorization maintainers need to confirm which external identity or
 
 ### VM Update contract
 
-Confirm that VM acceptance can enforce cutoff, current grant and newer-intent ordering. Reject dispatch if schedule deletion committed first. A scheduler-side read alone leaves a race. For lost responses, propose a stable execution ID and a durable acceptance result recoverable after newer writes or target deletion. Matching VM state cannot prove acceptance. Block blind resubmission. Any API changes must preserve one transaction per request.
+Confirm that VM acceptance can enforce cutoff, current grant and newer-intent ordering. Evaluate a generic conditional-write precondition within the existing request transaction. A VM version check alone cannot guard schedule deletion. Dispatch must reject work deleted before acceptance. Arbitration stays in the scheduler. For lost responses, propose a stable execution ID and a durable acceptance result recoverable after newer writes or target deletion. Matching VM state cannot prove acceptance. Block blind resubmission. Any API changes must preserve one transaction per request.
 
 ### Events history
 
-AuditRecord captures API outcomes and omits payloads and error details. A successful status write therefore cannot supply run state and reason from audit alone. Confirm tenant-visible retrieval through OSAC Events by schedule ID, including retention and access after deletion. Current Watch excludes disconnected delivery. [Events Watch contract](https://github.com/osac-project/osac/blob/main/proto/public/osac/public/v1/events_service.proto)
+AuditRecord captures API outcomes and omits payloads and error details. A successful status write therefore cannot supply run state and reason from audit alone. Before merge, agree on tenant-visible Events lookup by schedule ID, retention and access after deletion. Public Watch excludes disconnected delivery. Private grouped Watch serves scheduler recovery. [Events Watch contract](https://github.com/osac-project/osac/blob/main/proto/public/osac/public/v1/events_service.proto)
 
 ---
 
@@ -217,4 +217,4 @@ Final: respond @ design 0.18.1 - aa334df, workspace OSAC-8171 @ 774d329a5 (102 b
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.18.1","ai_workflows":"aa334df","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.18.1","ai_workflows":"aa334df","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
