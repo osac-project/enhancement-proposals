@@ -3,13 +3,16 @@ info:
   title: OSAC billing API
   version: 0.1.0
   description: >
-    Public fulfillment billing methods for OSAC-3784. JSON field names are
+    Implemented private fulfillment billing admin methods for OSAC-3784. JSON field names are
     snake_case. Enum values are protobuf names. Every enum's
     *_UNSPECIFIED value means unset; clients do not send it and
     the server does not use it as a real state. The machine-readable paths are
-    under /api/fulfillment/v1.
+    under /api/private/v1. Cloud Provider Admins and OSAC admin/controller
+    service accounts are authorized; tenant roles do not have billing-admin access.
 servers:
-  - url: /api/fulfillment/v1
+  - url: /api/private/v1
+security:
+  - bearerAuth: []
 tags:
   - name: this-increment
 paths:
@@ -41,13 +44,18 @@ paths:
         - $ref: "#/components/parameters/order"
       responses:
         "200":
-          description: Discovered accounts. An empty list is not "billing disabled".
+          description: >
+            Discovered accounts. An empty list is not "billing disabled".
+            Discovery refreshes only after its freshness window expires; there
+            is no background poller.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/BillingAccountList"
         "400":
           $ref: "#/components/responses/BillingNotConfigured"
+        "503":
+          $ref: "#/components/responses/ProviderUnavailable"
   /billing/tenant_billing_assignments:
     get:
       tags: [this-increment]
@@ -65,6 +73,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TenantBillingAssignmentList"
+        "400":
+          $ref: "#/components/responses/BillingNotConfigured"
     post:
       tags: [this-increment]
       operationId: tenantBillingAssignmentsCreate
@@ -74,7 +84,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/TenantBillingAssignment"
+              $ref: "#/components/schemas/TenantBillingAssignmentCreateRequest"
       responses:
         "200":
           description: Created assignment. The response is the object.
@@ -98,18 +108,30 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TenantBillingAssignment"
+        "400":
+          $ref: "#/components/responses/BillingNotConfigured"
+        "404":
+          description: No assignment with this id exists in the caller's trusted scope.
     patch:
       tags: [this-increment]
       operationId: tenantBillingAssignmentsUpdate
       summary: Replace the tenant active account
       parameters:
         - $ref: "#/components/parameters/id"
+        - name: update_mask
+          in: query
+          description: >
+            Optional field mask. Accepted values are spec.billing_account,
+            spec.billing_account.id, or spec.billing_account.name; the mask is
+            applied as one atomic reference replacement. An empty mask is a no-op.
+          schema:
+            type: string
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/TenantBillingAssignment"
+              $ref: "#/components/schemas/TenantBillingAssignmentUpdateRequest"
       responses:
         "200":
           description: >
@@ -138,34 +160,53 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CatalogPricingInputList"
+        "400":
+          description: Invalid offset, limit, or CEL filter.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
   /billing/provider_rate_card_items:
     get:
       tags: [this-increment]
       operationId: providerRateCardItemsList
       summary: List provider-neutral rate-card rows
+      description: >
+        Lists supported rows for every provider service and current currency
+        unless filtered. Unknown services return an empty successful list.
+        Unsupported shapes are omitted and counted by reason
+        (BILLING_RATE_SHAPE_UNSUPPORTED, BILLING_RATE_DIMENSION_UNMAPPED, or
+        BILLING_RATE_CONDITION_VALUE_EMPTY), not returned as unavailable rows.
+        Empty catalog matches are shown as "Not in catalog". Provider request
+        failures fail the whole List call.
       parameters:
         - name: tenant_id
           in: query
           description: >
-            Read the rate the provider resolves for this tenant's linked
-            billing account. Omit it to read the service's configured rate
-            without resolving a specific billing account.
+            Validate this tenant has exactly one current CONNECTED assignment
+            to an ACTIVE account. This does not select an account-specific
+            rate; returned rows are provider-global rates. Omit to skip the
+            tenant/account validation.
           schema:
             type: string
         - name: service
           in: query
           description: >
-            Limit rows to one OSAC service, such as compute_instance or
-            cluster. Omit it to include every mapped service.
+            Exact provider service name. Omit or set empty to include every
+            provider service, including services with no OSAC catalog matches.
           schema:
             type: string
         - name: currency_code
           in: query
-          description: Limit rows to one ISO-4217 currency.
+          description: >
+            Provider currency filter; the value is passed through unchanged.
+            Omit or set empty to include every
+            current currency; clients derive available currencies from returned
+            rows. When both service and currency_code are set, the adapter reads
+            one per-service/per-currency card. Values are passed through without
+            ISO-4217 validation or case normalization.
           schema:
             type: string
-            minLength: 3
-            maxLength: 3
         - $ref: "#/components/parameters/offset"
         - $ref: "#/components/parameters/limit"
         - $ref: "#/components/parameters/filter"
@@ -180,32 +221,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProviderRateCardItemList"
         "400":
-          $ref: "#/components/responses/BillingNotConfigured"
-  /billing/price_estimates:
-    post:
-      tags: [this-increment]
-      operationId: priceEstimatesCreate
-      summary: Estimate a selected configuration
-      description: >
-        Prospective recurring estimate. Monthly amounts use a fixed 730-hour
-        month and are OSAC-derived. Not a provider charge. Fails when coverage
-        is missing or stale.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/PriceEstimateRequest"
-      responses:
-        "200":
-          description: Estimate for the submitted configuration.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PriceEstimateResponse"
-        "400":
-          $ref: "#/components/responses/PriceEstimateFailedPrecondition"
+          $ref: "#/components/responses/ProviderRateCardFailedPrecondition"
+        "503":
+          $ref: "#/components/responses/ProviderUnavailable"
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   parameters:
     id:
       name: id
@@ -216,32 +240,39 @@ components:
     offset:
       name: offset
       in: query
-      description: Zero-based index of the first returned item. Defaults to 0.
+      description: >
+        Zero-based index of the first returned item; omitted defaults to 0.
+        Billing account and assignment lists reject negative values; catalog
+        input and rate-card lists clamp negative values to 0.
       schema:
         type: integer
-        minimum: 0
         default: 0
     limit:
       name: limit
       in: query
       description: >
-        Maximum items in the page. Omitted means the server default. A value
-        of 0 returns size and total with an empty items list.
+        Maximum items in the page; the server defaults to 100 and caps at 1000.
+        For BillingAccounts and TenantBillingAssignments, 0 also means the
+        default page size. For CatalogPricingInputs and ProviderRateCardItems,
+        0 returns a count-only result. Negative values are invalid.
       schema:
         type: integer
         minimum: 0
+        maximum: 1000
     filter:
       name: filter
       in: query
-      description: CEL expression evaluated against each object.
+      description: >
+        CEL expression evaluated against each candidate object or derived row;
+        `this` refers to that value. Invalid expressions return INVALID_ARGUMENT.
       schema:
         type: string
     order:
       name: order
       in: query
       description: >
-        Sort expression, for example display_name desc. Ordering is not
-        implemented yet; when omitted, the result order is undefined.
+        Sort expression, for example display_name desc. Accepted but ignored;
+        ordering is not implemented, so result order is undefined.
       schema:
         type: string
   responses:
@@ -249,7 +280,8 @@ components:
       description: >
         FAILED_PRECONDITION with reason BILLING_NOT_CONFIGURED. Billing is
         off for this deployment, so provider-dependent methods are
-        unavailable.
+        unavailable. A 400 response may also represent INVALID_ARGUMENT where
+        the operation accepts filters or pagination parameters.
       content:
         application/json:
           schema:
@@ -257,21 +289,30 @@ components:
     BillingAssignmentFailedPrecondition:
       description: >
         FAILED_PRECONDITION. The reason is BILLING_NOT_CONFIGURED when
-        billing is off, or BILLING_CORRELATION_ID_CONFLICT when
-        external_billing_account_id is already set to different values on the
-        OSAC and provider sides. On a conflict neither side is changed. Equal
-        values are not a conflict. A conflict has no in-band resolution in this
-        increment; the remediation is to set the provider-side value to the
-        OSAC-stored external_billing_account_id shown by BillingAccounts.List.
+        billing is off; other reasons include TENANT_ALREADY_BOUND,
+        ACCOUNT_ALREADY_BOUND, ACCOUNT_INACTIVE, ACCOUNT_STATE_UNKNOWN,
+        ACCOUNT_AMBIGUOUS, ACCOUNT_CORRELATION_CONFLICT, and
+        BILLING_CORRELATION_ID_CONFLICT. A correlation conflict changes neither
+        side; remediation is to align the provider value to the OSAC value.
+        INVALID_ARGUMENT also maps to HTTP 400 for invalid object fields or masks.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Status"
-    PriceEstimateFailedPrecondition:
+    ProviderRateCardFailedPrecondition:
       description: >
-        FAILED_PRECONDITION. Billing is off (BILLING_NOT_CONFIGURED), or a
-        component of the configuration has missing or stale coverage. A
-        successful response never carries a stale or missing estimate.
+        HTTP 400 maps FAILED_PRECONDITION for BILLING_NOT_CONFIGURED,
+        BILLING_ACCOUNT_UNAVAILABLE, ACCOUNT_INACTIVE, or ACCOUNT_STATE_UNKNOWN
+        when tenant_id is supplied. These checks happen before provider calls.
+        INVALID_ARGUMENT also maps to 400 for an invalid filter or pagination.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Status"
+    ProviderUnavailable:
+      description: >
+        UNAVAILABLE. A provider read could not be completed or returned an
+        unusable response; the call does not return stale or partial data.
       content:
         application/json:
           schema:
@@ -327,8 +368,9 @@ components:
           items:
             type: string
             description: >
-              UNSPECIFIED is unset. PRICING covers rate cards, catalog prices,
-              coverage checks, and PriceEstimates.
+              UNSPECIFIED is unset. PRICING names the adapter's pricing
+              capability; it does not imply that every design-level pricing
+              API (catalog price fields or PriceEstimates) is exposed here.
             enum:
               - BILLING_PROVIDER_CAPABILITY_UNSPECIFIED
               - BILLING_PROVIDER_CAPABILITY_PRICING
@@ -350,25 +392,61 @@ components:
             - BILLING_USAGE_DELIVERY_STATE_UNAVAILABLE
     BillingAccount:
       type: object
-      required: [id, provider_key, display_name]
+      required: [id, metadata, status]
       properties:
         id:
           type: string
           description: OSAC id. Not the provider account id.
+          readOnly: true
+        metadata:
+          allOf:
+            - $ref: "#/components/schemas/Metadata"
+            - type: object
+              required: [name, tenant]
+          readOnly: true
+        spec:
+          $ref: "#/components/schemas/BillingAccountSpec"
+        status:
+          allOf:
+            - $ref: "#/components/schemas/BillingAccountStatus"
+          readOnly: true
+    BillingAccountSpec:
+      type: object
+      description: Discovered billing accounts have no user-configurable desired state.
+    BillingAccountReference:
+      type: object
+      description: >
+        Reference a discovered account by immutable id, stable name, or both.
+        If both are supplied, they must identify the same account.
+      anyOf:
+        - required: [id]
+        - required: [name]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          maxLength: 63
+          pattern: "^$|^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    BillingAccountStatus:
+      type: object
+      required: [state]
+      properties:
         provider_key:
           type: string
           description: Adapter that discovered the account, such as m360.
+          readOnly: true
         display_name:
           type: string
           description: Provider-supplied account label.
+          readOnly: true
         base_currency:
           type: string
           description: >
-            ISO-4217 currency used for this account's prices.
-            Provider-supplied: from the account where the provider exposes it,
-            otherwise from the provider's rate-card data.
-          minLength: 3
-          maxLength: 3
+            Provider-supplied ISO-4217 currency. Empty when the provider does
+            not supply one; M360 has no account currency field. No fallback is
+            currently applied.
+          readOnly: true
         state:
           type: string
           description: >
@@ -383,10 +461,12 @@ components:
             - BILLING_ACCOUNT_STATE_ACTIVE
             - BILLING_ACCOUNT_STATE_INACTIVE
             - BILLING_ACCOUNT_STATE_UNKNOWN
-        status_observed_at:
+          readOnly: true
+        state_observation_timestamp:
           type: string
-          description: Time OSAC last read the normalized account state.
+          description: Time OSAC observed the provider state; not the provider transition time.
           format: date-time
+          readOnly: true
         external_billing_account_id:
           type: string
           description: >
@@ -395,10 +475,24 @@ components:
             BILLING_NOT_CONFIGURED (billing off, manual value). When the
             provider exposes account externalId, assignment validation matches
             this value against that field. It is not the OSAC tenant id or the
-            provider's native account_id.
+            provider's native account_id. Optional presence is distinct from an
+            empty value.
+          readOnly: true
+        provider_account_reference:
+          type: string
+          description: Private provider-native account reference used for backend calls.
+          readOnly: true
+        provider_external_id:
+          type: string
+          description: >
+            Private raw provider external ID from the latest inventory; omitted
+            when the provider did not supply one or the account was not observed.
+          readOnly: true
     BillingAccountList:
       type: object
-      required: [size, total, items]
+      description: >
+        Protobuf JSON omits default-valued fields. Treat omitted size and total
+        as 0 and omitted items as an empty list.
       properties:
         size:
           type: integer
@@ -413,77 +507,88 @@ components:
             $ref: "#/components/schemas/BillingAccount"
     TenantBillingAssignment:
       type: object
+      required: [id, metadata, spec, status]
       description: >
         Time-bounded association between an OSAC tenant and billing account.
-        Create or update is Cloud Provider Admin-only.
+        Create or update is Cloud Provider Admin-only. metadata.name and
+        metadata.tenant are required for writes; tenant ownership is not in spec.
       properties:
         id:
           type: string
           description: OSAC id of this assignment interval; a later link creates a new id.
+          readOnly: true
+        metadata:
+          $ref: "#/components/schemas/TenantBillingAssignmentMetadata"
+        spec:
+          $ref: "#/components/schemas/TenantBillingAssignmentSpec"
+        status:
+          $ref: "#/components/schemas/TenantBillingAssignmentStatus"
+    TenantBillingAssignmentCreateRequest:
+      type: object
+      required: [metadata, spec]
+      properties:
+        id:
+          type: string
+          readOnly: true
+        metadata:
+          $ref: "#/components/schemas/TenantBillingAssignmentMetadata"
+        spec:
+          $ref: "#/components/schemas/TenantBillingAssignmentSpec"
+    TenantBillingAssignmentUpdateRequest:
+      type: object
+      description: >
+        The path id is copied into object.id. An empty update_mask is a no-op;
+        otherwise spec.billing_account (or a subfield) is replaced atomically.
+      properties:
+        id:
+          type: string
+          readOnly: true
         metadata:
           $ref: "#/components/schemas/Metadata"
         spec:
-          type: object
-          description: Desired tenant and billing-account association for this interval.
-          required: [tenant_id, billing_account_id]
-          properties:
-            tenant_id:
-              type: string
-              description: >
-                OSAC tenant billed by this interval; not an authorization
-                credential or external_billing_account_id.
-            billing_account_id:
-              type: string
-              description: BillingAccount.id assigned to the tenant for this interval.
-        status:
-          type: object
-          description: Server-observed assignment validation state and interval.
-          properties:
-            connection_state:
-              type: string
-              description: >
-                Assignment-time provider account-match validation. PENDING
-                means validation is incomplete and gated publish/launch fail
-                with BILLING_ACCOUNT_UNAVAILABLE — including the case where
-                the adapter cannot write the provider's correlation field
-                (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED) and the
-                admin has not yet set the matching provider-side value.
-                CONNECTED means the required provider match was validated;
-                where externalId is supported, exactly one provider account
-                matched. FAILED means the match could not be validated or was
-                not unique. UNSPECIFIED is unset.
-              enum:
-                - TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_UNSPECIFIED
-                - TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING
-                - TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED
-                - TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_FAILED
-            effective_from:
-              type: string
-              description: Time this assignment interval became active.
-              format: date-time
-            effective_to:
-              type: string
-              description: Time this assignment interval stopped; omitted while it is current.
-              format: date-time
-              nullable: true
-            message:
-              type: string
-              description: >
-                Optional human-readable detail, such as the PENDING remediation.
-                Do not match on this text; classify on reason.
-            reason:
-              type: string
-              description: >
-                Machine-readable reason, computed from connection_state and
-                effective_to_timestamp and not stored. MANUAL_PROVIDER_REMEDIATION
-                when connection_state is PENDING and the interval is current;
-                UNSPECIFIED otherwise.
-              enum:
-                - TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED
-                - TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION
+          $ref: "#/components/schemas/TenantBillingAssignmentSpec"
+    TenantBillingAssignmentMetadata:
+      allOf:
+        - $ref: "#/components/schemas/Metadata"
+        - type: object
+          required: [name, tenant]
+    TenantBillingAssignmentSpec:
+      type: object
+      required: [billing_account]
+      properties:
+        billing_account:
+          $ref: "#/components/schemas/BillingAccountReference"
+    TenantBillingAssignmentStatus:
+      type: object
+      readOnly: true
+      required: [connection_state, effective_from_timestamp]
+      properties:
+        connection_state:
+          type: string
+          description: >
+            Assignment-time provider account-match validation. PENDING means
+            validation is incomplete; CONNECTED means the provider match was
+            validated; FAILED is reserved and is not currently stored.
+          enum:
+            - TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_UNSPECIFIED
+            - TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING
+            - TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED
+            - TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_FAILED
+        effective_from_timestamp:
+          type: string
+          format: date-time
+        effective_to_timestamp:
+          type: string
+          format: date-time
+          nullable: true
+        message:
+          type: string
+          description: Optional human-readable detail; no typed reason is exposed.
     TenantBillingAssignmentList:
       type: object
-      required: [size, total, items]
+      description: >
+        Protobuf JSON omits default-valued fields. Treat omitted size and total
+        as 0 and omitted items as an empty list.
       properties:
         size:
           type: integer
@@ -499,19 +604,50 @@ components:
     Metadata:
       type: object
       properties:
-        name:
+        creation_timestamp:
           type: string
-          description: Object name, unique in its scope and formatted as an RFC 1123 label.
+          format: date-time
+        deletion_timestamp:
+          type: string
+          format: date-time
+          nullable: true
+        creator:
+          type: string
         tenant:
           type: string
-          description: Tenant ownership metadata for a tenant-owned assignment object.
+          description: Tenant ownership metadata.
+        name:
+          type: string
+          description: Mandatory immutable RFC 1123 DNS label, unique in its scope.
+          minLength: 1
+          maxLength: 63
+          pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        annotations:
+          type: object
+          additionalProperties:
+            type: string
+        version:
+          type: integer
+        project:
+          type: string
+        description:
+          type: string
+        finalizers:
+          type: array
+          items:
+            type: string
     CatalogPricingInput:
       type: object
-      required: [service, dimension, value]
+      required: [service, dimension]
       properties:
         service:
           type: string
-          description: OSAC service being priced; this increment uses compute_instance or cluster.
+          description: OSAC catalog service; this inventory currently covers compute_instance and cluster.
+          minLength: 1
           example: compute_instance
         dimension:
           type: string
@@ -520,20 +656,26 @@ components:
             additional_disk_size_gib or additional_storage_tier for default
             extra disks. CaaS uses baremetal_instance_type and node_count.
           example: instance_type
+          minLength: 1
         value:
           type: string
-          description: One locked or default catalog value for the dimension.
+          description: >
+            One locked or default catalog value. It can be empty when
+            accepts_any_value is true and no catalog item has a known default;
+            protobuf JSON omits the empty value.
           example: small
         accepts_any_value:
           type: boolean
           description: >
             True when the catalog item allows a value not listed in its own
             rows; false when it is fixed or selected from known defaults.
+            False is omitted by protobuf JSON.
         catalog_items:
           type: array
           description: Catalog items that use or offer this metered value.
           items:
             type: object
+            required: [id, name]
             properties:
               id:
                 type: string
@@ -546,10 +688,10 @@ components:
                 description: Catalog item title shown to users.
               published:
                 type: boolean
-                description: True for a published item; draft items are included with false.
+                description: True for a published item; false for drafts and omitted in REST JSON.
     CatalogPricingInputList:
       type: object
-      required: [size, total, items]
+      description: Protobuf JSON omits default-valued fields; missing counts are 0 and missing items are empty.
       properties:
         size:
           type: integer
@@ -564,25 +706,36 @@ components:
             $ref: "#/components/schemas/CatalogPricingInput"
     ProviderRateCardItem:
       type: object
-      required: [service, currency_code, rate]
+      required: [service, currency_code, dimension, rate]
       properties:
         service:
           type: string
-          description: OSAC service this provider rule prices.
+          description: Exact provider service name; it may not map to an OSAC catalog service.
+          minLength: 1
         currency_code:
           type: string
-          description: ISO-4217 currency of rate.amount.
-          minLength: 3
-          maxLength: 3
+          description: >
+            Currency of rate.amount. With both service and currency_code filters
+            set, this preserves the requested currency string; otherwise it is
+            the provider card currency.
+          minLength: 1
+        dimension:
+          type: string
+          description: >
+            Provider priceable-attribute name identifying what the rate prices.
+            Separate from resource_conditions, which restrict where it applies.
+          minLength: 1
         resource_conditions:
           type: array
           description: Match conditions for this rate; all conditions on a row apply together.
           items:
             type: object
+            required: [dimension, operator]
             properties:
               dimension:
                 type: string
-                description: Metered dimension name, using the same names as CatalogPricingInputs.
+                description: Provider condition attribute name; OSAC compares it exactly to catalog dimensions.
+                minLength: 1
               operator:
                 type: string
                 description: >
@@ -594,11 +747,11 @@ components:
                   - BILLING_RATE_MATCH_OPERATOR_EQUALS
               value:
                 type: string
-                description: Comparison value for EQUALS; empty for ANY.
+                description: Comparison value for EQUALS; empty for ANY and omitted in REST JSON when empty.
         rate:
           type: object
           required: [amount, unit]
-          description: Provider-supplied amount and unit; OSAC preserves both.
+          description: Provider-supplied decimal amount and OSAC's per-second unit convention.
           properties:
             amount:
               type: string
@@ -606,20 +759,23 @@ components:
             unit:
               type: string
               description: >
-                Provider-advertised rate unit, preserved as reported. The
-                provider-administration documentation directs the admin to
-                configure per-second rates, so the documented value is
-                second; OSAC performs no unit validation or matching.
+                Always second by OSAC convention. The M360 rate-card response
+                has no unit field; OSAC assumes per-second rates and performs
+                no unit validation or matching.
               example: second
         catalog_item_matches:
           type: array
-          description: OSAC catalog items whose default configuration this rule can price.
+          description: >
+            OSAC catalog item names that can request at least one configuration
+            satisfying the row's resource_conditions. The priced dimension
+            does not narrow this list. Empty means no catalog match; the field
+            is omitted in REST JSON when empty.
           items:
             type: string
             description: OSAC catalog item name.
     ProviderRateCardItemList:
       type: object
-      required: [size, total, items]
+      description: Protobuf JSON omits default-valued fields; missing counts are 0 and missing items are empty.
       properties:
         size:
           type: integer
@@ -632,181 +788,3 @@ components:
           description: Provider-neutral rate-card rows matching the requested filters.
           items:
             $ref: "#/components/schemas/ProviderRateCardItem"
-    BillingPricingConfiguration:
-      type: object
-      description: >
-        Exactly one selected resource spec for pricing evaluation; in this
-        increment, compute_instance or cluster.
-      properties:
-        project:
-          type: string
-          description: >
-            Project the caller would provision into. Tenant callers must be
-            authorized to use it. Omitted means the tenant's default project.
-        compute_instance:
-          type: object
-          description: Selected VMaaS spec; set this or cluster, not more than one.
-          properties:
-            catalog_item:
-              type: object
-              description: Selected catalog item.
-              properties:
-                name:
-                  type: string
-                  description: Catalog item name.
-            instance_type:
-              type: object
-              description: Selected VM instance type.
-              properties:
-                name:
-                  type: string
-                  description: Instance type name.
-        cluster:
-          type: object
-          description: Selected CaaS cluster spec.
-        bare_metal_instance:
-          type: object
-          description: >
-            Deferred to OSAC-3795; BMaaS pricing is unsupported in this
-            increment. Reserved so the request shape stays stable when BMaaS
-            pricing is added. A request that sets this field is rejected
-            rather than priced.
-    PriceEstimateRequest:
-      type: object
-      required: [configuration]
-      properties:
-        tenant_id:
-          type: string
-          description: Cloud Provider Admin preview target; tenant callers omit it and are scoped to their own tenant.
-        configuration:
-          $ref: "#/components/schemas/BillingPricingConfiguration"
-    PriceEstimateResponse:
-      type: object
-      properties:
-        currency_code:
-          type: string
-          description: Linked billing account's three-letter ISO-4217 currency.
-          minLength: 3
-          maxLength: 3
-        components:
-          type: array
-          description: Recurring price result for each metered component in the selected configuration.
-          items:
-            type: object
-            properties:
-              service:
-                type: string
-                description: OSAC service for this component; compute_instance or cluster in this increment.
-              description:
-                type: string
-                description: Short component label, such as the selected instance type name.
-              rate_amount:
-                type: string
-                description: Provider rate, preserved as a decimal string without OSAC rounding.
-              rate_unit:
-                type: string
-                description: >
-                  Provider-advertised rate unit, preserved as reported;
-                  second under the documented per-second configuration.
-              hourly_amount:
-                type: string
-                description: >
-                  OSAC-derived hourly equivalent: rate_amount multiplied by
-                  3600 for the per-second rates of the documented
-                  configuration; omitted when the rate is not time-based.
-                  Decimal string, not rounded by OSAC.
-              monthly_amount:
-                type: string
-                description: >
-                  OSAC-derived monthly equivalent: rate_amount multiplied by
-                  3600 and by 730 for per-second rates; omitted when the rate
-                  is not time-based. The 730-hour month is an OSAC
-                  convention, not a provider bill. Decimal string, not rounded
-                  by OSAC.
-        hourly_amount:
-          type: string
-          description: Sum of component hourly amounts, as a decimal string; OSAC does not round it.
-        monthly_amount:
-          type: string
-          description: Sum of component monthly amounts, as a decimal string; OSAC does not round it.
-        status:
-          type: string
-          description: >
-            CURRENT means every component used a current rate and is the only
-            successful value. STALE is reserved so stale rates are not reported
-            as current. UNSPECIFIED is unset and is not a successful estimate.
-          enum:
-            - PRICE_ESTIMATE_STATUS_UNSPECIFIED
-            - PRICE_ESTIMATE_STATUS_CURRENT
-            - PRICE_ESTIMATE_STATUS_STALE
-    CatalogPriceComponent:
-      type: object
-      required: [id, attribute, amount, unit]
-      properties:
-        id:
-          type: string
-          description: >
-            Stable id the UI uses to identify this priced component. It has the
-            form {service}.{attribute}.{value}, for example
-            compute_instance.instance_type.small.
-          example: compute_instance.instance_type.small
-        attribute:
-          type: string
-          description: Metered attribute this amount prices.
-          example: instance_type
-        amount:
-          type: string
-          description: Provider rate for this attribute's default value, as a decimal string; OSAC does not round it.
-          example: "0.00125"
-        unit:
-          type: string
-          description: Provider-advertised rate unit; second under the documented per-second configuration.
-          example: second
-        description:
-          type: string
-          description: Short label, usually the selected value rather than a generic resource name.
-    CatalogItemPricing:
-      type: object
-      description: >
-        Output-only pricing object added to existing VMaaS and CaaS catalog
-        List and Get items. It prices the default configuration only. Omitted
-        when billing is off. No path in this file references it: the enriched
-        catalog methods are the existing catalog API, which this spec does
-        not duplicate; this schema defines the pricing field those responses
-        gain (see design section 4.3, "Catalog List and Get pricing").
-      properties:
-        status:
-          type: string
-          description: >
-            CURRENT means the provider read is fresh and as_of is set; the price
-            may be shown while browsing, but gates perform a fresh check. STALE
-            means a retained amount is available for browsing but cannot pass a
-            billing gate and has no as_of. UNAVAILABLE means no amount and no
-            as_of. UNSPECIFIED means this is not treated as a price.
-          enum:
-            - CATALOG_PRICING_STATUS_UNSPECIFIED
-            - CATALOG_PRICING_STATUS_CURRENT
-            - CATALOG_PRICING_STATUS_STALE
-            - CATALOG_PRICING_STATUS_UNAVAILABLE
-        currency_code:
-          type: string
-          description: >
-            Linked billing account currency. Omitted when status is UNAVAILABLE
-            and no currency was known. When present, it is a three-letter
-            ISO-4217 code.
-          minLength: 3
-          maxLength: 3
-        components:
-          type: array
-          description: >
-            One entry per priced metered part of the default configuration;
-            empty when status is UNAVAILABLE.
-          items:
-            $ref: "#/components/schemas/CatalogPriceComponent"
-        price_may_vary:
-          type: boolean
-          description: True when an editable billable field can change the price; false when priced values are locked.
-        as_of:
-          type: string
-          format: date-time
-          description: Set only when status is CURRENT.

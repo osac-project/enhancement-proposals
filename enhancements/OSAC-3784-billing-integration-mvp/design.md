@@ -2,7 +2,7 @@
 title: osac-billing-integration
 authors: amoren@redhat.com, gfarache@redhat.com
 creation-date: 2026-10-04
-last-updated: 2026-10-27
+last-updated: 2026-12-23
 tracking-link: https://redhat.atlassian.net/browse/OSAC-3784
 prd: https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-3784-billing-integration-mvp/prd.md
 see-also: https://redhat.atlassian.net/browse/OSAC-3793
@@ -21,7 +21,7 @@ superseded-by: N/A
 
 # 1. Overview
 
-OSAC gets catalog prices and rate cards from its configured billing provider and does not store pricing details. The fulfillment service exposes one provider-neutral billing API, starting with Monetize360 (M360), so other providers can be added later. This API supports catalog pricing for VMaaS and CaaS. Billing for BMaaS remains OSAC-3795 and is out of this design.
+OSAC gets rate cards from its configured billing provider and does not store pricing details. The current implementation exposes private provider-status, account, assignment, catalog-pricing-input, and rate-card admin APIs, starting with Monetize360 (M360). Read-time catalog prices and selected-configuration estimates remain design goals, but are not present in the current private API. Billing for BMaaS remains OSAC-3795 and is out of this design.
 
 # 2. Goals and Non-Goals
 
@@ -59,9 +59,9 @@ OSAC gets catalog prices and rate cards from its configured billing provider and
 - Provider price values are preserved as decimal amounts without an additional OSAC rounding step. The UI may display 2–3 digits after the decimal point; making that display precision configurable is a nice-to-have.
 - Billing may be unconfigured. This is a supported deployment mode, distinct from a configured provider that is temporarily unavailable. The UI skip signal for disabled billing is `BillingProviderStatuses.Get` → `NOT_CONFIGURED`. An empty `BillingAccounts.List` does not mean billing is disabled.
 - M360 is this design's baseline billing provider, and every concept here (accounts, rate resolution, coverage gates, correlation attribution) is meant to generalize to other providers. A different provider may represent the same concept differently — for example, a provider with no separate external-correlation concept would need no `externalId`-equivalent at all. Mapping a provider's native shape onto these OSAC concepts, including whether and how that provider supports writing a correlation value, is that provider's adapter's responsibility, not something OSAC's provider-neutral API or storage encodes.
-- The billing provider meters and rates usage per second. A provider may advertise a rate unit on its rate-card rows, and `ProviderRateCardItem.rate.unit` preserves the advertised value; the provider-administration documentation directs the admin to configure rates per `second`, so OSAC performs no unit validation or matching at this stage. This is a documented prerequisite, not something OSAC can verify. A provider rate that is not time-based (for example, a flat per-unit or one-time charge) is out of scope for this version; see §2.2.
-- A rate-card row's dimension name is assumed to equal the catalog item's billable dimension name (`ProviderRateCardItem.resource_conditions.dimension` uses the same names as `CatalogPricingInputs.List`). OSAC does not reconcile a naming mismatch between the two; `CatalogPricingInputs.List` and `ProviderRateCardItems.List` exist so a Cloud Provider Admin can manually verify the mapping is correct for a given deployment.
-- The account's billing currency is provider-supplied. A provider may expose it on the account; where it does not (the M360 account read model carries no currency), the intended fallback is the provider's currency-specific rate-card data. The M360 fallback is an open item tracked by OSAC-6890. OSAC configures no default currency.
+- The billing provider meters and rates usage per second. The current rate-card adapter reports `second` for every supported row; M360's rate-card response does not supply a unit field, and OSAC performs no unit validation or matching. Configuring per-second rates remains a prerequisite. A provider rate that is not time-based (for example, a flat per-unit or one-time charge) is out of scope for this version; see §2.2.
+- A rate-card item's `dimension` is the provider priceable-attribute name; `resource_conditions[].dimension` names a separate match attribute. For pricing and catalog matching, names must exactly match OSAC's catalog dimensions; OSAC does not map them. `CatalogPricingInputs.List` and `ProviderRateCardItems.List` let a Cloud Provider Admin verify the mapping manually.
+- The account's billing currency is provider-supplied. M360's account response has no currency field, and `BillingAccounts.List` leaves `base_currency` empty for M360; deriving an account currency from rate-card data is not implemented and remains open under OSAC-6890. OSAC configures no default currency.
 
 # 3. Motivation / Background
 
@@ -129,7 +129,7 @@ This design resolves one rate per billable component: the service rate configure
 OSAC does not create billing accounts.
 
 1. The Cloud Provider Admin creates the account in the billing provider. When the provider exposes a native correlation field (`externalId` in M360), the admin may set it to the value OSAC will store as `external_billing_account_id`. This value is not the OSAC tenant id or the provider's native account id.
-2. Discovery runs only when a Cloud Provider Admin calls `BillingAccounts.List`; there is no background poller. Each call lists provider accounts and refreshes the stored account rows' observation fields. When the provider exposes a correlation value (`externalId` in M360), copy it to `billing_account.external_billing_account_id` only when the local value is empty and the provider value is non-empty. Discovery never overwrites or clears a non-empty local value and never generates one.
+2. Discovery runs only when a Cloud Provider Admin calls `BillingAccounts.List`; there is no background poller. A call refreshes provider accounts only when the last successful discovery is outside its freshness window; concurrent calls and recent failed discoveries can fail fast. When the provider exposes a correlation value (`externalId` in M360), copy it to `billing_account.external_billing_account_id` only when the local value is empty and the provider value is non-empty. Discovery never overwrites or clears a non-empty local value and never generates one.
 3. When the Cloud Provider Admin assigns or reassigns a tenant with `TenantBillingAssignments.Create` / `Update`, the billing provider adapter resolves `external_billing_account_id` for the selected account before anything else:
    - If neither OSAC nor the provider has a value, the assignment is `PENDING` with no `external_billing_account_id` stored; the admin sets the provider `externalId` and re-submits `Update`. OSAC does not generate the value.
    - If a value is set only on the provider side, fulfillment adopts it. OSAC never writes a value to the provider.
@@ -138,7 +138,7 @@ OSAC does not create billing accounts.
    This resolution is generic across billing providers; concrete field names and write support are adapter-specific (§2.3). **M360 note:** the documented M360 account API sets `externalId` at account creation (`POST /accounts`) but documents no operation to set it on an account that already exists. The M360 adapter therefore reports correlation-write unsupported: it writes nothing to M360 and generates no value, and the assignment stays `PENDING` with the stable reason `BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED` and a remediation message (set the account's `externalId` in M360 to the `external_billing_account_id` shown by `BillingAccounts.List`). Re-submitting `Update` for the same tenant and account re-runs resolution and the uniqueness check; the assignment becomes `CONNECTED` only when the provider-side value matches and exactly one account carries it. The response never claims a provider-side write succeeded.
 
    **Conflict remediation (v1 limit):** when both sides hold different values, the request fails with `BILLING_CORRELATION_ID_CONFLICT` and no OSAC API clears or rotates the stored value in this increment. The remediation is to set the provider-side `externalId` to the OSAC-stored `external_billing_account_id` (shown by `BillingAccounts.List`); adopting a different provider-chosen value is not supported in v1.
-4. After resolving `external_billing_account_id`, fulfillment checks for local duplicate values and scans provider accounts, requiring exactly one account to carry that value when the provider exposes a correlation field. Do not mark the assignment `CONNECTED` unless both uniqueness checks succeed. A duplicate present at assignment time fails with `ACCOUNT_AMBIGUOUS`; a duplicate that appears later only sets the account warning and never changes an existing assignment.
+4. After resolving `external_billing_account_id`, fulfillment checks for local duplicate values and scans provider accounts, requiring exactly one account to carry that value when the provider exposes a correlation field. Do not mark the assignment `CONNECTED` unless both uniqueness checks succeed. A duplicate present at assignment time fails with `ACCOUNT_AMBIGUOUS`. Current account responses do not expose a duplicate warning, and assignments are not continuously revalidated.
 5. Enabling billing does not auto-create an account or assignment per existing tenant.
 6. No assignment, or an assignment that is not `CONNECTED` (including `PENDING`), fails gated publish/launch with `BILLING_ACCOUNT_UNAVAILABLE`, not `BILLING_COVERAGE_GAP`.
 7. The private event publisher stamps each usage event for that tenant with the tenant's `external_billing_id` token and billing state; metering includes `external_billing_account_id` only while the state is `CONNECTED` (§4.2). Where the provider supports a native correlation field (`externalId` in M360), the token is matched against that field; it is not the provider's native `account_id`.
@@ -159,10 +159,10 @@ This record is created only when a provider is configured and an account is disc
 | `provider_key` | Identifies the configured billing adapter, such as M360. Provider configuration stays server-side. |
 | `provider_account_reference` | Provider-native account ID used for backend calls; it is not returned to ordinary clients. |
 | `display_name` | Provider-supplied account label shown in authorized OSAC account views. |
-| `base_currency` | ISO-4217 currency code used to interpret prices. Provider-supplied: from the account where the provider exposes it, otherwise from the provider's rate-card data (§2.3). |
+| `base_currency` | Provider-supplied ISO-4217 currency, if present. M360 does not supply it; this field remains empty until the OSAC-6890 fallback is implemented. |
 | `external_billing_account_id` | API and database name for OSAC's provider-agnostic attribution id. Resolved at tenant-assignment time (§4.1): adopted from the provider's correlation field when already set there, never generated by OSAC (unset on both sides leaves the assignment `PENDING` until the provider `externalId` is set), or left unchanged with the assignment request rejected when the two sides disagree. Usage events carry it as `external_billing_account_id` only while the tenant is `CONNECTED` (§4.2). It is not the OSAC tenant id, `provider_account_reference`, or the provider's native `account_id`. |
 | `state` | Last observed normalized state: `ACTIVE`, `INACTIVE`, or `UNKNOWN`. |
-| `status_observed_at` | Time the normalized account state was last read from the provider, so its freshness is visible. |
+| `state_observation_timestamp` | Time the normalized account state was last read from the provider, so its freshness is visible. |
 
 Provider credentials are not fields in this table; they remain in the configured Secret mechanism. Account metadata is refreshed from the provider. There is no database unique index on `external_billing_account_id`: the provider does not enforce uniqueness and `billing_account` mirrors provider data. Assignment-time validation queries local rows for duplicate values and requires exactly one provider account to carry the value (§4.1). Rate-card values, estimates, and rated transactions are not persisted as OSAC-owned prices.
 
@@ -207,28 +207,27 @@ The tenant object carries a private spec field, `external_billing_id`, that hold
 
 ### API schema boundary
 
-Fulfillment-service protos define the API contract; REST is generated through CleanAPI. §4.3 and [openapi.yaml](openapi.yaml) give the billing methods' request and response JSON. Tenant assignments follow OSAC `Metadata`/`Spec`/`Status` conventions and reconcile provider state; account, catalog, and rate-card read models may be flat. Proto and JSON field names use `snake_case`; enums use a type-prefixed `*_UNSPECIFIED = 0` value. Use `buf.validate` for required identifiers, currencies, and time ranges. In the API, the account attribution field is `external_billing_account_id`; the assignment tenant is `metadata.tenant` (`tenant_id` in the data model), not `spec.tenant`. The methods listed in §4.3 are the intended CleanAPI surface; reconciliation signals and provider-native account ids remain private. There is no billing audit schema in this contract.
+Fulfillment-service protos define the API contract; REST is generated through CleanAPI. §4.3 and [openapi.yaml](openapi.yaml) describe the implemented private admin methods under `/api/private/v1`. Tenant assignments and billing accounts use OSAC `Metadata`/`Spec`/`Status` objects; catalog inputs and rate-card rows are flat read models. Proto and JSON field names use `snake_case`; enums use a type-prefixed `*_UNSPECIFIED = 0` value. Validation is method-specific: provider currency filters are optional and passed through, while M360 account `base_currency` may be empty. In the API, the assignment tenant is `metadata.tenant`; its account reference is `spec.billing_account`. Provider-native account references are present only on the private API. The current private API has no `PriceEstimates` RPC or catalog-item `pricing` field; those remain proposed behavior below, not current wire contracts. There is no billing audit schema in this contract.
 
 During assignment creation or reassignment, the billing provider adapter first resolves `external_billing_account_id` for the selected account as described in §4.1 (stay `PENDING` when absent on both sides, adopt the single present value, or fail on conflict). Fulfillment checks local rows for duplicate values and proceeds only if exactly one provider account carries the resolved value, when the provider exposes one. Do not mark the assignment `CONNECTED` unless both uniqueness checks succeed. Resolution and both uniqueness checks run during assignment only; OSAC does not continuously recheck the provider-side value afterward. The Cloud Provider Admin is responsible for revalidating uniqueness and the provider-side value before changing the assignment. Only Cloud Provider Admins may create or replace assignments; `metadata.tenant` identifies the tenant in the API (`tenant_id` in the data model) and is not an authorization credential. Reassignment closes the old effective interval and creates the new one at the operation's effective time. Immediate revocation of normal tenant access on tenant deletion is not implemented in this increment and remains open under OSAC-8145. Assignment history has no tenant foreign key and survives tenant deletion. Suspension does not change the account association or provider account state. The private event publisher stamps usage events from the tenant's `external_billing_id` token and billing state (§4.2); metering makes no fulfillment call. A later reassignment does not rewrite values on events already emitted. The account association comes from assignment-time matching, not from re-resolving the event's `tenant_id`.
 
 ## 4.3 API Changes
 
-Fulfillment-service protos define the API contract. CleanAPI generates REST endpoints from the proto annotations; clients use the fulfillment API rather than provider routes. These proposed services use standard methods and provider-neutral responses. Tenant assignments are OSAC objects with desired and observed state; provider, catalog, and rate-card reads are flat read models. Assignment reconciliation has a private `Signal` method. `BillingAccounts`, `BillingProviderStatuses`, and `TenantBillingAssignments` are private-only in this increment and limited to Cloud Provider Admins; no public billing methods are exposed. Provider-native identifiers and credentials remain private.
+Fulfillment-service protos define the API contract. CleanAPI generates the private REST routes from proto annotations; the admin API is under `/api/private/v1`, not the public `/api/fulfillment/v1` route. Implemented services return provider-neutral data. Billing accounts and tenant assignments are OSAC objects; catalog inputs and rate-card rows are flat read models. Assignment reconciliation also has a private controller-only `Signal` RPC. Billing methods are authorized for Cloud Provider Admins and OSAC admin/controller service accounts; tenant roles do not get billing-admin access. No public billing methods are exposed.
 
-The JSON contract for every method below is in [openapi.yaml](openapi.yaml). Examples use protobuf enum names. `Get`, `Create`, and `Update` return the object itself. `List` returns `size`, `total`, and `items`. Paths are under `/api/fulfillment/v1`. CLI list completeness beyond the first 100 entries is an open item tracked by OSAC-8148.
+The JSON contract for implemented methods is in [openapi.yaml](openapi.yaml). Examples use protobuf enum names. `Get`, `Create`, and `Update` return the object itself. List RPCs carry `size`, `total`, and `items`; REST protobuf JSON omits default-valued fields, so clients treat missing zero counts as 0 and missing repeated fields as empty. `BillingAccounts` and assignment lists treat `limit=0` as the default page size; catalog-input and rate-card lists treat it as count-only. CLI list completeness beyond the first 100 entries is an open item tracked by OSAC-8148.
 
-**This increment:** `BillingProviderStatuses.Get`, `BillingAccounts.List`, `TenantBillingAssignments.List` / `Get` / `Create` / `Update`, `CatalogPricingInputs.List`, `ProviderRateCardItems.List`, existing VMaaS/CaaS catalog `List`/`Get` pricing, and coverage gates. `PriceEstimates.Create` is the private backend evaluation API for a selected configuration; catalog cards use catalog `List`/`Get`.
+**Implemented private admin API:** `BillingProviderStatuses.Get`, `BillingAccounts.List`, `TenantBillingAssignments.List` / `Get` / `Create` / `Update`, `CatalogPricingInputs.List`, and `ProviderRateCardItems.List`. Read-time pricing on catalog `List`/`Get` and `PriceEstimates.Create` remain proposed design behavior; neither the current private protos nor server registrations expose them.
 
 
 | Service and method | Caller | Contract |
 |---|---|---|
 | `BillingProviderStatuses.Get` | Cloud Provider Admin | Report `NOT_CONFIGURED` or normalized **account-API** health and supported capabilities. Available when billing is disabled. This is the UI skip signal for “billing off.” It is not usage-pipeline health. `usage_delivery_state` stays `UNKNOWN` in this design. Delivery health is observed through metering lag/DLQ Prometheus metrics, not this API. |
-| `BillingAccounts.List` | Cloud Provider Admin | List discovered accounts with opaque OSAC IDs, display name, normalized state, base currency, and `external_billing_account_id`. Do not expose provider-native account references. An empty list means no discovered accounts; it does **not** mean billing is disabled. |
+| `BillingAccounts.List` | Cloud Provider Admin | List discovered account objects with opaque OSAC IDs, `metadata`, empty `spec`, and provider observations under `status` (including optional `external_billing_account_id`). M360 supplies no `base_currency`; do not infer one. The private response also includes provider-native references. An empty list means no discovered accounts; it does **not** mean billing is disabled. |
 | `TenantBillingAssignments.List`, `Get`, `Create`, `Update` | Cloud Provider Admin | Read or change a tenant's time-versioned account assignment. Enforce the current 1:1 rule. On `Create` or `Update`, resolve `external_billing_account_id` (adopt, leave `PENDING` when unset on both sides, or fail on conflict) and validate a unique provider-side match, as described in §4.1 and §4.2. |
 | `CatalogPricingInputs.List` | Cloud Provider Admin | List **metered** billable dimensions and all default or selectable values in draft and published catalog items, with the items that use or offer each value. Available when billing is disabled. Non-metered components are deferred. |
-| `ProviderRateCardItems.List` | Cloud Provider Admin | Return provider rules as currency-specific, provider-neutral rows for the Rates UI. Preserve match conditions and the provider-advertised rate unit; the provider-administration documentation directs per-second configuration and OSAC performs no unit check (§2.3); do not return raw provider payloads. With a tenant context, return the rate the provider resolves for that account's service; OSAC does not apply a separate override tier. |
-| `PriceEstimates.Create` | Private backend API for an authorized tenant estimate or Cloud Provider Admin preview | Return a prospective recurring estimate in the account currency, derived from the per-second provider rate. Not a provider charge. Preserve the provider amount; label the hourly (× 3600) and 730-hour monthly projections as OSAC-derived. A configured provider is required. |
-| Existing VMaaS and CaaS catalog `List` / `Get` methods | Callers already authorized to view the catalog item | Add optional pricing for the item's default configuration when a provider is configured. That is one price for the locked or default billable values, not a price for every editable choice. Use the existing catalog methods; do not create a parallel catalog API. |
+| `ProviderRateCardItems.List` | Cloud Provider Admin | Return supported provider rate rows across provider services/currencies, with optional exact `service` and `currency_code` filters. `service` is the provider's service name, not an OSAC-mapped enum; clients derive available currencies from returned rows. `dimension` identifies the priced attribute, separately from `resource_conditions`. The API returns global rates; `tenant_id`, when set, validates the tenant's connected active account but does not select an account-specific rate. |
+| Catalog `List` / `Get` pricing and `PriceEstimates.Create` | — | Not present in the current private proto/server surface. Their behavior below remains proposed design, not a current API contract. |
 
 The private API also defines `BillingAccounts.Get`, `Create`, `Update`, and `Delete`, and `TenantBillingAssignments.Delete`, so generic CLI commands work. These methods are not part of the method surface in this design; they return `Unimplemented`.
 
@@ -238,13 +237,12 @@ The request and response schemas, field descriptions, enum meanings, and shared 
 
 #### `BillingProviderStatuses.Get`
 
-`GET /api/fulfillment/v1/billing/provider_status`. No request body. The response is the status object.
+`GET /api/private/v1/billing/provider_status`. No request body. The response is the status object.
 
 ```json
 {
   "state": "BILLING_PROVIDER_STATE_AVAILABLE",
   "provider_key": "m360",
-  "message": "",
   "supported_capabilities": [
     "BILLING_PROVIDER_CAPABILITY_PRICING"
   ],
@@ -255,7 +253,7 @@ The request and response schemas, field descriptions, enum meanings, and shared 
 
 #### `BillingAccounts.List`
 
-`GET /api/fulfillment/v1/billing/accounts`, with the shared list query parameters. The response does not include the provider-native account id.
+`GET /api/private/v1/billing/accounts`, with the shared list query parameters. Each account uses the `id` / `metadata` / `spec` / `status` object shape; the private status contains `provider_account_reference` and, when present, `provider_external_id`.
 
 ```json
 {
@@ -264,12 +262,17 @@ The request and response schemas, field descriptions, enum meanings, and shared 
   "items": [
     {
       "id": "ba-1",
-      "provider_key": "m360",
-      "display_name": "Acme production",
-      "base_currency": "USD",
-      "state": "BILLING_ACCOUNT_STATE_ACTIVE",
-      "status_observed_at": "2026-10-21T09:00:00Z",
-      "external_billing_account_id": "acct-corr-1001"
+      "metadata": { "name": "ba-f60ea224274098f8ceebc594e67305aa6358cea6fff07b077e097719dfe0", "tenant": "system" },
+      "spec": {},
+      "status": {
+        "provider_key": "m360",
+        "display_name": "Acme production",
+        "state": "BILLING_ACCOUNT_STATE_ACTIVE",
+        "state_observation_timestamp": "2026-10-21T09:00:00Z",
+        "external_billing_account_id": "acct-corr-1001",
+        "provider_account_reference": "native-account-1",
+        "provider_external_id": "acct-corr-1001"
+      }
     }
   ]
 }
@@ -279,20 +282,20 @@ An empty `items` list means no accounts were discovered. It does not mean billin
 
 #### `TenantBillingAssignments`
 
-`List` is `GET /api/fulfillment/v1/billing/tenant_billing_assignments` with the shared list query parameters. `Get` is `GET /api/fulfillment/v1/billing/tenant_billing_assignments/{id}`. `Create` is `POST` to the collection. `Update` is `PATCH /api/fulfillment/v1/billing/tenant_billing_assignments/{id}`.
+`List` is `GET /api/private/v1/billing/tenant_billing_assignments` with the shared list query parameters. `Get` is `GET /api/private/v1/billing/tenant_billing_assignments/{id}`. `Create` is `POST` to the collection. `Update` is `PATCH /api/private/v1/billing/tenant_billing_assignments/{id}`.
 
-Create and update send the assignment object. The caller sets `metadata.name`, `metadata.tenant`, and `spec`; `spec.tenant` is not used. The server sets `id` and `status`. Update closes the previous interval and returns the new one.
+Create requires `metadata.name`, `metadata.tenant`, and `spec.billing_account` (a reference with `id`, `name`, or both); there is no `spec.tenant` or scalar `billing_account_id`. Update identifies the assignment by path `id` and accepts an optional `update_mask` query field; the supported masks are `spec.billing_account`, `spec.billing_account.id`, or `spec.billing_account.name`. An empty mask is a no-op, and Update does not require the caller to resend metadata. The server sets `id` and `status`; replacing the account closes the previous interval and returns the new one.
 
 ```json
 {
   "id": "asg-1",
   "metadata": { "name": "tenant-a-account", "tenant": "tenant-a" },
   "spec": {
-    "billing_account_id": "ba-1"
+    "billing_account": { "id": "ba-1", "name": "ba-f60ea224274098f8ceebc594e67305aa6358cea6fff07b077e097719dfe0" }
   },
   "status": {
     "connection_state": "TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED",
-    "effective_from": "2026-10-21T09:00:00Z"
+    "effective_from_timestamp": "2026-10-21T09:00:00Z"
   }
 }
 ```
@@ -301,7 +304,7 @@ If `external_billing_account_id` is already set to different values on the OSAC 
 
 #### `CatalogPricingInputs.List`
 
-`GET /api/fulfillment/v1/billing/catalog_pricing_inputs`, with the shared list query parameters. This is an OSAC inventory of metered catalog values, not a price and not a second catalog. It is available when billing is off. Non-metered add-ons, licenses, and setup fees are not in this list.
+`GET /api/private/v1/billing/catalog_pricing_inputs`, with the shared list query parameters. This is an OSAC inventory of metered catalog values, not a price and not a second catalog. It is available when billing is off. Non-metered add-ons, licenses, and setup fees are not in this list.
 
 ```json
 {
@@ -312,7 +315,7 @@ If `external_billing_account_id` is already set to different values on the OSAC 
       "service": "compute_instance",
       "dimension": "instance_type",
       "value": "small",
-      "accepts_any_value": false,
+      "accepts_any_value": true,
       "catalog_items": [
         { "id": "item-1", "name": "vm-fedora-small", "title": "Small Fedora VM", "published": true }
       ]
@@ -323,13 +326,15 @@ If `external_billing_account_id` is already set to different values on the OSAC 
 
 #### `ProviderRateCardItems.List`
 
-`GET /api/fulfillment/v1/billing/provider_rate_card_items`.
+`GET /api/private/v1/billing/provider_rate_card_items`.
 
-This response is the Cloud Provider Admin Rates UI payload. It is not a catalog-card price. The UI does not match these rules or sum them. Catalog list and detail, and the provision wizard, get evaluated prices from catalog `List`/`Get`, or from `PriceEstimates` when the user changes the configuration.
+This response is the Cloud Provider Admin Rates UI payload. It is not a catalog-card price. The UI displays the returned rules; it does not match or sum them. Catalog `List`/`Get` pricing and `PriceEstimates` remain proposed features and are not current private API methods.
 
-`service` values across the billing API are OSAC service names — `compute_instance` or `cluster` in this increment — not metering `resource_type` values; the CaaS metering `resource_type` `cluster_order` belongs to the `cluster` service.
+`service` is the exact provider service name, including services OSAC does not map. OSAC has catalog inventory only for `compute_instance` and `cluster`; rows for other provider services remain in the response with empty `catalog_item_matches` (the UI can show “Not in catalog”). The CaaS metering `resource_type` `cluster_order` is not the provider service name.
 
 VMaaS is billed on `instance_type`. Image and boot disk appear in `resource_conditions` only when the provider rule matches on them. `catalog_item_matches` may list `vm-fedora-small` without repeating the instance type in another field.
+
+`dimension` is the provider attribute being priced; `resource_conditions` are separate rule restrictions. For example, the priced dimension can be `ComputeRate` while a condition is `InstanceType = large-gpu`. Catalog matches are determined by the conditions and can be empty. The returned `unit` is `second` by OSAC convention, not a unit read from M360.
 
 ```json
 {
@@ -339,25 +344,29 @@ VMaaS is billed on `instance_type`. Image and boot disk appear in `resource_cond
     {
       "service": "compute_instance",
       "currency_code": "USD",
+      "dimension": "ComputeRate",
       "resource_conditions": [
         {
-          "dimension": "instance_type",
+          "dimension": "InstanceType",
           "operator": "BILLING_RATE_MATCH_OPERATOR_EQUALS",
-          "value": "small"
+          "value": "large-gpu"
         }
       ],
-      "rate": { "amount": "0.00125", "unit": "second" },
-      "catalog_item_matches": ["vm-fedora-small"]
+      "rate": { "amount": "0.00125", "unit": "second" }
     }
   ]
 }
 ```
 
-The provider adapter translates each provider rate card into these rows. It does not evaluate arbitrary provider formula text. An unsupported rule shape returns an unavailable result, not a guessed price.
+The adapter lists every provider service and current rate-card currency. M360 services are read through paged `GET /services`; current cards across currencies use `GET /services/{id}/rate-cards`. When both `service` and `currency_code` are set, M360 uses `GET /services/{id}/rate-cards/{currency}`; otherwise the all-currency route is used and currencies are filtered from its rows. There is no currency-list RPC: clients derive distinct currencies from returned `currency_code` values. The provider's service name is preserved as `service`; no OSAC service mapping is applied.
 
-#### `PriceEstimates.Create`
+This example has no catalog matches; REST protobuf JSON omits the empty `catalog_item_matches` field, and the Rates UI displays “Not in catalog.”
 
-`POST /api/fulfillment/v1/billing/price_estimates`. The request fields are `configuration` and, for an admin preview, `tenant_id`; see [openapi.yaml](openapi.yaml). The configuration carries exactly one selected resource spec — `compute_instance` or `cluster` in this increment; `bare_metal_instance` is reserved for OSAC-3795 and rejected as unsupported. The response is a prospective recurring estimate in the account currency. It is not a provider charge. The call fails with `FAILED_PRECONDITION` when any component is missing or stale, so a successful body uses `PRICE_ESTIMATE_STATUS_CURRENT` only.
+Only supported rows are returned. Unsupported price methods/shapes, unparseable rates, unknown priceable-attribute IDs, and empty EQUALS values are omitted and counted by reason; they do not become returned unavailable rows. Provider request failures still fail the List call.
+
+#### Proposed `PriceEstimates.Create` (not implemented in the current private API)
+
+The proposed request carries `configuration` and, for an admin preview, `tenant_id`. The configuration carries exactly one selected resource spec — `compute_instance` or `cluster` in this increment; `bare_metal_instance` is reserved for OSAC-3795 and rejected as unsupported. The response is a prospective recurring estimate in the account currency. It is not a provider charge. The proposed call fails with `FAILED_PRECONDITION` when any component is missing or stale, so a successful body uses `PRICE_ESTIMATE_STATUS_CURRENT` only. This is not a current RPC or REST route.
 
 ```json
 {
@@ -378,9 +387,9 @@ The provider adapter translates each provider rate card into these rows. It does
 }
 ```
 
-#### Catalog `List` and `Get` pricing
+#### Proposed catalog `List` and `Get` pricing (not implemented in the current private API)
 
-Existing VMaaS and CaaS catalog `List` and `Get` responses gain an output-only `pricing` object (`CatalogItemPricing` in [openapi.yaml](openapi.yaml)) when billing is configured; today's `ComputeInstanceCatalogItem` / cluster catalog item protos have no such field, so this is a net-new addition to those response messages, not a change to an existing one. The object is omitted when billing is off. It prices the item's default configuration: locked field values, otherwise the editable `default_value`. Each `components[]` row carries the provider's decimal amount and its advertised rate unit (`second` under the documented per-second configuration, §2.3); catalog `List`/`Get` does not itself add an hourly/monthly rollup — a client wanting that display derives it from `amount` and `unit`, the same way `PriceEstimates.Create` derives its own `hourly_amount`/`monthly_amount` for a selected configuration. It is not a price for every editable choice; a selected configuration uses `PriceEstimates`.
+This proposed extension adds an output-only `pricing` object to VMaaS and CaaS catalog `List` and `Get` responses when billing is configured. Current catalog item protos do not contain that field, and this proposed shape is not in [openapi.yaml](openapi.yaml). It prices the item's default configuration: locked field values, otherwise the editable `default_value`. Each `components[]` row carries the provider amount and the OSAC-conventional `second` unit (§2.3); catalog `List`/`Get` does not add an hourly/monthly rollup. It is not a price for every editable choice; a selected configuration uses the proposed `PriceEstimates` API.
 
 The example is that object on one catalog item. `status` is stale, so the amount is only for browsing and `as_of` is omitted.
 
@@ -413,7 +422,7 @@ Provider pricing capabilities are reported explicitly. Do not imply that unsuppo
 
 When billing is disabled, make no provider calls. Account, status, and pricing reads use provider timeouts and retries; an open **pricing** circuit returns promptly for catalog browse. For catalog lists, use bounded parallel price lookups and a list-level timeout. Each lookup inherits the remaining time. If the timeout expires, return the catalog items: unfinished current prices are `UNAVAILABLE` without an amount, or use a retained amount only with `STALE` status. A billing-gated single-item publish or launch has its own timeout and requires a fresh provider check. Launch wrappers treat classified provider unavailability as allow; they do not treat `STALE` cache as coverage.
 
-Cache successful catalog prices in memory for this version. The retention period is configuration. A later version can move the same key to Redis or another storage-backed cache. The cache key includes provider, billing account, catalog item id, a hash of the default configuration, and currency. A global item priced for one tenant must not be served to another. If refresh fails after the cache expires, show the retained amount as `STALE`; it remains useful for browsing but cannot pass a billing gate.
+The catalog-pricing cache described here is proposed and is not in the current private API. Cache successful catalog prices in memory for this version. The retention period is configuration. A later version can move the same key to Redis or another storage-backed cache. The cache key includes provider, billing account, catalog item id, a hash of the default configuration, and currency. A global item priced for one tenant must not be served to another. If refresh fails after the cache expires, show the retained amount as `STALE`; it remains useful for browsing but cannot pass a billing gate.
 
 Keep the agreed provider retry policy (up to three retries) and **separate** OPEN-state circuit breakers for (1) pricing/coverage and (2) usage submission. Suggested initial pricing-breaker thresholds remain advisory: five failed pricing requests within 30 seconds, open for 30 seconds, then allow one probe. Tune concurrency and provider rate limits during implementation.
 
@@ -423,11 +432,11 @@ Provider usage submission remains on the existing Kafka path. The usage event ga
 
 Provider calls stay server-side. Store credentials in the existing Secret mechanism; never return credentials, provider-native account references, or rate-card identifiers to tenant-facing clients. Redact provider response bodies, bearer tokens, and native account IDs from logs, metrics, traces, and API errors unconditionally. Use stable reason codes and request IDs for diagnostics. Those request IDs are not the billing `external_billing_account_id`. The shared client must never log raw bodies.
 
-Billing methods are reachable by platform admins through the existing admin rule; this increment has no per-method OPA allow-list for billing methods. Application code also filters every read and write to the caller's authorized tenant and project set. Check catalog visibility before resolving a price. Validate identifiers, currencies, dates, and configuration values at the API boundary. Preserve provider amounts as decimal values and do not execute arbitrary provider formula text.
+Billing methods are private. Human callers require the Cloud Provider Admin binding; OSAC admin and controller service accounts are also authorized. Tenant roles and the ordinary `admins` group are not sufficient. Assignment reads and writes remain bounded by the caller's trusted tenant scope, and tenant-context rate-card requests validate that scope before provider calls. Validate identifiers and selected values at the owning API boundary; provider currency filters are optional and are not ISO-validated. Preserve provider amounts as decimal values and do not execute arbitrary provider formula text.
 
 ## 4.6 Failure Handling and Recovery
 
-Coverage and outage policy:
+The following coverage and outage policy is the design for publish/launch gates and proposed catalog pricing; the current private admin API exposes no estimate or catalog-price operation.
 
 | Situation | Resource create / billable update | Tenant-owned catalog publish (`metadata.tenant` is a customer tenant) | Catalog item in reserved `shared` or `system` tenant |
 |---|---|---|---|
@@ -459,14 +468,14 @@ Do not check the configured service rate card in order to publish a shared or sy
 | `BillingProviderStatuses.Get` | Cloud Provider Admin | Deployment-wide status only. |
 | `BillingAccounts.List`; `TenantBillingAssignments.List`, `Get`, `Create`, `Update` | Cloud Provider Admin | Provider-global account list; assignments limited to tenants the admin may manage. |
 | `CatalogPricingInputs.List`; `ProviderRateCardItems.List` | Cloud Provider Admin | Deployment catalog/provider data. |
-| `PriceEstimates.Create` | Fulfillment for an authorized tenant context; Cloud Provider Admin preview | Private backend operation. Tenant-context estimates require an authorized target tenant. |
-| Catalog `List` / `Get` | Tenant Admin; Tenant User; Cloud Provider Admin preview | Tenant callers see only visible catalog items and pricing for their own accounts. Admin previews require an authorized target tenant. |
+| Proposed `PriceEstimates.Create` | — | Not a current private API method; if implemented, tenant-context estimates require an authorized target tenant. |
+| Proposed catalog `List` / `Get` pricing | Tenant Admin; Tenant User; Cloud Provider Admin preview | Not present in current catalog protos. If implemented, tenant callers see only visible catalog items and pricing for their own accounts. |
 
-Cloud Infrastructure Admin installs provider credentials through installer configuration; this is not a separate billing persona or API. Provider switch is unsupported this milestone. Billing methods use the existing platform-admin OPA rule rather than per-method allow-lists, and application code enforces the tenant/project filters even when OPA permits the role.
+Cloud Infrastructure Admin installs provider credentials through installer configuration; this is not a separate billing persona or API. Provider switch is unsupported this milestone. Human billing API callers need the Cloud Provider Admin binding; OSAC admin/controller service accounts are also authorized. Application code enforces the trusted tenant scope for assignments and tenant-context rate-card requests.
 
 `billing_account` is provider-global and has no tenant-isolation annotation. Tenant assignments are keyed by `tenant_id` in the data model and `metadata.tenant` in the API; tenant and owner-reference annotations apply only to tenant-owned assignment objects. Enforce at most one active account per tenant and one active tenant per account for this version. Historical assignments are visible only to Cloud Provider Admins. Immediate revocation of normal tenant access on tenant deletion is not implemented in this increment and remains open under OSAC-8145; assignment history survives deletion. Suspension does not deactivate the provider account.
 
-Tenant callers have no `TenantBillingAssignments.List` or `Get` path. They see only prospective estimates and catalog pricing for their own accounts.
+Tenant callers have no `TenantBillingAssignments.List` or `Get` path. The current private API exposes neither prospective estimates nor catalog-item pricing.
 
 `shared` and `system` are OSAC reserved tenants for platform catalog (visible to everyone, or internal-only). They are not billing accounts and have no `external_billing_account_id`.
 
@@ -476,11 +485,11 @@ OSAC-facing services use opaque IDs, normalized state, currency and rate units, 
 
 Fulfillment and metering may share one M360 HTTP helper module and the same Secret reference, URL, and version. They remain separate processes with **separate circuit breakers**, so a pricing failure cannot open the breaker on usage submission. Fulfillment must not import the metering adapters package. Fulfillment owns billing APIs, authorization, assignments, and provider response mapping. Metering owns Kafka, usage-event translation, retries, and submission. The shared client must not log raw bodies (the current metering adapter putting response bytes into errors is a required fix when that helper is shared).
 
-The time-versioned assignment model records history under a 1:1 active constraint. 1:N account sharing is out of this design. When a provider exposes a native correlation field, assignment-time resolution (adopt or fail on conflict; §4.1) establishes `external_billing_account_id`, and assignment validation matches it against that field; the Cloud Provider Admin preserves uniqueness and the provider-side value between assignment changes. OSAC clients do not see the provider's native field name. No provider change should expose native account or rate-card formats to OSAC clients.
+The time-versioned assignment model records history under a 1:1 active constraint. 1:N account sharing is out of this design. When a provider exposes a native correlation field, assignment-time resolution (adopt or fail on conflict; §4.1) establishes `external_billing_account_id`, and assignment validation matches it against that field; the Cloud Provider Admin preserves uniqueness and the provider-side value between assignment changes. Public/tenant clients do not see native provider fields; the private account admin API includes `provider_account_reference` and `provider_external_id`, while rate-card rows omit provider IDs and raw payloads.
 
 # 5. Interface Changes
 
-New private billing methods are defined in fulfillment-service protos; no public billing methods are exposed. Catalog pricing extends the existing VMaaS and CaaS catalog `List` and `Get` responses. The design calls for account-assignment persistence, optional provider configuration, the private tenant `external_billing_id` field and billing state that the private event publisher uses to stamp `external_billing_account_id` on usage events, and no fulfillment read for metering; implementation remains open under OSAC-6888. It does not persist provider-owned financial data. The API and method summary is in §4.3, and the JSON contract is in [openapi.yaml](openapi.yaml).
+Private billing methods are defined in fulfillment-service protos; no public billing methods are exposed. This design proposes catalog pricing on VMaaS and CaaS `List`/`Get`, but current catalog protos have no pricing field; selected-configuration estimates are also not a current RPC (A22). The design calls for account-assignment persistence, optional provider configuration, the private tenant `external_billing_id` field and billing state that the private event publisher uses to stamp `external_billing_account_id` on usage events, and no fulfillment read for metering; implementation remains open under OSAC-6888. It does not persist provider-owned financial data. The current API and method summary is in §4.3, and [openapi.yaml](openapi.yaml) documents only implemented private methods.
 
 | Interface change | User-story basis |
 |---|---|
@@ -523,7 +532,7 @@ Expose normalized provider status and the last successful **account-API** health
 
 # 8. Impact and Compatibility
 
-The change adds private fulfillment billing methods, account-assignment persistence, provider configuration using the existing platform-admin OPA rule, and optional pricing on existing VMaaS and CaaS catalog methods. BMaaS pricing and gates are out of this design (OSAC-3795). Deployments without a provider keep existing catalog and fulfillment behavior; no billing credentials or provider calls are needed. OSAC does not persist provider-owned financial data.
+The design adds private fulfillment billing methods, account-assignment persistence, and provider configuration. The current implemented private methods are listed in §4.3; catalog-item pricing and selected-configuration estimates remain proposed and are not current API fields or RPCs. Human billing API access uses the Cloud Provider Admin binding, with OSAC admin/controller service-account access. BMaaS pricing and gates are out of this design (OSAC-3795). Deployments without a provider keep existing catalog and fulfillment behavior; no billing credentials or provider calls are needed. OSAC does not persist provider-owned financial data.
 
 The usage event gains `external_billing_account_id`, included only while the token is non-empty and the tenant is `CONNECTED`, or billing is off with a manual token (§4.2). During assignment, fulfillment matches it against the provider account's `externalId`, when available, and verifies uniqueness. The Cloud Provider Admin must revalidate uniqueness before changing an assignment or provider-side `externalId`; OSAC does not monitor uniqueness continuously. Events already produced keep the `external_billing_account_id` they carried. Existing assignments preserve OSAC history, and pre-activation usage is not billed retroactively. Billing audit storage and reads are out of this EP.
 
@@ -535,15 +544,15 @@ Graduation criteria will be defined when targeting a release. Expected stages: D
 
 | ID | Section | Design text (short quote or "new") | Amended position | Basis |
 |---|---|---|---|---|
-| A1 | §4.2 API schema boundary; §4.3, §4.7; §5 | "public exposure is controlled through CleanAPI" | `BillingAccounts`, `BillingProviderStatuses`, and `TenantBillingAssignments` are private-only and Cloud Provider Admin-only; no public billing methods are exposed. | Owner decision; Cloud Provider Admin only. |
-| A2 | §4.5, §4.7, §8 | "Every billing method has an explicit OPA allow-list." | Billing methods use the existing platform-admin rule; there is no per-method OPA allow-list in this increment. | Owner decision (private-only billing). |
-| A3 | §4.7 | new | Tenant `List`/`Get` assignment access is not available; the epic criterion for tenants to read their own assignment is withdrawn. Tenants see only prospective estimates and catalog pricing for their own accounts. | Design §4.7 Cloud Provider Admin rows; owner decision. |
+| A1 | §4.2 API schema boundary; §4.3, §4.7; §5 | "public exposure is controlled through CleanAPI" | All billing admin RPCs are private-only; human callers require Cloud Provider Admin, with OSAC admin/controller service-account access. No public billing methods are exposed. | Owner decision; implemented authorization. |
+| A2 | §4.5, §4.7, §8 | "Every billing method has an explicit OPA allow-list." | Billing authorization accepts the Cloud Provider Admin binding and OSAC admin/controller service accounts; the ordinary `admins` group and tenant roles do not grant access. | Implemented authorization policy and tests. |
+| A3 | §4.7 | new | Tenant `List`/`Get` assignment access is not available. The current private API also does not expose tenant estimates or catalog-item pricing; those remain proposed design features. | Design §4.7 and current private API surface. |
 | A4 | §4.1 step 2 | "copies the provider's correlation value" | Discovery copies a non-empty provider value only when the local token is empty; it never overwrites, clears, or generates a token. | OSAC-6883 acceptance criterion; owner decision. |
 | A5 | §4.1, §4.2 | new | No database unique index exists on the account attribution token. Assignment-time local duplicate checks, an exactly-one provider carrier scan, and assignment-table active constraints enforce uniqueness. | Owner decision. |
 | A6 | §4.2, §4.3 | `correlation_id`, `tenant_id` | The account token is `external_billing_account_id` in API/database; assignment tenant is `metadata.tenant` in API, not `spec.tenant`. `provider_account_reference` is used for backend calls and hidden from ordinary clients. | Owner decisions; implemented API. |
 | A7 | §4.3 | `TenantBillingAssignments.*` | Generic-CLI scaffolds are defined but return `Unimplemented` and are not part of the design method surface. | Review thread requirements; owner decision. |
 | A8 | §4.2 | "Assignment history stays time-versioned." | History has no tenant foreign key and survives tenant deletion; a database trigger blocks deleting an account referenced by an assignment. | Design §4.2 retention requirement; implementation. |
-| A9 | §4.1 | "Account metadata is refreshed from the provider." | Discovery runs only on admin `BillingAccounts.List` calls, with no background poller; each call refreshes stored observation fields. | OSAC-6883 refresh semantics; implementation. |
+| A9 | §4.1 | "Account metadata is refreshed from the provider." | Discovery runs only on admin `BillingAccounts.List` calls, with no background poller; a call refreshes only after the successful-discovery freshness window expires. | OSAC-6883 refresh semantics; implementation. |
 | A10 | §2.3, §4.2, §4.3, §4.4, §4.7, §5 | new | Open items: tenant-deletion revocation (OSAC-8145), CLI list completeness beyond 100 entries (OSAC-8148), metering read/event correlation (OSAC-6888), and M360 rate-card currency fallback (OSAC-6890). | Jira tickets. |
 | A11 | §2.1, §4.1, §4.2, §4.4, §5, §8 | "Usage events copy `correlation_id` from the assignment active when the event is produced"; "a private active-assignment read for metering" | The tenant's private spec field `external_billing_id` is the metering source. The private event publisher stamps each usage event with that token and the published billing state. Metering includes `external_billing_account_id` only when the token is non-empty and the state is `CONNECTED` or `BILLING_NOT_CONFIGURED`, and calls no fulfillment API; the private active-assignment read is removed. Assignment changes, including changes that leave the token unchanged, produce a tenant event so metering stores the new state. Events already emitted keep their value. | OSAC-6888 implementation decisions (PR #14 reopened). |
 | A12 | §4.2 | new | Private enum `TenantBillingState`: `UNSPECIFIED` (unset; also a link row with no or an unrecognized connection state), `NOT_ASSIGNED` (billing configured, no current assignment), `BILLING_NOT_CONFIGURED` (billing off, no current assignment), `PENDING`, `CONNECTED`, `FAILED` (mirroring the assignment connection states), and `ACCOUNT_INACTIVE` (current assignment `CONNECTED`, account not `ACTIVE`). A current assignment decides the state even when billing is later turned off. An inactive or unknown account clears the token; the assignment's connection state is unchanged. | OSAC-6888 implementation decisions (PR #14 reopened). |
@@ -553,6 +562,15 @@ Graduation criteria will be defined when targeting a release. Expected stages: D
 | A16 | §4.1, §4.2, §4.6 | "generated by the billing provider adapter when unset on both sides" and "generates a unique `external_billing_account_id` value" | No token is generated. When neither side has a value, the assignment stays PENDING with no token stored until the provider `externalId` is set. The token is only ever adopted from the provider. With billing off, the admin sets the tenant's `spec.external_billing_id` by hand (A13). | Owner decision, OSAC-6872 review (2026-12-08). |
 | A17 | §4.2, §4.6, §8 | new | A manual `spec.external_billing_id` must be unique. Fulfillment rejects a value already used by another tenant or by a billing account, on tenant create and update. Assignment linking is refused when another tenant already holds the account's token. While billing is off and no assignment exists, the manual token is sent on usage events (state `BILLING_NOT_CONFIGURED`). | Owner decision, OSAC-6872 review (2026-12-10). |
 | A18 | §4.2 | new | The tenant row is gone when its delete event is published, so the state is `NOT_ASSIGNED` (billing configured) or `BILLING_NOT_CONFIGURED` (billing off). Metering drops the token on `NOT_ASSIGNED`, so a reversal published after tenant deletion carries no account when billing is configured. Corrections match by tenant and resource, not by account. | OSAC-6872 review (2026-12-10). |
-| A19 | §4.1 Day-one account path (step 2); §4.2 `billing_account` | "Each call lists provider accounts and refreshes the stored account rows' observation fields." | (a) An account with no usable native account id is not stored; its problem is logged, and its provider `externalId` still counts for duplicate detection. (b) An account with a usable native account id but another unreadable provider field is stored with that field dropped and status `warning_code` `MALFORMED_PROVIDER_FIELD`. (c) A provider `externalId` shared by several accounts sets `warning_code` `DUPLICATE_PROVIDER_EXTERNAL_ID` on each stored account; the duplicate code wins when both apply. (d) `warning_code` and `warning_message` are derived, output-only observations that clear on the next clean walk and never change assignments; a duplicate native account id fails the walk as `MALFORMED`. | Owner decision, OSAC-6872 review (2026-12-11). |
-| A20 | §4.3 status; [openapi.yaml](openapi.yaml) (`TenantBillingAssignment` status) | new | The assignment status gets a machine-readable `reason` enum (`TENANT_BILLING_ASSIGNMENT_REASON_*`). It is computed on read, not stored: `MANUAL_PROVIDER_REMEDIATION` when `connection_state` is `PENDING` and the interval is current (`effective_to_timestamp` unset), otherwise `UNSPECIFIED`. `message` remains human-readable detail and still names the stable code `BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED`; stable reason codes are unchanged. Clients classify on `reason`, not on message text. | Owner decision; reviewer feedback on the billing admin UI requiring a typed reason instead of message parsing. |
-| A21 | §4.3 Catalog List and Get pricing | "If the provider supplies `fromDate` / `toDate`, expose them as an effective period, separate from `as_of`." | Catalog pricing has no effective-period fields. Each rate returned by the provider is valid for the lifetime of the pricing cache. `as_of` is unchanged and is set only when status is `CURRENT`. | Owner decision; the pricing cache already bounds rate freshness, so provider effective dates add no value to the catalog. Implemented in osac-project/osac#3134 (OSAC-6874). |
+| A19 | §4.1 Day-one account path (step 2); §4.2 `billing_account` | "Each call lists provider accounts and refreshes the stored account rows' observation fields." | Refresh semantics are updated in A9; account warning fields and duplicate-provider warnings described in the earlier amendment are not in the current private API (see A30). | Owner decision, OSAC-6872 review (2026-12-11); current implementation. |
+| A20 | §4.3 status; [openapi.yaml](openapi.yaml) (`TenantBillingAssignment` status) | new | The typed `reason` enum was proposed; the current implementation omits it (see A27). | Owner decision; reviewer feedback on the billing admin UI requiring a typed reason instead of message parsing. |
+| A21 | §4.3 proposed catalog `List` and `Get` pricing | "If the provider supplies `fromDate` / `toDate`, expose them as an effective period, separate from `as_of`." | The proposed catalog-pricing extension has no effective-period fields; if implemented, `as_of` is set only when status is `CURRENT`. The current API has no catalog pricing field (A22). | Owner decision; proposed pricing-cache freshness makes provider effective dates unnecessary. |
+| A22 | §4.3; [openapi.yaml](openapi.yaml) | `PriceEstimates.Create` and catalog `List`/`Get` pricing as current methods | The current private protos and server registrations expose neither a `PriceEstimates` RPC nor a catalog-item `pricing` field. These remain proposed behavior, not current API contracts. | Current private proto and fulfillment server surface. |
+| A23 | §4.2, §4.3; [openapi.yaml](openapi.yaml) | flat `BillingAccount`; assignment `spec.billing_account_id`, `effective_from`, and `effective_to` | Wire objects use `BillingAccount` `id`/`metadata`/`spec`/`status`; assignments use `metadata.tenant`, `spec.billing_account` reference, and `effective_from_timestamp`/`effective_to_timestamp`. | Current private account and assignment protos. |
+| A24 | §2.3, §4.3; [openapi.yaml](openapi.yaml) | OSAC service-named rate rows with conditions as the row's only dimension | `service` is the provider service name, `dimension` is the priced attribute, and `resource_conditions` are separate restrictions. `service` and `currency_code` are optional; empty selectors list all services/currencies. There is no currency-list RPC; unsupported shapes are omitted and counted. | Current private proto, rate-row normalizer and List implementation. |
+| A25 | §2.3, §4.3; [openapi.yaml](openapi.yaml) | provider-advertised rate unit is preserved | The current adapter reports `second` by convention; M360's rate-card response has no unit field. | Current M360 response mapping and rate-row normalizer. |
+| A26 | §4.1, §4.2 | each `BillingAccounts.List` refreshes observations; M360 currency fallback | Discovery refreshes only after its freshness window. M360 `base_currency` remains empty; deriving account currency from rate cards is still open under OSAC-6890 (A10). | Current billing account server and M360 account adapter. |
+| A27 | §4.3 status; [openapi.yaml](openapi.yaml) (`TenantBillingAssignment` status) | A20's typed `reason` enum | The current status has `connection_state`, `effective_from_timestamp`, `effective_to_timestamp`, and optional `message`; there is no `reason` field or `TENANT_BILLING_ASSIGNMENT_REASON_*` enum. | Current private assignment proto. |
+| A28 | §4.3; [openapi.yaml](openapi.yaml) | `/api/fulfillment/v1` paths | These billing methods are private REST routes under `/api/private/v1`; the public route mapping does not expose them. | Current private proto annotations and registered gateway routes. |
+| A29 | §4.3 `TenantBillingAssignments.Update`; [openapi.yaml](openapi.yaml) | Update sends the assignment object | REST Update accepts `update_mask` as a query field, limited to `spec.billing_account`, `.id`, or `.name`; the selected reference is replaced atomically. | Current private assignment service proto. |
+| A30 | §4.1 step 4; §4.2 `billing_account`; [openapi.yaml](openapi.yaml) (`BillingAccountStatus`) | A19 `warning_code` / `warning_message` | The current account status exposes neither field. Duplicate provider external IDs are validated during assignment and fail with `ACCOUNT_AMBIGUOUS`; no ongoing duplicate-warning field is returned. | Current private account proto and assignment validation path. |
