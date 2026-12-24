@@ -24,8 +24,6 @@
       --disk-bg: #f3ecff;
       --edge: #8a5318;
       --edge-bg: #fff3e1;
-      --sg: #943b70;
-      --sg-bg: #f8edf5;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -46,8 +44,6 @@
         --disk-bg: #36284e;
         --edge: #ffcc8b;
         --edge-bg: #3c2f24;
-        --sg: #e6afd0;
-        --sg-bg: #45293d;
       }
     }
     * { box-sizing: border-box; }
@@ -82,7 +78,6 @@
     .mgmt-ink { color: var(--mgmt); }
     .disk-ink { color: var(--disk); }
     .edge-ink { color: var(--edge); }
-    .sg-ink { color: var(--sg); }
     figure { margin: .5rem 0 0; }
     svg { display: block; width: 100%; min-width: 1060px; height: auto; }
     svg text { fill: var(--ink); font: 14px system-ui, sans-serif; }
@@ -97,7 +92,6 @@
     svg .mgmt-box { fill: var(--mgmt-bg); stroke: var(--mgmt); }
     svg .disk-box { fill: var(--disk-bg); stroke: var(--disk); }
     svg .edge-box { fill: var(--edge-bg); stroke: var(--edge); }
-    svg .sg-box { fill: var(--sg-bg); stroke: var(--sg); }
     svg .outline { stroke-width: 1.5; }
     svg .link { --link-color: var(--wire); fill: none; stroke: var(--link-color); stroke-width: 2; stroke-linejoin: round; }
     svg .underlay { stroke-dasharray: 7 4; }
@@ -106,19 +100,12 @@
     svg .link-mgmt { --link-color: var(--mgmt); }
     svg .link-edge { --link-color: var(--edge); }
     svg .link-disk { --link-color: var(--disk); }
-    svg .link-sg { --link-color: var(--sg); }
     svg .is-dim { opacity: .16; }
     svg .is-dim .is-dim { opacity: 1; }
     svg .link.is-active { stroke: var(--trace, var(--link-color)); stroke-width: 4.5; }
     svg .socket { fill: var(--card); stroke: var(--wire); stroke-width: 1.25; }
     svg .socket-label { font-size: 11px; font-weight: 700; }
     figcaption { font-size: .88rem; margin-top: .55rem; }
-    .walk { margin-top: 1rem; overflow-x: auto; }
-    .walk table { width: 100%; border-collapse: collapse; font-size: .9rem; }
-    .walk th, .walk td { border: 1px solid var(--line); padding: .45rem .6rem; text-align: left; vertical-align: top; }
-    .walk th { background: var(--fabric); }
-    .walk td:first-child { min-width: 11rem; font-weight: 650; }
-    .caveat { margin-top: .65rem; padding: .5rem .75rem; border-left: 3px solid var(--sg); background: var(--sg-bg); border-radius: 4px; }
     footer { margin-top: 1rem; font-size: .86rem; }
   </style>
 </head>
@@ -128,10 +115,8 @@
     <p class="kicker">OSAC-8107 · Connectivity &amp; Fabric · Netris example</p>
     <h1>Tenant-isolated storage on a two-leaf fabric</h1>
     <p class="subtle">One fabric gateway, two leaves, a bare-metal CaaS cluster, a separate bare-metal server,
-      a SoftGate server, and one VM on the OSAC-managed OpenShift hub. Tenant A and Tenant B reuse the
-      same workload CIDR. Storage uses storage-only 1:1 translation with no ordinary NATGateway; the
-      dedicated SoftGate storage VRF is proposed and its support is not yet confirmed. Addresses, VLANs
-      and VNIs are examples; this is a proposed topology, not a deployed validation.</p>
+      and one VM on the OSAC-managed OpenShift hub. Tenant A and Tenant B reuse the same workload CIDR.
+      Addresses, VLANs and VNIs are examples; this is a proposed topology, not a deployed validation.</p>
   </header>
 
   <section class="panel" aria-labelledby="wiring-heading">
@@ -146,14 +131,12 @@
       </div>
     </div>
     <p class="trace-caption" id="path-caption" aria-live="polite">Full fabric view. Select a service or path to
-      keep its resources and links in focus. Storage traverses the proposed storage VRF and SoftGate 1:1
-      translation, not the fabric gateway or an ordinary NATGateway.</p>
+      keep its resources and links in focus. Storage does not traverse the fabric gateway.</p>
     <div class="legend" aria-label="Link legend">
       <span><i class="a-ink"></i> Tenant A access</span>
       <span><i class="b-ink"></i> Tenant B access</span>
       <span><i class="mgmt-ink"></i> Provider management</span>
       <span><i class="disk-ink"></i> Node management + disk handoff</span>
-      <span><i class="sg-ink"></i> Proposed storage 1:1 translation / storage VRF</span>
       <span><i class="dashed"></i> Routed fabric / multi-VLAN array trunk</span>
       <span><i class="edge-ink"></i> Edge uplink</span>
     </div>
@@ -163,15 +146,12 @@
              xmlns="http://www.w3.org/2000/svg">
           <title id="fabric-title">Physical wiring of the OSAC storage fabric</title>
           <desc id="fabric-desc">One edge gateway connects to leaf-1 and leaf-2, which have a routed
-            inter-leaf link, and a separate SoftGate server connects to the managed fabric through leaf-2.
-            The OSAC OpenShift hub and CaaS worker bm-a1 connect to leaf-1. CaaS worker bm-a2, Tenant B's
-            standalone server, and the storage array's management and data ports connect to leaf-2. SoftGate
-            provides proposed storage-only 1:1 translation between each tenant VRF and a dedicated storage
-            VRF; leaf-2 carries separate tenant and storage routing contexts, and the array attaches only to
-            the storage side. The hub hosts VM A: guest storage uses the tenant network and SoftGate path,
-            while the VM's virtual disk is backed by a host-initiated connection that leaves the node's data
-            interface and remains unresolved. Tenant A and B have identical workload CIDRs but separate
-            tenant routing tables.</desc>
+            inter-leaf link. The OSAC OpenShift hub and CaaS worker bm-a1 connect to leaf-1. CaaS worker
+            bm-a2, Tenant B's standalone server, and the storage array's management and data ports connect to leaf-2.
+            The hub hosts VM A: guest storage traffic uses the tenant network, while the VM's virtual disk is
+            backed by a host-initiated connection that leaves the node's data interface. The guest's disk I/O
+            reaches QEMU locally and is not a second network hop.
+            Tenant A and B have identical workload CIDRs but separate fabric routing tables.</desc>
 
           <!-- Physical links. The data paths use the same wires in distinct routing domains. -->
           <path class="link link-edge" data-flows="context" d="M628 146 V184 H334 V222"/>
@@ -183,9 +163,8 @@
           <path class="link link-a" data-flows="caas" d="M932 340 V382 H737 V432"/>
           <path class="link link-b" data-flows="bm" d="M999 340 V397 H960 V432"/>
           <path class="link link-mgmt" data-flows="mgmt" d="M1070 340 V377 H1147 V432"/>
-          <path class="link link-sg" data-flows="bm caas guest" d="M1184 222 V146"/>
-          <path class="link link-sg" data-flows="bm caas guest disk" d="M1142 340 V361 H1283 V432"/>
-          <path class="link link-sg" data-flows="bm caas guest disk" d="M1212 340 V349 H1360 V432"/>
+          <path class="link underlay" data-flows="guest disk caas bm" d="M1142 340 V361 H1283 V432"/>
+          <path class="link underlay" data-flows="guest disk caas bm" d="M1212 340 V349 H1360 V432"/>
 
           <!-- The edge is one device. Each storage VLAN gateway is a leaf SVI, not another appliance. -->
           <g id="edge-gateway" data-flows="context">
@@ -193,14 +172,6 @@
             <text x="720" y="94" text-anchor="middle" class="title">Fabric gateway</text>
             <text x="720" y="119" text-anchor="middle" class="small">Shown for topology only · not on a storage path</text>
           </g>
-
-          <g id="storage-translator" data-flows="bm caas guest">
-            <rect x="1008" y="56" width="352" height="90" rx="12" class="sg-box outline"/>
-            <text x="1184" y="94" text-anchor="middle" class="title">SoftGate · proposed</text>
-            <text x="1184" y="114" text-anchor="middle" class="small">Storage-only 1:1 translation · separate server</text>
-            <text x="1184" y="132" text-anchor="middle" class="small">VRF B ↔ storage VRF · ports unchanged</text>
-          </g>
-          <text x="1202" y="183" class="socket-label" data-flows="bm caas guest">swp6 ↔ SoftGate</text>
 
           <g id="leaf-1" data-flows="mgmt guest disk caas">
             <rect x="194" y="222" width="360" height="118" rx="10" class="fabric-box"/>
@@ -220,7 +191,6 @@
             <text x="1028" y="297" class="mono" data-flows="guest caas">A</text>
             <text x="1049" y="297" class="mono" data-flows="bm">B</text>
             <text x="1070" y="297" class="mono" data-flows="disk">disk-A</text>
-            <text x="1128" y="297" class="mono" data-flows="bm caas guest">storage*</text>
           </g>
           <g data-flows="mgmt guest disk caas">
             <text x="720" y="260" text-anchor="middle" class="label">Routed inter-leaf link</text>
@@ -325,7 +295,7 @@
               <text x="1283" y="437" text-anchor="middle" class="socket-label">CNode 1</text>
               <rect x="1324" y="421" width="72" height="23" rx="5" class="socket"/>
               <text x="1360" y="437" text-anchor="middle" class="socket-label">CNode 2</text>
-              <text x="1095" y="750" class="small">CNode data ports · storage VRF (proposed)</text>
+              <text x="1095" y="750" class="small">CNode data trunks · no workload DHCP</text>
             </g>
             <text x="1095" y="475" class="title">Storage array</text>
             <text x="1095" y="495" class="small">One array · separate management and data ports</text>
@@ -336,72 +306,31 @@
             </g>
             <g id="a-workload-endpoint" data-flows="guest caas">
               <rect x="1095" y="566" width="305" height="47" rx="6" class="a-box"/>
-              <text x="1107" y="586" class="label">A workload data · tagged storage VLAN 301</text>
+              <text x="1107" y="586" class="label">A tenant-network data · tagged VLAN 301</text>
               <text x="1107" y="604" class="mono">VIP 192.0.2.10 · gateway 192.0.2.1</text>
             </g>
             <g id="b-workload-endpoint" data-flows="bm">
               <rect x="1095" y="621" width="305" height="47" rx="6" class="b-box"/>
-              <text x="1107" y="641" class="label">B workload data · tagged storage VLAN 302</text>
+              <text x="1107" y="641" class="label">B tenant-network data · tagged VLAN 302</text>
               <text x="1107" y="659" class="mono">VIP 192.0.2.42 · gateway 192.0.2.33</text>
             </g>
             <g id="disk-endpoint" data-flows="disk">
               <rect x="1095" y="676" width="305" height="47" rx="6" class="disk-box"/>
-              <text x="1107" y="696" class="label">A VM disk data · tagged VLAN 311 (unresolved)</text>
+              <text x="1107" y="696" class="label">A VM disk data · tagged VLAN 311 (illustrative)</text>
               <text x="1107" y="714" class="mono">VIP 192.0.2.74 · gateway 192.0.2.65</text>
             </g>
           </g>
         </svg>
       </div>
       <figcaption>The two leaves are VTEPs, with no spine in this example. The edge device is the only standalone
-        gateway; the IP gateways for the storage VLANs are logical interfaces on leaf-2 in the proposed storage
-        VRF (shown as storage*). SoftGate is a separate server connected to the managed fabric through leaf-2,
-        not to the array. A translated packet visits leaf-2 twice, once in VRF B and once in the storage VRF;
-        those are separate routing contexts. The hub box shows one representative VM worker, not the full hub
-        inventory. Both CNodes share leaf-2 for this illustration.</figcaption>
+        gateway; the IP gateways for the storage VLANs are logical interfaces on leaf-2. The hub box shows one
+        representative VM worker, not the full hub inventory. Both CNodes share leaf-2 for this illustration.</figcaption>
     </figure>
-    <div class="walk">
-      <h3>BMaaS example: bm-b1 → VIP 192.0.2.42</h3>
-      <table>
-        <thead>
-          <tr><th>Step</th><th>Packet and path</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>1 · Request enters leaf-2</td>
-            <td><code>bm-b1 10.200.8.11 → 192.0.2.42</code>, untagged on access VLAN 202. Leaf-2 uses
-              <strong>VRF B</strong>, admits only B’s assigned VIPs, and routes this VIP to SoftGate.</td>
-          </tr>
-          <tr>
-            <td>2 · Source translation</td>
-            <td>SoftGate maps <code>(VRF B, 10.200.8.11)</code> to <code>198.51.100.11</code>, preserving
-              ports. The packet returns to leaf-2 in the <strong>dedicated storage VRF (proposed)</strong> and
-              reaches the array on storage VLAN 302. The same client IP in VRF A would map to
-              <code>203.0.113.11</code> instead.</td>
-          </tr>
-          <tr>
-            <td>3 · Array reply</td>
-            <td>Array <code>192.0.2.42 → 198.51.100.11</code> routes via the storage gateway
-              <code>192.0.2.33</code> on VLAN 302; leaf-2’s storage VRF forwards it to SoftGate.</td>
-          </tr>
-          <tr>
-            <td>4 · Reverse translation</td>
-            <td>SoftGate maps destination <code>198.51.100.11</code> back to <code>10.200.8.11</code> and
-              delivers the packet into <strong>VRF B</strong>; leaf-2 sends it out VLAN 202 to
-              <code>bm-b1</code>. Reverse mapping applies only on this binding’s storage path.</td>
-          </tr>
-        </tbody>
-      </table>
-      <p class="caveat"><strong>Proposed, pending qualification.</strong> This uses no ordinary
-        <code>NATGateway</code> or <code>ExternalIP</code> path. Netris documents the translated side of its
-        standard NAT service in the System VPC; a dedicated storage VRF and storage-only SoftGate path must be
-        confirmed before implementation.</p>
-    </div>
   </section>
 
   <footer class="subtle">
     Adapted from an internal wiring sketch.
-    Storage uses proposed per-client 1:1 translation through a separate SoftGate server and a dedicated
-    storage VRF; the array needs no per-VirtualNetwork routing table for overlapping clients.
+    The major change is the worker disk path: it no longer uses a shared management-to-storage route.
     Scope: <a href="https://redhat.atlassian.net/browse/OSAC-8107">OSAC-8107</a> /
     <a href="https://github.com/osac-project/enhancement-proposals/pull/592">OSAC-8104 requirements</a>.
   </footer>
@@ -414,20 +343,20 @@
   const views = {
     all: { description: caption.textContent.replace(/\s+/g, " ").trim() },
     bm: {
-      color: "--sg",
-      description: "BMaaS: bm-b1 uses its one NIC → leaf-2 access VLAN 202 → VRF B → leaf-2 routes B’s assigned VIP to SoftGate. SoftGate 1:1 translates 10.200.8.11 → 198.51.100.11 (ports unchanged) → leaf-2 storage VRF (proposed) → storage VLAN 302 → array. Replies route via the storage gateway to SoftGate and return into VRF B. No hub, array management or ordinary NATGateway/ExternalIP path."
+      color: "--b",
+      description: "BMaaS: bm-b1 uses its one NIC → leaf-2 access VLAN 202 → VRF B → B’s VIP on VLAN 302. Replies use B’s gateway. No hub, array management, or NAT in this data path."
     },
     "caas-service": {
       paths: ["caas", "mgmt", "caas-control"],
-      description: "CaaS: the hosted control plane is on the hub and trusted provider controllers handle VMS calls. The two bare-metal workers use VRF A for PVC data or direct NFS to A’s VIP through the dedicated storage VRF and SoftGate 1:1 translation (proposed)."
+      description: "CaaS: the hosted control plane is on the hub and trusted provider controllers handle VMS calls. The two bare-metal workers use VRF A for PVC data or direct NFS to A’s VIP on VLAN 301."
     },
     "vm-service": {
       paths: ["guest", "disk", "mgmt"],
-      description: "VMaaS: VM A runs in a virt-launcher pod on hv-1. Guest storage uses eth1 and VRF A through the dedicated storage VRF and SoftGate 1:1 translation (proposed). The virtual disk host-initiated path on eth0 and disk-A remains unresolved and does not use this proposed translation. Provider controllers reach VMS separately."
+      description: "VMaaS: VM A runs in a virt-launcher pod on hv-1. Guest storage uses eth1 and VRF A to the tenant-network endpoint; the VM's virtual disk is backed by the host initiator on eth0 and disk-A, reached from QEMU locally rather than by a second network hop. Provider controllers reach VMS separately."
     },
     mgmt: {
       color: "--mgmt",
-      description: "Hub controllers → eth0 / provider VRF → leaf-1 → leaf-2 → VMS management port. Tenant networks and the storage VRF cannot use this path."
+      description: "Hub controllers → eth0 / provider VRF → leaf-1 → leaf-2 → VMS management port. Tenant networks cannot use this path."
     }
   };
   const elements = drawing.querySelectorAll("[data-flows]");
