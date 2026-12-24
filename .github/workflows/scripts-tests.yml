@@ -1,0 +1,29 @@
+name: scripts-tests
+
+on:
+  pull_request:
+    paths:
+      - '.github/scripts/**'
+      - '.github/workflows/scripts-tests.yml'
+      - '.github/workflows/review-gate.yml'
+      - '.github/workflows/refresh-review-gate.yml'
+      - '.pre-commit-config.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+      with:
+        python-version: "3.13"
+    - name: Run script tests
+      run: |
+        cd .github/scripts
+        python3 -m unittest discover -s . -p "test_*.py" -v

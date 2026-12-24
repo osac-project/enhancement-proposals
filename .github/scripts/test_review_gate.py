@@ -582,9 +582,9 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("download-artifact", refresh_workflow)
         self.assertNotIn("actions: write", WORKFLOW.read_text())
         self.assertIn("  check-human-reviews:", WORKFLOW.read_text())
-        consumer = (directory / "test-ep-review.yml").read_text()
+        consumer = (directory / "scripts-tests.yml").read_text()
         for path in (
-            ".github/scripts/test_review_gate.py", ".github/scripts/refresh_review_gate.py",
+            ".github/scripts/**",
             ".github/workflows/review-gate.yml", ".github/workflows/refresh-review-gate.yml",
         ):
             self.assertIn(path, consumer)
