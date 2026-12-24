@@ -32,8 +32,9 @@
 | CaaS assigns the ingress address and drops the ingress task calls | [OSAC-1436](https://redhat.atlassian.net/browse/OSAC-1436) |
 | FabricDomain template in the task input | [OSAC-1382](https://redhat.atlassian.net/browse/OSAC-1382) |
 | Live Netris beyond the lab suites | [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843) |
+| Port-move serialization | osac#3378 (no Jira) |
 | EVPN DHCP at create; ingress task files removed | osac#2286 (no Jira) |
-| Serialization, capacity check, attachment delete, settings, site ownership, pool delete check, SG bind test, same-CIDR E2E, hairpin, secondary-role DHCP plan, conformance run | unresolved |
+| Capacity check, attachment delete, settings, site ownership, pool delete check, SG bind test, same-CIDR E2E, hairpin, secondary-role DHCP plan, conformance run | unresolved |
 
 | ID | Scenario | Tier | Priority | Status |
 |----|----------|------|----------|--------|
@@ -54,7 +55,7 @@
 | TC-R5-02 | Physical apply rejections | Integration | high | Covered |
 | TC-R5-03 | Lease query returns the host's address | per row | critical | Covered |
 | TC-R5-04 | Full physical range fails before any write | Integration | high | Gap |
-| TC-R5-05 | One physical attachment task at a time per Fabric Manager | Envtest | high | Gap |
+| TC-R5-05 | One physical attachment task at a time per Fabric Manager | Envtest | high | Blocked |
 | TC-R5-06 | Delete returns every fabric port and releases the address | Integration | critical | Gap |
 | TC-R5-07 | Concurrent BareMetalInstances keep every port | E2E | high | Blocked |
 | TC-R6-01 | Pool creates the allocation and its common subnet | Integration | critical | Covered |
@@ -206,7 +207,7 @@ Existing: `cases_attachment.yaml`, `cases_paths.yaml`.
 #### TC-R5-05: One physical attachment task at a time per Fabric Manager
 
 **Steps:** 1. In osac-operator envtest with the in-memory AAP, create three physical NetworkAttachments, two on one Subnet and one on another, at once → 2. Complete each running job in turn.
-**Expected:** At most one physical `apply_network_attachment` job is running at any time; each next one starts only after the previous ended; all three end `Succeeded`. Proposed: `osac-operator/internal/controller/networking_attachments_test.go`.
+**Expected:** At most one physical `apply_network_attachment` job is running at any time; each next one starts only after the previous ended; all three end `Succeeded`. Existing: `osac-operator/internal/controller/networking_attachments_test.go`. Blocked by [osac#3378](https://github.com/osac-project/osac/pull/3378), which adds this test.
 
 #### TC-R5-06: Delete returns every fabric port and releases the address
 
@@ -359,8 +360,8 @@ Every message carries the step name and no response body, cookie or password. Ex
 | Status | Cases |
 |---|---|
 | Covered | 18 |
-| Gap | 15 |
-| Blocked | 5 |
+| Gap | 14 |
+| Blocked | 6 |
 
 | Priority | Cases |
 |---|---|

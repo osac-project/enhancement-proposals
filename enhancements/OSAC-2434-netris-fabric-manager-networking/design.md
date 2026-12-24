@@ -351,6 +351,10 @@ differ from the stored input.
   changes the shared provisioning V-Net, so the operator runs at most one
   physical attachment task at a time per Fabric Manager (contract §4.7), not
   just per Subnet; the Lease releases when AAP reports the job terminal.
+  The apply also depends on this to know that its own port moved: Netris
+  reports `active` for a whole V-Net, not per port, so with two applies on one
+  V-Net the first change could end the wait of the second, and its host would
+  restart while its port is still on the provisioning V-Net.
 - A host that Netris does not know yet is retryable; a port name the host
   does not have is final.
 
@@ -463,7 +467,7 @@ except:
 | EVPN V-Net DHCP | On from `create_subnet` over `physical_ipv4_cidrs`, except with `vm_services.default_route: false`; a rerun restores the plan ([Gateway and DHCP](#gateway-and-dhcp)) | Off on a Subnet with `evpn` until the first physical attachment turns it on; a rerun of `create_subnet` leaves it as it is. Changed by [osac#2286](https://github.com/osac-project/osac/pull/2286). |
 | Secondary-role Subnets | `create_subnet` reads `vm_services` and plans no DHCP when `default_route` is false ([Gateway and DHCP](#gateway-and-dhcp)) | The role does not read `vm_services`; its V-Net plan depends only on the network type and the address layout. |
 | Physical no-op capability registration | The Netris registration declares `security_group_physical_noop`, allowing NetworkClass status and conformance to represent unfiltered physical ports. | The current installer ConfigMap has only `eastWestEthernet,security_group_icmp`; add the capability before claiming capability-derived skips or `baremetal`/`cluster` conformance under the revised contract. |
-| Port-move serialization | The operator runs at most one physical attachment AAP job per Fabric Manager and starts the next after the prior job is terminal ([contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)). | Current operator does not yet serialize physical jobs; Netris rewrites the whole V-Net port list. |
+| Port-move serialization | The operator runs at most one physical attachment AAP job per Fabric Manager and starts the next after the prior job is terminal ([contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)). | Current operator does not yet serialize physical jobs; Netris rewrites the whole V-Net port list. [osac#3378](https://github.com/osac-project/osac/pull/3378) adds it. |
 | DHCP capacity check | The Fabric Manager counts every attached host without a confirmed lease as consuming a physical address; a full range fails apply before any write ([contract §4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#410-task-reference)). | Not implemented in the Netris role on osac `main`; it does not count IPAM hosts, ports, or pending leases before writing. |
 | Attachment delete | Returns every fabric port of the host and deletes the MAC's IPAM host ([Bare-metal servers](#bare-metal-servers-physical-attachments)) | Returns only `interface.name` and keeps the IPAM host, which keeps counting against the range. |
 | Settings | A missing or malformed setting is retryable ([Settings](#settings)); a PEM CA bundle comes from `NETRIS_CA_BUNDLE` | A malformed or ambiguous `NETRIS_RESOURCE_CLASS_MAP` is final; the CA comes only from a file inside the job image (`NETRIS_CA_PATH`), so a private CA needs a custom image. |
