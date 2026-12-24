@@ -43,6 +43,13 @@ deployed code is identical across flavors reuse the same evidence.
 
 The gate (QG-02) fails when a required matrix cell has no retained result
 for the deployed build and policy revision, or the result is inconclusive.
+Server-endpoint evidence comes from the scan job's JSON artifact;
+client-path evidence comes from the component jobs' Go test JSON reports,
+uploaded as workflow artifacts and tagged with the same build and
+policy-revision identifiers, so both evidence kinds are retained
+uniformly. Per-case execution routing (owning component, [DEV]/[QE]
+owner, suite, command, real-versus-faked dependencies) is assigned at
+decomposition, per the design workflow's sequencing.
 
 ## Test Case Index
 
@@ -129,8 +136,14 @@ toward the total and the priority/automation counts.
 |-----------------|----------|------------|
 | IC-3 | critical | automated |
 
-**Steps:** 1. Inject a TLS 1.2-accepting test target into the installed cluster's target list → 2. Rerun the scan job
-**Expected:** The workflow fails; the retained JSON artifact names the target and reports `TLSv1.2` accepted
+##### Steps
+
+1. Deploy a TLS 1.2-accepting test target in an isolated namespace, reachable only from the scanner Job (not exposed via any Route), and add it alone to the scan target list — its target ID has no entry in `tls-policy.yaml`
+2. Rerun the scan job
+
+##### Expected Results
+
+- The workflow fails; the retained JSON artifact names the target ID and reports `TLSv1.2` accepted
 
 #### TC-FR2-03: Excepted endpoint passes scan; evidence records the exception
 
@@ -138,8 +151,14 @@ toward the total and the priority/automation counts.
 |-----------------|----------|------------|
 | IC-3 | high | automated |
 
-**Steps:** 1. Add a test target matching an exception entry to the target list → 2. Rerun the scan job
-**Expected:** CI evaluation passes; the JSON evidence marks the target as excepted with the entry's minimum version
+##### Steps
+
+1. Reuse the TC-FR2-02 isolated target, now with a matching exception entry added to `tls-policy.yaml` (minimum `TLSv1.2`, reason, owner) — the only policy change
+2. Rerun the scan job
+
+##### Expected Results
+
+- CI evaluation passes; the JSON evidence marks the target as excepted with the entry's minimum version
 
 #### TC-FR2-04: Unreachable target fails the gate with retained diagnostics
 
@@ -351,7 +370,7 @@ All interface changes are exercised by test cases.
 | High | 17 |
 | Medium | 4 |
 | Low | 0 |
-| Automated | 26 |
+| Automated | 27 |
 | Manual | 2 |
 | Requirements with test cases | 8 / 8 |
 | Interface changes with test cases | 3 / 3 |

@@ -13,11 +13,12 @@ see-also:
 
 # TLS profile and scanner compliance
 
-OSAC enforces one TLS floor — TLS 1.3 — on every OSAC-owned server endpoint
-and outbound client via a shared Go package, installer chart settings for
-the bundled services, an enumerated exception policy, and a CI scanner
-that fails the run on any below-floor target missing from the exception
-list. See the [PRD](prd.md).
+OSAC enforces one TLS floor — TLS 1.3 — on every OSAC-owned server
+endpoint and outbound client. Three mechanisms deliver it: a shared Go
+TLS package, installer chart settings for the bundled services, and an
+enumerated exception policy. A CI scanner proves the floor holds,
+failing on any below-floor target missing from the exception list. See
+the [PRD](prd.md).
 
 ## High-Level Design
 
@@ -41,13 +42,12 @@ edge/reencrypt — cluster-profile governed; backends for Gateway API
 passthrough — OSAC's floor) and how server probes and outbound-client
 tests feed one CI evidence artifact, evaluated against `tls-policy.yaml`
 by target ID: a below-floor target without an exception entry, an
-unreachable target, or an inconclusive result fails the run. [Research:
-Existing Solutions and Tools]
+unreachable target, or an inconclusive result fails the run.
 
 ### Definitions
 
 - **Floor:** minimum TLS 1.3 for every OSAC-owned endpoint and client
-  unless excepted. [PRD: In Scope]
+  unless excepted.
 - **Exception entry:** a record in `tls-policy.yaml` naming an endpoint or
   client, its actual minimum, its reason, and its owner.
 - **TLS policy file:** `docs/security/tls-policy.yaml` — the machine-readable
@@ -61,19 +61,18 @@ Existing Solutions and Tools]
    plane, kubelet). Gateway API frontends are moving off the interim Envoy
    implementation; today's HTTPRoutes use `tls.mode: Passthrough`, so the
    backend's floor is the effective minimum there. Each hop is verified
-   against its actual TLS terminator. [Research: Standards and
-   Specifications] [Codebase: osac-installer/charts/osac-infra/templates/envoy-gateway-resources.yaml]
+   against its actual TLS terminator.
 2. Every `tls.Config` in OSAC-owned code gets its `MinVersion` from the
    shared package — no literals, no defaults (Go's default minimum is
-   TLS 1.2). [Research: Standards and Specifications]
+   TLS 1.2).
 3. A below-floor endpoint or client without a matching exception entry
    fails CI; missing or inconclusive required evidence fails the gate.
 4. Exception entries carry minimum, reason, and owner, each approved on
    its own evidence. A runtime exception is bound to one approved target
    ID (`NewExceptionTLSConfig(targetID, min)`), changes the minimum only
-   for that target, and is never a fallback after a failed connection.
-   CI drift-checks the runtime setting, policy file, and published table
-   against each other; a mismatch fails the gate.
+   for that target, and is never a fallback after a failed connection;
+   CI drift-checks the runtime setting, policy file, and published
+   table, and a mismatch fails the gate.
 
 ## API and Access Changes
 
@@ -82,16 +81,17 @@ Existing Solutions and Tools]
 | `osac-installer` Helm values (`keycloak.extraEnv`, `bundledPostgres`, OpenBao listener HCL, `kafka.config`) | added TLS-floor settings for bundled services | installer admin |
 
 No proto, REST, CRD, or CLI surface changes: fulfillment-service already
-rejects TLS 1.2; extending that posture changes no request or response
-shape.
+rejects TLS 1.2, and extending that posture changes no request or
+response shape.
 
 ## Observability
 
 No new metrics or events — the evidence artifact is the compliance signal:
 a workflow artifact on the full-install run, retained per the runner's
 artifact policy, owned by the OSAC CI owner. Each result identifies the
-deployed build, policy revision, and endpoint or client path. Failed-run
-results are kept; protocol mismatch and unreachable are distinct kinds.
+deployed build, policy revision, and endpoint or client path; failed-run
+results are kept, with protocol mismatch and unreachable as distinct
+kinds.
 
 ## Security
 
@@ -111,26 +111,26 @@ N/A: bounded, one-shot scan over a fixed target list per CI run.
 
 N/A: OSAC does not support in-place upgrades; the floor applies to fresh
 installs. In-place upgrade enforcement is deferred until upgrade support
-lands. [PRD: Out of Scope]
+lands.
 
 ## Deployment
 
 - `osac-infra` chart: TLS-floor settings for Keycloak, Postgres, OpenBao,
-  and Kafka (exact keys in [Research: Integration Constraints]); TLS scan
-  step in `e2e-vmaas-full-install.yml`.
+  and Kafka (exact keys per service are recorded in the design research).
 - Customer-managed Keycloak/OpenBao/Postgres/Kafka: the floor is a
   documented deployment-guide prerequisite — instances must offer TLS 1.3
-  (customer-hardware exceptions are out of scope). [PRD: Cloud Infrastructure
-  Admin story]
+  (customer-hardware exceptions are out of scope).
 
 ## Implementation
 
 - **New:** `proto`-style sibling Go module `pkg/tlsconfig`
-  (`github.com/osac-project/osac/pkg`) with the moved
-  `MinTLSVersion`/`NewServerTLSConfig`/`NewClientTLSConfig` plus
-  `NewExceptionTLSConfig(targetID, min)` bound to an approved entry;
-  `tls-policy.yaml`; `tls-compliance.md`; the CI TLS-scan job with
-  per-target policy evaluation and drift checks.
+  (`github.com/osac-project/osac/pkg`), added to the monorepo `go.work`
+  alongside `proto` and consumed via the workspace's sibling replace
+  entries. It holds the moved `MinTLSVersion`/`NewServerTLSConfig`/
+  `NewClientTLSConfig` plus `NewExceptionTLSConfig(targetID, min)` bound
+  to an approved entry. `tls-policy.yaml`; `tls-compliance.md`; the CI
+  TLS-scan job (OSAC CI owner) with per-target evaluation and drift
+  checks.
 - **Changed:** every component replaces hand-rolled `tls.Config` with the
   shared package — the site list is the testplan's TC-FR4-03 matrix
   (fulfillment stragglers, operator clients and servers, CSI,
@@ -160,31 +160,32 @@ lands. [PRD: Out of Scope]
 
 ### Gotchas
 
-- gosec G402 does not flag an *absent* `MinVersion` — the shared-package
-  convention is the control; G402 catches only explicit regressions.
-- The AAP client moves to the floor assuming supported AAP negotiates
-  TLS 1.3 [PRD: Assumptions]; failures enter exception review (see Open
-  questions). Strimzi forbids `ssl.*` in broker config *except* the
+- The AAP client moves to the floor on the PRD's assumption that
+  supported AAP negotiates TLS 1.3; failures enter exception review (see
+  Open questions). Strimzi forbids `ssl.*` in broker config *except* the
   TLS-version keys — documented, not obvious.
 
 ## Validation Strategy
 
-By tier (details in [testplan.md](testplan.md)): unit — shared package and
-adversarial TLS 1.2-only peers per client; integration — webhook/metrics
-floors and chart configs rendered by `helm template`; e2e/CI — the scan
-job against a full install with retained evidence.
+Unit: shared package and adversarial TLS 1.2-only peers per client.
+Integration: webhook/metrics floors, chart configs via `helm template`.
+E2E/CI: the scan job against a full install — details in
+[testplan.md](testplan.md).
 
 ## Alternatives
 
+- **Do nothing.** Rejected: a regression that silently lowers a TLS floor
+  would ship unnoticed, and the platform cannot answer basic compliance
+  questions about its endpoints and clients.
 - **testssl.sh as the scanner.** Rejected: exit codes signal run
   completion, not compliance — OSAC would own the gating logic.
 - **Per-component TLS configs, no shared package.** Rejected: ~40 sites to
-  sync and no single choke point.
-- **Relying on the OpenShift cluster TLS profile.** Rejected: the profile
-  governs only ingress, control plane, and kubelet — never OSAC workloads.
-- **Exceptions as Helm values.** Rejected: the exception list is a
-  published compliance statement consumed by CI; a repo file keeps
-  evidence and policy in one reviewable place.
+  keep in sync and no single choke point. Related shapes rejected with
+  it: relying on the OpenShift cluster TLS profile (it governs only
+  ingress, control plane, and kubelet — never OSAC workloads) and
+  expressing exceptions as Helm values (the list is a published
+  compliance statement consumed by CI, best kept in a reviewable repo
+  file).
 
 ## Tech debt management
 
@@ -200,8 +201,8 @@ None.
    router→backend TLS recorded separately (inventory: UI edge, Keycloak
    reencrypt). Passthrough/Gateway API: verify at the real entry
    hostname the component that actually terminates TLS (bundled Envoy
-   or the CIO Gateway) — never assume the router's
-   profile. Close when osac-operator confirms a CI owner and job per
+   or the CIO Gateway) — never assume the router's profile. Close when
+   osac-operator confirms a CI owner and job per
    Route/Gateway path in the flavor matrix (proposed: one OSAC CI owner
    for the shared gate; Route and Gateway maintainers confirm their
    settings); until then frontend coverage is missing, not out of scope.
@@ -222,5 +223,4 @@ None.
    client negotiating TLS 1.3 at its configured endpoint, launching a
    job, and polling it to success. A confirmed incompatibility triggers
    separate exception review; missing evidence is neither a pass nor
-   grounds for an exception. *Owner: osac-aap team.* *Impact: QG-01,
-   possible AAP exception entry.*
+   grounds for an exception. *Owner: osac-aap team.* *Impact: QG-01.*
