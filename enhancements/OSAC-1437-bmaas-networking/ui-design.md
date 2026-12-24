@@ -73,7 +73,7 @@ section, for both network choices:
 - The step description, the network choice and `AutoExternalIpField`
   (including its bare-metal helper text) stay as they are today.
 
-Pickers: READY VirtualNetworks; Subnets and SecurityGroups of the selected
+Pickers: READY VirtualNetworks for primary interfaces; Subnets and SecurityGroups of the selected
 VirtualNetwork with `status.state == READY`. The VMaaS
 `compute_instance_supported` Subnet filter and its helper text apply to the
 VM wizard only; `NetworkFields` takes the workload kind and skips them for

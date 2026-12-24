@@ -3,7 +3,7 @@ title: netris-fabric-manager
 authors:
   - dmanor@redhat.com
 creation-date: 2026-11-08
-last-updated: 2026-11-11
+last-updated: 2026-12-15
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-2434
 prd:
@@ -57,7 +57,8 @@ lists its deviations in its lab results (§4.9) and risks (§4.13). Those notes
 are scattered across the contract and the installation guide.
 
 This design collects them and states the behavior the Netris manager must
-have for every workload service: VMs with `cudn_evpn`, bare-metal servers,
+have for every workload service: VMs with `cudn_evpn` and, for their
+secondary interfaces, `openperouter_evpn`, bare-metal servers,
 CaaS clusters and Ethernet east-west domains. Most of it is
 implemented on osac `main`; [Implementation status](#implementation-status)
 lists what is not, so each gap has one place to be tracked.
@@ -100,6 +101,7 @@ flowchart LR
   ROLE -->|osac_result / osac_error| OP
   OP -->|Kubernetes tasks| K8S[cudn_evpn on the hub]
   SW <-->|EVPN: MAC-VRF 0:l2_vni, IP-VRF 0:l3_vni| HUB[Hub nodes, OVN-Kubernetes]
+  SW <-->|EVPN, secondary interfaces: IP-VRF 0:l3_vni; MAC-VRF routes passed| OPR[Hub nodes, OpenPERouter]
 ```
 
 The diagram shows that OSAC never talks to Netris outside a job, and that the
@@ -112,7 +114,8 @@ plane between the leaves and the hub nodes.
 #### Installation
 
 1. The Cloud Infrastructure Admin sets `global.networking.fabricManager:
-   netris` and, for VMs, `k8sManager: cudn_evpn`.
+   netris` and, for VMs, `k8sManager: cudn_evpn`; for the secondary
+   interfaces of VMs, also `secondaryK8sManager: openperouter_evpn`.
 2. The installer renders the immutable registration ConfigMap
    `osac-network-fabric-manager-netris` with the `netris` name, Netris role,
    and `evpn` network type [Codebase:
@@ -141,15 +144,21 @@ plane between the leaves and the hub nodes.
    limit](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#410-task-reference)).
    Bare-metal servers work on every Subnet, and routing between Subnets
    works for them. VMs on several Subnets wait until `cudn_evpn` lifts the
-   limit.
+   limit. A Subnet of a secondary-role VirtualNetwork gets its V-Net in the
+   VirtualNetwork's VPC the same way, without DHCP ([Gateway and
+   DHCP](#gateway-and-dhcp)), and `openperouter_evpn` builds the network of
+   every such Subnet on the VM-capable nodes.
 3. Deletes run in reverse: the V-Net, then the IPAM subnet; the IPAM
    allocation, then the VPC. Netris frees each VNI when its object is deleted.
 
 #### VMs (overlay attachments)
 
 The Fabric overlay `apply_network_attachment` and its delete are documented
-no-ops: `cudn_evpn` attaches the VM and enforces its SecurityGroups on the hub.
-The fabric learns the VM's MAC and IP from the hub nodes' EVPN routes.
+no-ops: `cudn_evpn` attaches the VM's primary interface and `openperouter_evpn`
+its secondary interfaces, and each enforces the interface's SecurityGroups on
+the VM-capable nodes. The fabric learns the VM's MAC and IP from those nodes'
+EVPN routes. Netris serves secondary interfaces with no task of its own beyond
+the VPC and V-Nets above.
 
 #### Bare-metal servers (physical attachments)
 
@@ -280,8 +289,9 @@ differ from the stored input.
 - With `network_type: evpn`, `create_subnet` fails as final when the VPC's
   VNI differs from the recorded `virtual_network.status.l3Vni`: the VPC was
   replaced outside OSAC.
-- Route targets `0:<l2_vni>` and `0:<l3_vni>`, and the other §4.9 fabric
-  duties Netris exposes no field for, are
+- Route targets `0:<l2_vni>` and `0:<l3_vni>`, the passing of
+  `openperouter_evpn`'s MAC-VRF routes, and the other §4.9 fabric duties
+  Netris exposes no field for, are
   [installation prerequisites](#installation-prerequisites); no task sets
   them.
 
@@ -299,13 +309,26 @@ differ from the stored input.
   MAC addresses for one address, which contract §4.9 accepts when the
   manager design states it, as here. Same-Subnet traffic does not depend on
   it, and the lab suites pass with it.
-- V-Net DHCP is always on, with or without `evpn`: `create_subnet` turns it
-  on over `physical_ipv4_cidrs` and it stays on until the Subnet is deleted.
-  A rerun of `create_subnet` turns it back on if it drifted off. With empty
+- V-Net DHCP is always on, with or without `evpn`, unless the task input's
+  `vm_services.default_route` is false: `create_subnet` turns it on over
+  `physical_ipv4_cidrs` and it stays on until the Subnet is deleted. A rerun
+  of `create_subnet` turns it back on if it drifted off. With empty
   `physical_ipv4_cidrs` the V-Net has no DHCP, and a physical attachment
   fails as final ("no fabric address range for bare-metal DHCP").
-- VMs never reach Netris DHCP: OVN-Kubernetes answers a VM's DHCP request
-  inside the logical switch, so the request never leaves the node. Netris
+- With `vm_services.default_route: false` (a Subnet of a secondary-role
+  VirtualNetwork), the V-Net has no DHCP, and a rerun turns it off if it
+  drifted on. Netris range DHCP always offers the V-Net gateway as the router
+  and cannot omit it, so the manager serves no DHCP on such a Subnet
+  (contract §4.8). No physical attachment can use it: secondary-role Subnets
+  reject bare-metal servers and Clusters. The V-Net still has the gateway on
+  `gateway_ipv4` with Netris's own MAC address, while `openperouter_evpn`
+  serves the same address to VMs as a distributed gateway with its own MAC.
+  Whether a VM sees only that MAC when it resolves `gateway_ipv4` is lab
+  gate 10 of the [`openperouter_evpn`
+  design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md).
+- VMs never reach Netris DHCP: OVN-Kubernetes answers a primary interface's
+  DHCP request inside the logical switch, and KubeVirt answers a secondary
+  interface's inside the VM's pod, so the request never leaves the node. Netris
   DHCP therefore answers only hosts on fabric ports, and every DHCP client on
   the V-Net is a host OSAC attached: only physical attachment tasks add ports
   to the V-Net, and provider devices use static addresses
@@ -387,17 +410,27 @@ The provider prepares, before the first install:
 - EVPN peering between the leaves and every hub node, with the hub AS and the
   VTEP CIDR agreed with the Cloud Infrastructure Admin (contract §4.12). The
   hub side is the `evpn` values of the OSAC installation; the fabric side is
-  manual provider work.
+  manual provider work. With secondary interfaces, the same with
+  `openperouter_evpn`'s endpoint on every VM-capable node, with its own AS
+  and VTEP CIDR ([OpenPERouter — EVPN
+  endpoint](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#evpn-endpoint)).
 - Route targets `0:<l2_vni>` and `0:<l3_vni>` imported and exported on the
   leaves and SoftGates for every VNI Netris assigns (contract §4.9). Netris
   exposes no route-target field, so this is fabric configuration outside the
-  objects OSAC creates.
+  objects OSAC creates. For Subnets of secondary-role VirtualNetworks the
+  leaves need not import the MAC-VRF routes of `openperouter_evpn`'s
+  endpoint, which carry OpenPERouter's default route targets derived from its
+  AS, but pass its type-2 and type-3 routes between the nodes unchanged
+  (contract §4.9); they import its IP-VRF routes with `0:<l3_vni>`.
 - The other contract §4.9 duties, confirmed on the fabric: VXLAN on UDP 4789
   with ingress replication; MAC/IP advertisement of hosts behind physical
   ports, withdrawn when a port leaves; an underlay that carries frames of at
   least 1550 bytes, with MTU 1500 (or none) in Netris DHCP; and VPC VNIs and
   V-Net VXLAN IDs from pools that do not overlap (OSAC fails a duplicate VNI
   as final).
+- No dynamic ARP inspection or IP source guard on the V-Nets of static Subnets
+  (`vm_services.dhcp: none`, contract §4.10), where VMs use addresses no DHCP
+  handed out.
 - The provisioning V-Net with every bare-metal host's ports on it, and every
   host registered as a Netris server with the port names its
   BareMetalInstanceType uses.
@@ -427,7 +460,8 @@ except:
 | Gap | Desired behavior (section) | Today |
 |---|---|---|
 | Cluster ingress tasks | No `reserve_cluster_ingress_ip` or `release_cluster_ingress_ip` task file; the Fabric task set has 19 tasks ([Cluster ingress addresses](#cluster-ingress-addresses)) | The role reserves and releases `osac-ci-<id>` IPAM reservations, and the ClusterOrder controller calls both tasks ([osac#2151](https://github.com/osac-project/osac/pull/2151)). [osac#2286](https://github.com/osac-project/osac/pull/2286) removes the task files; the controller's calls and the reservation naming also have to go. |
-| EVPN V-Net DHCP | On from `create_subnet` over `physical_ipv4_cidrs`; a rerun turns it back on ([Gateway and DHCP](#gateway-and-dhcp)) | Off on a Subnet with `evpn` until the first physical attachment turns it on; a rerun of `create_subnet` leaves it as it is. Changed by [osac#2286](https://github.com/osac-project/osac/pull/2286). |
+| EVPN V-Net DHCP | On from `create_subnet` over `physical_ipv4_cidrs`, except with `vm_services.default_route: false`; a rerun restores the plan ([Gateway and DHCP](#gateway-and-dhcp)) | Off on a Subnet with `evpn` until the first physical attachment turns it on; a rerun of `create_subnet` leaves it as it is. Changed by [osac#2286](https://github.com/osac-project/osac/pull/2286). |
+| Secondary-role Subnets | `create_subnet` reads `vm_services` and plans no DHCP when `default_route` is false ([Gateway and DHCP](#gateway-and-dhcp)) | The role does not read `vm_services`; its V-Net plan depends only on the network type and the address layout. |
 | Physical no-op capability registration | The Netris registration declares `security_group_physical_noop`, allowing NetworkClass status and conformance to represent unfiltered physical ports. | The current installer ConfigMap has only `eastWestEthernet,security_group_icmp`; add the capability before claiming capability-derived skips or `baremetal`/`cluster` conformance under the revised contract. |
 | Port-move serialization | The operator runs at most one physical attachment AAP job per Fabric Manager and starts the next after the prior job is terminal ([contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)). | Current operator does not yet serialize physical jobs; Netris rewrites the whole V-Net port list. |
 | DHCP capacity check | The Fabric Manager counts every attached host without a confirmed lease as consuming a physical address; a full range fails apply before any write ([contract §4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#410-task-reference)). | Not implemented in the Netris role on osac `main`; it does not count IPAM hosts, ports, or pending leases before writing. |
