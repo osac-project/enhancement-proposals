@@ -33,7 +33,7 @@
 | FabricDomain template in the task input | [OSAC-1382](https://redhat.atlassian.net/browse/OSAC-1382) |
 | Live Netris beyond the lab suites | [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843) |
 | EVPN DHCP at create; ingress task files removed | osac#2286 (no Jira) |
-| Serialization, capacity check, attachment delete, settings, site ownership, pool delete check, SG bind test, same-CIDR E2E, hairpin, conformance run | unresolved |
+| Serialization, capacity check, attachment delete, settings, site ownership, pool delete check, SG bind test, same-CIDR E2E, hairpin, secondary-role DHCP plan, conformance run | unresolved |
 
 | ID | Scenario | Tier | Priority | Status |
 |----|----------|------|----------|--------|
@@ -47,7 +47,7 @@
 | TC-R3-02 | Replaced VPC fails the Subnet as final | Integration | high | Covered |
 | TC-R3-03 | VM and bare metal on one Subnet reach each other | E2E | critical | Blocked |
 | TC-R3-04 | EVPN V-Net DHCP is on from create, and a rerun restores it | Integration | critical | Gap |
-| TC-R3-05 | V-Net gateway and DHCP range plan | Unit (osac-aap) | high | Covered |
+| TC-R3-05 | V-Net gateway and DHCP range plan | Unit (osac-aap) | high | Gap |
 | TC-R4-01 | Bare metal on two Subnets of one VirtualNetwork route | E2E | critical | Blocked |
 | TC-R4-02 | VM routes to bare metal on another Subnet | E2E | critical | Blocked |
 | TC-R5-01 | Physical apply moves the ports onto the DHCP V-Net | Integration | critical | Covered |
@@ -156,8 +156,9 @@ Existing: `cases_paths.yaml`, `cases_vn_subnet.yaml`.
 | No network type, gateway outside the physical range | gateway `gateway_ipv4/<prefix>`, DHCP over the physical range only |
 | Gateway inside the physical range | DHCP starts at the address after the gateway |
 | Empty `physical_ipv4_cidrs` | no DHCP, no error |
+| `network_type: evpn` with `vm_services.default_route: false` (secondary-role Subnet) | gateway `gateway_ipv4/<prefix>`, no DHCP; a rerun on a V-Net whose DHCP is on turns it off |
 
-Existing: `test_netris_vn_subnet.py`.
+Existing: `test_netris_vn_subnet.py` covers every row except `vm_services.default_route: false`, which lands with the role reading `vm_services`.
 
 ### R4: Routing between Subnets
 
@@ -350,15 +351,15 @@ Every message carries the step name and no response body, cookie or password. Ex
 
 #### TC-R11-03: Conformance profiles on the Netris lab
 
-**Steps:** 1. Run the contract conformance suite (§4.11) with Netris as the Fabric Manager and `cudn_evpn`.
-**Expected:** `vm` conformant; `baremetal` conformant with the blocked-port check skipped as the documented SecurityGroup no-op; `cluster` conformant, including hairpin. The suite is not on `main`; `baremetal` also needs OSAC-1437 and `cluster` OSAC-1436.
+**Steps:** 1. Run the contract conformance suite (§4.11) with Netris as the Fabric Manager, `cudn_evpn`, and `openperouter_evpn` for secondary interfaces.
+**Expected:** `vm` and `vm_secondary` conformant; `baremetal` conformant with the blocked-port check skipped as the documented SecurityGroup no-op; `cluster` conformant, including hairpin. The suite is not on `main`; `baremetal` also needs OSAC-1437 and `cluster` OSAC-1436. On a secondary-role Subnet, whose V-Net keeps the gateway with Netris's MAC, the gateway MAC a VM sees is checked by lab gate 10 of the [OpenPERouter design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#provisional-until-lab-verified) ([TC-R9-02](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/testplan.md#tc-r9-02-routing-between-subnets-of-one-network-through-one-anycast-gateway)), run on this lab.
 
 ## Summary
 
 | Status | Cases |
 |---|---|
-| Covered | 19 |
-| Gap | 14 |
+| Covered | 18 |
+| Gap | 15 |
 | Blocked | 5 |
 
 | Priority | Cases |
