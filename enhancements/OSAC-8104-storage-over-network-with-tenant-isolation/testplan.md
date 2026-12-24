@@ -27,7 +27,7 @@ run happened.
 |----|----------|----|----------|
 | TC-R1-01 | Endpoint access per service and backend (parameterized, 9 rows) | IC-2 | critical |
 | TC-R1-02 | Access intent outside the reserved range or overlapping another set is rejected | IC-3 | medium |
-| TC-R2-01 | Two tenants with identical CIDRs stay isolated, including ordinary egress | IC-1, IC-2 | critical |
+| TC-R2-01 | Overlapping CIDRs across tenants and within a tenant stay isolated, including ordinary egress | IC-1, IC-2 | critical |
 | TC-R2-02 | Two tenants' disks on one shared worker stay isolated | IC-5 | critical |
 | TC-R2-03 | Revoking one tenant's access does not disturb another | IC-2 | high |
 | TC-R2-04 | A `StorageAccess` binding is immutable | IC-2 | medium |
@@ -37,7 +37,7 @@ run happened.
 | TC-R4-02 | Shared management endpoint operations stay tenant-scoped | — | high |
 | TC-R5-01 | Network readiness is reported separately from storage setup | IC-4 | high |
 | TC-R5-02 | Storage-dependent provisioning waits for the selected binding | IC-4 | high |
-| TC-R6-01 | Storage path uses no NATGateway or ExternalIP | IC-2 | medium |
+| TC-R6-01 | Storage path uses dedicated 1:1 translation, not NATGateway or ExternalIP | IC-2 | medium |
 
 ## Test Cases
 
@@ -95,22 +95,26 @@ binding is not treated as a second assignment.
 
 ### R2: Data-path isolation
 
-#### TC-R2-01: Two tenants with identical CIDRs stay isolated, including ordinary egress
+#### TC-R2-01: Overlapping CIDRs across tenants and within a tenant stay isolated, including ordinary egress
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-1, IC-2 | critical | automated |
 
-**Steps:** 1. Give tenants A and B VirtualNetworks and Subnets with the same CIDR `10.200.0.0/20` → 2.
-Assign a distinct endpoint set to each → 3. From A's workload, connect to A's endpoint and then to B's
-endpoint → 4. Repeat from B → 5. Repeat A's attempt to B's endpoint through A's ordinary default route
-with a NATGateway present on A's VirtualNetwork.
+**Steps:** 1. Give tenants A and B VirtualNetworks and Subnets with the same CIDR `10.200.0.0/20`;
+separately give one tenant two VirtualNetworks and Subnets with that same CIDR, each bound to a
+different endpoint set → 2. From each workload, connect from an explicit test source port to its own
+endpoint and then attempt the other peer's endpoint → 3. Repeat the cross-tenant attempt through A's
+ordinary default route with a NATGateway present on A's VirtualNetwork.
 
-**Expected:** Steps 3 and 4 reach only the tenant's own endpoint; the other endpoint does not answer
-(timeout or reset). Step 5 also does not answer, and the array never observes A's NAT address for B's
-endpoint. No route from shared tenant egress reaches either endpoint. Separately, B reaches B's own
-endpoint and reads its test data but cannot read A's test data through B's endpoint, which checks the
-data-serving boundary rather than reachability alone.
+**Expected:** Every workload reaches only its own endpoint; the other endpoints do not answer (timeout
+or reset). Each VirtualNetwork maps clients 1:1 to a distinct translated address with source ports
+unchanged, including between the same tenant's overlapping VirtualNetworks; replies return to the
+correct VirtualNetwork before and after array failover. Step 3 also does not answer, and the array
+never observes A's ordinary NAT address for a storage endpoint. No route from shared tenant egress
+reaches any storage endpoint. Separately, B reaches B's own endpoint and reads its test data but cannot
+read A's test data through B's endpoint, which checks the data-serving boundary rather than
+reachability alone.
 
 #### TC-R2-02: Two tenants' disks on one shared worker stay isolated
 
@@ -261,18 +265,22 @@ reason. Step 2 still waits. Step 3 succeeds.
 
 ### R6: No known bottleneck
 
-#### TC-R6-01: Storage path uses no NATGateway or ExternalIP
+#### TC-R6-01: Storage path uses dedicated 1:1 translation, not NATGateway or ExternalIP
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-2 | medium | manual |
 
-**Steps:** 1. Trace a tenant data connection on the deployed fabric → 2. Confirm the tenant
-`NATGateway`'s address never appears at the array.
+**Steps:** 1. Trace a tenant storage connection, including its storage-side path, on the deployed
+fabric → 2. Confirm the tenant `NATGateway`/`ExternalIP` address never appears at the array → 3.
+Compare the array-observed source addresses and ports for two overlapping VirtualNetworks and check
+that each binding has its own 1:1 mapping.
 
-**Expected:** The array observes the workload's tenant address (BM/worker) or the tenant storage context
-(managed disk), never the NAT address, and the path has no shared NAT hop. This is a guardrail check,
-not throughput or connection-capacity evidence; R6 remains best effort with no numeric release gate.
+**Expected:** The array observes each client's binding-specific translated address and the original
+source port, never an ordinary `NATGateway`/`ExternalIP` address. The reverse mapping returns traffic
+only on the binding's storage path; there is no many-to-one port pool, shared NAT hop or fallback to
+ordinary egress. Throughput and failover qualification remain required and are not evidence already
+collected; this case proves neither capacity nor a numeric release gate, so R6 remains best effort.
 
 ## Execution evidence
 
@@ -282,7 +290,8 @@ not throughput or connection-capacity evidence; R6 remains best effort with no n
 | Fabric task input/result and AAP role | [DEV] contract, Networking | `internal/networktask/wire_golden_test.go`, `tests/contract/network-task`, AAP `tests/unit/test_network_task_wire_contract.py` | shared goldens in one change | planned |
 | Binding lifecycle, drain and parent-delete ordering (TC-R2-03/04) | [DEV] component integration, Networking | Kind suite under `osac-installer` (`SUITE=operator`) | Kind cluster, manager ConfigMap | planned |
 | Nine combinations and coexistence (TC-R1-01) | [QE] E2E, Storage QE | `tests/e2e` storage journey, new per-backend cases | real VAST, NetApp IP path, Pure, fabric, workloads | blocked (NetApp IP path; lab not confirmed) |
-| Identical CIDRs, egress and management denial (TC-R2-01, TC-R4-01/02) | [QE] E2E, Networking QE | `tests/e2e/networking` + storage journey | Netris, real endpoints, NATGateway | planned |
+| Overlapping CIDRs, egress and management denial (TC-R2-01, TC-R4-01/02) | [QE] E2E, Networking QE | `tests/e2e/networking` + storage journey | Netris, dedicated storage VRF and SoftGate path, real backends, NATGateway | blocked (SoftGate storage-domain support unconfirmed) |
+| Storage-only 1:1 translation, port preservation and failover (TC-R2-01, TC-R6-01) | [DEV] fabric check + [QE] E2E, Networking QE | proposed Fabric Manager/SoftGate cases; `tests/e2e/networking` + storage journey | dedicated storage VRF and SoftGate path, real backends, failover | blocked (SoftGate storage-domain support unconfirmed) |
 | Routed VM guest reachability (TC-R1-01 VMaaS rows) | [QE] lab check, Networking | Netris lab procedure with `cudn_evpn` | Netris, EVPN peering, VM hosting | planned (interop unverified) |
 | Shared-worker disk sessions (TC-R2-02) | [QE] E2E + manual inspection | `tests/e2e` VMaaS flow + node inspection | host-side mechanism (open) | blocked (IC-5 mechanism) |
 | Tenant-safe readiness surfaces (TC-R5-01/02) | [DEV] integration + [QE] UI/CLI check | Fulfillment/operator suites; CLI check | none | planned |
@@ -296,10 +305,11 @@ Commands and working directories belong with the owning suite guides (`docs/test
 
 - **R7 (documentation)**: satisfied by installation, tenant and fabric-manager guide updates, not by
   system behavior. No test case.
-- **Array return path for overlapping clients**: TC-R2-01 and TC-R2-02 depend on each array returning
-  traffic in the arriving segment. NetApp documents native support; VAST and Pure are unverified, and
-  the per-backend validation moves to implementation only if reviewers agree (PR discussion on the
-  design).
+- **Storage-only 1:1 translation (SoftGate proposed)**: TC-R2-01 and TC-R6-01 depend on a dedicated
+  storage VRF and SoftGate configuration that keeps bidirectional 1:1 mappings out of ordinary egress.
+  Netris documents the translated side of its standard NAT service in the System VPC, not this storage
+  path. Confirm that support before automation; many-to-one PAT or fallback to ordinary egress does not
+  meet these cases.
 - **NetApp rows in TC-R1-01**: the current NetApp profile has no IP data path, so CaaS, BMaaS and guest
   NFS rows are a dependency of R1 rather than evidence that support exists today.
 - **Storage assignment source (IC-1)**: the cases assume Storage supplies the VirtualNetwork-scoped
