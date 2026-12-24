@@ -1,0 +1,376 @@
+# Testplan — OSAC-8702
+
+## Overview
+
+- **Feature:** OSAC-8702 — TLS profile and scanner compliance
+- **Total test cases:** 29 (parameterized rows counted individually; see
+  the note under the Test Case Index)
+- **Requirements covered:** 8 of 8
+- **Interface changes covered:** 3 of 3
+
+Interface Change identifiers (surfaced in the design's API and Access
+Changes table and Deployment/Implementation sections):
+
+- **IC-1:** `osac-installer` Helm values — TLS-floor settings for the
+  bundled services (API and Access Changes).
+- **IC-2:** `docs/security/tls-policy.yaml` + `tls-compliance.md` — the
+  published floor statement and exception list (Deployment/Implementation).
+- **IC-3:** the TLS-scan CI job in `e2e-vmaas-full-install.yml` with
+  per-target policy evaluation, drift checks, and retained evidence
+  (Implementation).
+
+## Validation Index
+
+- [Acceptance scenarios](#test-case-index)
+- [Qualification gates](#qualification-gates)
+
+## Evidence Matrix
+
+Every required endpoint and client path maps to a deployment flavor, the
+test that proves it, and the CI job that produces the evidence. Paths whose
+deployed code is identical across flavors reuse the same evidence.
+
+| Path (server endpoints) | Flavor | Test | CI job |
+|---|---|---|---|
+| Fulfillment gRPC/REST, UI proxy, console proxy, operator webhook/metrics, trust-admission, Keycloak, OpenBao, Kafka broker | VMaaS full install (Enclave deploys the same stack) | TC-FR2-01, TC-FR4-01, TC-FR4-02 | `e2e-vmaas-full-install.yml` TLS-scan job |
+| PostgreSQL (TLS-aware probe) | VMaaS full install | TC-FR4-01 | TLS-scan job (probe step) |
+| Cluster-order and provisioning surfaces used by CaaS/BMaaS/MaaS | CaaS/BMaaS/MaaS full installs | TC-NFR1-01, TC-FR6-* | Existing full-install e2e jobs |
+
+| Path (outbound clients) | Flavor | Test | CI job |
+|---|---|---|---|
+| operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, gateway path), operator → AAP, CSI → vendor array, metering/notifications → Kafka, notifications gRPC/HTTP, fulfillment m360/MCP/kafka_tool, UI ai-grid BFF, bare-metal nico/secretapi | all flavors (clients are compiled into shared binaries) | TC-FR4-03 | component unit/integration jobs (PR CI) |
+| BMC client, NetBox client | BMaaS full install | TC-FR6-*, TC-FR7-* | `e2e-bmaas-full-install.yml` |
+
+The gate (QG-02) fails when a required matrix cell has no retained result
+for the deployed build and policy revision, or the result is inconclusive.
+Server-endpoint evidence comes from the scan job's JSON artifact;
+client-path evidence comes from the component jobs' Go test JSON reports,
+uploaded as workflow artifacts and tagged with the same build and
+policy-revision identifiers, so both evidence kinds are retained
+uniformly. Per-case execution routing (owning component, [DEV]/[QE]
+owner, suite, command, real-versus-faked dependencies) is assigned at
+decomposition, per the design workflow's sequencing.
+
+## Test Case Index
+
+Parameterized cases list their row count; each row counts as one test case
+toward the total and the priority/automation counts.
+
+| ID | Scenario | IC | Priority |
+|----|----------|----|----------|
+| TC-FR1-01 | Policy file schema: floor + complete exception entries | IC-2 | high |
+| TC-FR1-02 | Published compliance table renders from policy file | IC-2 | medium |
+| TC-FR1-03 | Exception drift between runtime config, policy file, and published table fails the gate | IC-3 | high |
+| TC-FR2-01 | Scan passes on compliant full install; JSON evidence retained | IC-3 | critical |
+| TC-FR2-02 | Unlisted below-floor endpoint fails CI, named in evidence | IC-3 | critical |
+| TC-FR2-03 | Excepted endpoint passes scan; evidence records the exception | IC-3 | high |
+| TC-FR2-04 | Unreachable target fails the gate with retained diagnostics | IC-3 | high |
+| TC-FR3-01 | Weaker cluster profile (`Custom`/`VersionTLS12`) does not lower OSAC's floor | IC-3 | high |
+| TC-FR3-02 | Stricter cluster profile (`Custom`/`VersionTLS13`) governs the hop OpenShift owns | IC-3 | high |
+| TC-FR3-03 | G402 lint with floor TLS 1.3 fails explicit TLS 1.2 regression | — | medium |
+| TC-FR4-01 | Bundled services reject TLS 1.2 on fresh install (×4 parameterized) | IC-1 | critical |
+| TC-FR4-02 | All OSAC server endpoints reject TLS 1.2 in the scan | IC-3 | high |
+| TC-FR4-03 | Outbound clients refuse TLS 1.2-only peers via the real construction path (×7 parameterized) | — | high |
+| TC-FR5-01 | Deployment docs state the customer-managed instance requirement (review) | IC-2 | medium |
+| TC-FR5-02 | Connectivity to supported external services succeeds at TLS 1.3 | — | high |
+| TC-FR6-01 | BMC at TLS 1.2 provisions; exception entry complete | — | high |
+| TC-FR6-02 | BMC below TLS 1.2 fails with actionable firmware message | — | critical |
+| TC-FR7-01 | NetBox client connects at TLS 1.3 | — | high |
+| TC-FR7-02 | NetBox client refuses TLS 1.2-only peers | — | medium |
+| TC-NFR1-01 | Tenant login and CLI access unaffected by the floor | — | critical |
+
+## Test Cases
+
+### FR-1: Published floor statement with owned exceptions
+
+##### Shared Preconditions
+
+- `docs/security/tls-policy.yaml` exists in the monorepo.
+
+#### TC-FR1-01: Policy file schema: floor + complete exception entries
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-2 | high | automated |
+
+**Steps:** 1. Run the policy-file schema validation on `tls-policy.yaml`
+**Expected:** Validation passes only when `floor: TLSv1.3` is set and every exception entry has non-empty `minimum`, `reason`, and `owner` fields
+
+#### TC-FR1-02: Published compliance table renders from policy file
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-2 | medium | manual |
+
+**Steps:** 1. Compare the table in `docs/security/tls-compliance.md` against the entries in `tls-policy.yaml`
+**Expected:** Every policy entry appears in the published table with the same minimum, reason, and owner; no table row lacks a policy entry
+
+#### TC-FR1-03: Exception drift between runtime config, policy file, and published table fails the gate
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-3 | high | automated |
+
+**Steps:** 1. Deploy with a runtime exception (e.g., BMC at TLS 1.2) that has no matching `tls-policy.yaml` entry → 2. Run the scan job's drift check → 3. Repeat with a policy entry absent from the published table
+**Expected:** Each drift scenario fails CI; the evidence names the target and the mismatched surfaces (runtime config, policy file, or published table)
+
+### FR-2: CI scanner evidence against a deployed installation
+
+##### Shared Preconditions
+
+- A full-install workflow run (VMaaS flavor) has deployed OSAC with all bundled services.
+- The TLS-scan job runs the pinned SSLyze version and a PostgreSQL-aware probe; CI evaluates per-target JSON results against the checked-in `tls-policy.yaml` by target ID.
+
+#### TC-FR2-01: Scan passes on compliant full install; JSON evidence retained
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-3 | critical | automated |
+
+**Steps:** 1. Full-install run completes → 2. TLS-scan job executes against all in-scope targets → 3. Download the workflow artifact
+**Expected:** CI evaluation passes; the JSON artifact contains one result per target with TLS 1.3 accepted and no below-floor protocol accepted, tagged with the deployed build and the `tls-policy.yaml` revision
+
+#### TC-FR2-02: Unlisted below-floor endpoint fails CI, named in evidence
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-3 | critical | automated |
+
+##### Steps
+
+1. Deploy a TLS 1.2-accepting test target in an isolated namespace, reachable only from the scanner Job (not exposed via any Route), and add it alone to the scan target list — its target ID has no entry in `tls-policy.yaml`
+2. Rerun the scan job
+
+##### Expected Results
+
+- The workflow fails; the retained JSON artifact names the target ID and reports `TLSv1.2` accepted
+
+#### TC-FR2-03: Excepted endpoint passes scan; evidence records the exception
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-3 | high | automated |
+
+##### Steps
+
+1. Reuse the TC-FR2-02 isolated target, now with a matching exception entry added to `tls-policy.yaml` (minimum `TLSv1.2`, reason, owner) — the only policy change
+2. Rerun the scan job
+
+##### Expected Results
+
+- CI evaluation passes; the JSON evidence marks the target as excepted with the entry's minimum version
+
+#### TC-FR2-04: Unreachable target fails the gate with retained diagnostics
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-3 | high | automated |
+
+**Steps:** 1. Make one target unreachable (e.g., delete its Service) → 2. Rerun the scan job
+**Expected:** The workflow fails; the artifact records the target as unreachable with connection diagnostics — an unreachable target is never treated as compliant
+
+### FR-3: Fixed floor vs. cluster TLS security profile
+
+##### Shared Preconditions
+
+- Full-install cluster with the TLS-scan job configured.
+
+#### TC-FR3-01: Weaker cluster profile (`Custom`/`VersionTLS12`) does not lower OSAC's floor
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-3 | high | automated |
+
+##### Steps
+
+1. Set the ingress `tlsSecurityProfile` to `custom` with `minTLSVersion: VersionTLS12`
+2. Run the TLS-scan job against the backend hop (in-cluster)
+
+##### Expected Results
+
+- All OSAC backend endpoints still require TLS 1.3 — the scan passes; the cluster profile change does not alter OSAC-owned endpoint behavior
+
+#### TC-FR3-02: Stricter cluster profile (`Custom`/`VersionTLS13`) governs the hop OpenShift owns
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-3 | high | automated |
+
+##### Steps
+
+1. Set the ingress `tlsSecurityProfile` to `custom` with `minTLSVersion: VersionTLS13`
+2. Probe the actual TLS terminator of the OpenShift-owned frontend hop (the router/Gateway listener) and, separately, the control-plane endpoint
+
+##### Expected Results
+
+- The frontend terminator rejects TLS 1.2 handshakes; the effective minimum observed on the terminator matches the configured profile
+- The backend hop is verified independently by the scan (a passing public listener check is not accepted as proof of backend TLS)
+
+#### TC-FR3-03: G402 lint with floor TLS 1.3 fails explicit TLS 1.2 regression
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| — | medium | automated |
+
+**Steps:** 1. Add a test commit setting an explicit `MinVersion: tls.VersionTLS12` in any component → 2. Run golangci-lint with the G402 floor config
+**Expected:** G402 flags the line; CI lint fails
+
+### FR-4: Endpoints and clients at the floor; bundled services on fresh installs
+
+#### TC-FR4-01: Bundled services reject TLS 1.2 on fresh install (parameterized)
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-1 | critical | automated |
+
+##### Steps
+
+1. Deploy a fresh full install
+2. Attempt a TLS 1.2-only handshake against the `{service}` endpoint (via the PostgreSQL-aware probe for PostgreSQL)
+3. Attempt a TLS 1.3 handshake against the same endpoint
+
+##### Expected Results
+
+| Service | TLS 1.2 handshake | TLS 1.3 handshake |
+|---------|-------------------|-------------------|
+| Keycloak (8443) | Rejected | Succeeds |
+| OpenBao (8200) | Rejected | Succeeds |
+| PostgreSQL (5432) | Rejected | Succeeds |
+| Kafka broker (9093) | Rejected | Succeeds |
+
+#### TC-FR4-02: All OSAC server endpoints reject TLS 1.2 in the scan
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-3 | high | automated |
+
+**Steps:** 1. Review the scan evidence from TC-FR2-01 for the OSAC-owned server surfaces (fulfillment gRPC/REST, UI proxy, console proxy, operator webhook, operator metrics, trust-admission)
+**Expected:** Every listed endpoint reports TLS 1.2 rejected; TLS 1.3 accepted
+
+#### TC-FR4-03: Outbound clients refuse TLS 1.2-only peers via the real construction path (parameterized)
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| — | high | automated |
+
+##### Steps
+
+1. Stand up an adversarial TLS 1.2-only test peer for the `{client}` path
+2. Exercise the client against the peer through its real construction path (production config loading, not a test-shortcut client)
+3. Exercise the same client against a TLS 1.3 peer
+
+##### Expected Results
+
+| Client family | TLS 1.2-only peer | TLS 1.3 peer |
+|---------------|-------------------|--------------|
+| osac-operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, gateway path) | Handshake refused, request fails | Request succeeds |
+| osac-operator → AAP | Handshake refused, job submission fails | Job submission succeeds |
+| osac-csi-driver → vendor array | Handshake refused, volume op fails | Volume op succeeds |
+| metering + notifications → Kafka | Handshake refused, consumer fails | Consumer succeeds |
+| notifications gRPC/HTTP | Handshake refused, notification delivery fails | Delivery succeeds |
+| fulfillment (m360, MCP server, kafka_tool) + osac-ui ai-grid BFF | Handshake refused, call fails | Call succeeds |
+| bare-metal (`nico`, `secretapi`, `installation_setting`) | Handshake refused, operation fails | Operation succeeds |
+
+### FR-5: Customer-managed instance requirements documented and usable
+
+#### TC-FR5-01: Deployment docs state the customer-managed instance requirement (review)
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-2 | medium | manual |
+
+**Steps:** 1. Review the deployment-guide section covering customer-managed Keycloak/OpenBao/PostgreSQL/Kafka
+**Expected:** The section states the TLS 1.3 requirement per service, the consequence of not meeting it (handshake failure), and where to check an instance's offered versions
+
+#### TC-FR5-02: Connectivity to supported external services succeeds at TLS 1.3
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| — | high | automated |
+
+**Steps:** 1. Configure OSAC against an external (non-bundled) instance of each supported service offering TLS 1.3 → 2. Exercise the integration (login, secret read, DB query, Kafka produce/consume)
+**Expected:** Each integration succeeds with the OSAC client at the TLS 1.3 floor; no TLS-version errors in logs
+
+### FR-6: BMC exception with actionable failure
+
+#### TC-FR6-01: BMC at TLS 1.2 provisions; exception entry complete
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| — | high | automated |
+
+**Steps:** 1. Provision against a BMC offering TLS 1.2 → 2. Check the exception entry in `tls-policy.yaml`
+**Expected:** Provisioning completes; the BMC entry lists `minimum: TLSv1.2`, a reason, and an owner
+
+#### TC-FR6-02: BMC below TLS 1.2 fails with actionable firmware message
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| — | critical | automated |
+
+**Steps:** 1. Provision against a BMC offering only TLS 1.0/1.1
+**Expected:** Provisioning fails; the BareMetalHost status (and the wrapping ClusterOrder condition) names the BMC, states the TLS 1.2 minimum, and points to the firmware upgrade path
+
+### FR-7: NetBox at the floor
+
+#### TC-FR7-01: NetBox client connects at TLS 1.3
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| — | high | automated |
+
+**Steps:** 1. Point the NetBox client at a TLS 1.3-capable NetBox
+**Expected:** Inventory operations succeed with the client at the floor; no NetBox exception entry exists in `tls-policy.yaml`
+
+#### TC-FR7-02: NetBox client refuses TLS 1.2-only peers
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| — | medium | automated |
+
+**Steps:** 1. Point the NetBox client at a TLS 1.2-only peer
+**Expected:** The client refuses the handshake; the inventory sync fails with a TLS-version error, not a generic timeout. A deployment that requires TLS 1.2 NetBox goes through exception review with its own evidence
+
+### NFR-1: Floor invisible to TLS 1.3-capable tenants
+
+#### TC-NFR1-01: Tenant login and CLI access unaffected by the floor
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| — | critical | automated |
+
+**Steps:** 1. On a floor-enforced full install, complete browser sign-in via Keycloak → 2. Run the supported `osac` CLI login and a list call
+**Expected:** Browser sign-in completes; CLI login and API calls succeed with no TLS errors
+
+## Qualification Gates
+
+| ID | Requirements | Interfaces | Required evidence and acceptance criterion | Owner |
+|----|--------------|------------|--------------------------------------------|-------|
+| QG-01 | FR-4 | — | Retained evidence, for every configuration in the approved OSAC 0.7 AAP support matrix (bundled and external), of the OSAC client negotiating TLS 1.3 at its configured endpoint, launching an AAP job, and polling it to success; a passing single version does not cover untested versions, and missing evidence is neither a pass nor grounds for an exception | osac-operator team |
+| QG-02 | FR-2, FR-4 | IC-3 | The Evidence Matrix fully populated for the deployed build and `tls-policy.yaml` revision: retained pass *and* fail results for every server endpoint and client path, from the CI jobs named in the matrix; the gate fails when required evidence is missing or inconclusive | OSAC CI owner |
+
+## Gaps
+
+### Requirement Coverage Gaps
+
+All PRD requirements have test cases. FR-5's documentation deliverable is
+covered by an explicit review check (TC-FR5-01), which is separate from —
+and does not substitute for — the connectivity coverage in TC-FR5-02.
+
+### Interface Change Coverage Gaps
+
+All interface changes are exercised by test cases.
+
+## Summary
+
+| Metric | Count |
+|--------|-------|
+| Total test cases | 29 |
+| Critical | 8 |
+| High | 17 |
+| Medium | 4 |
+| Low | 0 |
+| Automated | 27 |
+| Manual | 2 |
+| Requirements with test cases | 8 / 8 |
+| Interface changes with test cases | 3 / 3 |
