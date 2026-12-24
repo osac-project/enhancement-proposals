@@ -64,14 +64,14 @@ tenant network) → 4. Attempt the other tenant's endpoint.
 | Service / backend | Expected Result |
 |---|---|
 | BMaaS / VAST | Host mounts its tenant share and I/O succeeds; `nc -vz <other-tenant-vip> 2049` times out |
-| BMaaS / NetApp | Blocked — the current NetApp profile has no IP data path (see gaps) |
-| BMaaS / Pure | Host mounts its data VIP and I/O succeeds; other tenant's VIP is unreachable |
+| BMaaS / NetApp | Blocked — block iSCSI has an IP data path, but the current shared-SVM profile lacks separate SVM routing contexts for overlapping VirtualNetworks (see gaps) |
+| BMaaS / Pure | Blocked — Pure FlashBlade is initially unqualified for overlapping VirtualNetworks (see gaps) |
 | CaaS / VAST | PVC binds and I/O succeeds; direct NFS from a pod to the other VIP times out |
-| CaaS / NetApp | Blocked — the current NetApp profile has no IP data path (see gaps) |
-| CaaS / Pure | PVC binds and I/O succeeds; other tenant's data VIP is unreachable |
+| CaaS / NetApp | Blocked — block iSCSI has an IP data path, but the current shared-SVM profile lacks separate SVM routing contexts for overlapping VirtualNetworks (see gaps) |
+| CaaS / Pure | Blocked — Pure FlashBlade is initially unqualified for overlapping VirtualNetworks (see gaps) |
 | VMaaS / VAST | Guest NFS over the routed tenant network succeeds; the other VIP is unreachable from the guest |
-| VMaaS / NetApp | Blocked — the current NetApp profile has no IP data path (see gaps) |
-| VMaaS / Pure | Guest NFS over the routed tenant network succeeds; the other VIP is unreachable |
+| VMaaS / NetApp | Blocked — NetApp NFS is unsupported, and block iSCSI needs the separate SVM routing contexts the current shared-SVM profile lacks (see gaps) |
+| VMaaS / Pure | Blocked — Pure FlashBlade is initially unqualified for overlapping VirtualNetworks (see gaps) |
 
 Each row requires real storage I/O on the deployed stack. Orchestration or StorageClass creation alone
 does not satisfy the row, and a routed guest check (not just same-subnet L2) is required.
@@ -101,16 +101,23 @@ binding is not treated as a second assignment.
 |-----------------|----------|------------|
 | IC-1, IC-2 | critical | automated |
 
-**Steps:** 1. Give tenants A and B VirtualNetworks and Subnets with the same CIDR `10.200.0.0/20` → 2.
-Assign a distinct endpoint set to each → 3. From A's workload, connect to A's endpoint and then to B's
-endpoint → 4. Repeat from B → 5. Repeat A's attempt to B's endpoint through A's ordinary default route
-with a NATGateway present on A's VirtualNetwork.
+**Steps:** 1. Give tenants A and B VirtualNetworks and Subnets with the same CIDR `10.200.0.0/20`,
+and workloads with the same address `10.200.8.11` → 2. Assign a distinct endpoint set on its own
+storage VLAN and gateway to each → 3. From A's workload, connect to A's endpoint and then to B's
+endpoint, inspecting replies at A's storage gateway → 4. Repeat from B, inspecting B's storage
+gateway → 5. Repeat A's attempt to B's endpoint through A's ordinary default route with a NATGateway
+present on A's VirtualNetwork → 6. While both tenants have active connections, trigger an array
+failover and repeat steps 3, 4 and 5.
 
-**Expected:** Steps 3 and 4 reach only the tenant's own endpoint; the other endpoint does not answer
-(timeout or reset). Step 5 also does not answer, and the array never observes A's NAT address for B's
-endpoint. No route from shared tenant egress reaches either endpoint. Separately, B reaches B's own
-endpoint and reads its test data but cannot read A's test data through B's endpoint, which checks the
-data-serving boundary rather than reachability alone.
+**Expected:** Steps 3 and 4 reach only the tenant's own endpoint; replies return natively on that
+tenant's storage VLAN and gateway even though both source addresses are identical, while the other
+endpoint does not answer (timeout or reset). Step 5 also does not answer, and the array never observes
+A's NAT address for B's endpoint. No route from shared tenant egress reaches either endpoint.
+Separately, B reaches B's own endpoint and reads its test data but cannot read A's test data through
+B's endpoint, which checks the data-serving boundary rather than reachability alone. After the
+failover in step 6, each tenant's traffic still returns natively on its own storage VLAN and gateway;
+any wrong-VLAN return or fallback to ordinary egress fails the case. Physical CNode trunking and array
+failover remain unqualified until this case runs.
 
 #### TC-R2-02: Two tenants' disks on one shared worker stay isolated
 
@@ -281,8 +288,9 @@ not throughput or connection-capacity evidence; R6 remains best effort with no n
 | Intent validation, capability derivation, readiness projection, gate selection | [DEV] unit, Fulfillment + operator | `fulfillment-service` server suites; `osac-operator` `make test` | none | planned |
 | Fabric task input/result and AAP role | [DEV] contract, Networking | `internal/networktask/wire_golden_test.go`, `tests/contract/network-task`, AAP `tests/unit/test_network_task_wire_contract.py` | shared goldens in one change | planned |
 | Binding lifecycle, drain and parent-delete ordering (TC-R2-03/04) | [DEV] component integration, Networking | Kind suite under `osac-installer` (`SUITE=operator`) | Kind cluster, manager ConfigMap | planned |
-| Nine combinations and coexistence (TC-R1-01) | [QE] E2E, Storage QE | `tests/e2e` storage journey, new per-backend cases | real VAST, NetApp IP path, Pure, fabric, workloads | blocked (NetApp IP path; lab not confirmed) |
-| Identical CIDRs, egress and management denial (TC-R2-01, TC-R4-01/02) | [QE] E2E, Networking QE | `tests/e2e/networking` + storage journey | Netris, real endpoints, NATGateway | planned |
+| Nine combinations and coexistence (TC-R1-01) | [QE] E2E, Storage QE | `tests/e2e` storage journey, new per-backend cases | real VAST, NetApp iSCSI with separate SVM routing contexts, qualified Pure profile, fabric, workloads | blocked (NetApp shared-SVM contexts; Pure FlashBlade unqualified for overlapping VirtualNetworks; lab not confirmed) |
+| Identical CIDRs, egress and management denial (TC-R2-01, TC-R4-01/02) | [QE] E2E, Networking QE | `tests/e2e/networking` + storage journey | Netris, real endpoints, NATGateway, array failover | planned |
+| VAST native return with overlapping client addresses (TC-R2-01 return-path check) | [LAB] loopback appliance, Networking | isolated client and router namespaces on the VAST 5.4.1 loopback appliance; NFSv4.1 and NVMe/TCP reads to two tagged VIP pools | none | partial pass — `release-5-4-1-sp3-2209349` loopback datapath only; physical CNode trunking, failover and deployed OSAC not tested |
 | Routed VM guest reachability (TC-R1-01 VMaaS rows) | [QE] lab check, Networking | Netris lab procedure with `cudn_evpn` | Netris, EVPN peering, VM hosting | planned (interop unverified) |
 | Shared-worker disk sessions (TC-R2-02) | [QE] E2E + manual inspection | `tests/e2e` VMaaS flow + node inspection | host-side mechanism (open) | blocked (IC-5 mechanism) |
 | Tenant-safe readiness surfaces (TC-R5-01/02) | [DEV] integration + [QE] UI/CLI check | Fulfillment/operator suites; CLI check | none | planned |
@@ -296,12 +304,18 @@ Commands and working directories belong with the owning suite guides (`docs/test
 
 - **R7 (documentation)**: satisfied by installation, tenant and fabric-manager guide updates, not by
   system behavior. No test case.
-- **Array return path for overlapping clients**: TC-R2-01 and TC-R2-02 depend on each array returning
-  traffic in the arriving segment. NetApp documents native support; VAST and Pure are unverified, and
-  the per-backend validation moves to implementation only if reviewers agree (PR discussion on the
-  design).
-- **NetApp rows in TC-R1-01**: the current NetApp profile has no IP data path, so CaaS, BMaaS and guest
-  NFS rows are a dependency of R1 rather than evidence that support exists today.
+- **Array return path for overlapping clients**: TC-R2-01 and TC-R2-02 depend on each backend profile
+  returning traffic natively on the storage VLAN and gateway the request arrived through, with no
+  storage translation or ordinary-egress fallback; only qualified profiles are enabled. VAST 5.4.1
+  loopback passed NFSv4.1 and NVMe/TCP with identical client addresses on that build and datapath, but
+  physical CNode trunking and failover remain unqualified. NetApp requires separate SVM routing
+  contexts; the current shared-SVM profile does not provide them. Pure FlashBlade is initially
+  unqualified for overlapping VirtualNetworks, leaving those PRD combinations as a gap; no
+  non-overlapping address mode is added.
+- **NetApp rows in TC-R1-01**: NetApp block iSCSI provides an IP data path (NetApp NFS is unsupported
+  by the current profile), but the current shared-SVM profile lacks the separate SVM routing contexts
+  needed for overlapping VirtualNetworks; these rows remain blocked on a qualified profile rather than
+  on absence of an IP path.
 - **Storage assignment source (IC-1)**: the cases assume Storage supplies the VirtualNetwork-scoped
   assignment with a stable identity. Until Storage confirms the handoff, TC-R1-01, TC-R2-01 and
   TC-R2-05 cannot be automated against a stable contract.

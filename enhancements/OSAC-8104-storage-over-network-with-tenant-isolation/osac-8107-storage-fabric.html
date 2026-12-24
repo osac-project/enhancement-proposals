@@ -324,7 +324,11 @@
       </div>
       <figcaption>The two leaves are VTEPs, with no spine in this example. The edge device is the only standalone
         gateway; the IP gateways for the storage VLANs are logical interfaces on leaf-2. The hub box shows one
-        representative VM worker, not the full hub inventory. Both CNodes share leaf-2 for this illustration.</figcaption>
+        representative VM worker, not the full hub inventory. Both CNodes share leaf-2 for this
+        illustration. This path assumes a qualified backend, such as VAST tagged VIP pools or NetApp
+        with separate SVM routing contexts, that returns each request natively on the storage VLAN and
+        gateway it arrived through; Pure FlashBlade is initially unqualified for overlapping
+        VirtualNetworks.</figcaption>
     </figure>
   </section>
 
