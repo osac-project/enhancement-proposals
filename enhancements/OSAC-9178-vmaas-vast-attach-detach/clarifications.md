@@ -1,0 +1,405 @@
+# Clarification Log — OSAC-9178
+
+## Status
+
+- Rounds completed: 1 (all Round 1 questions answered)
+- Open gaps: 0
+- Exit criteria met: Yes
+
+## Session decisions summary
+
+D1–D9 (session seeding): epic-level scope; Jira+session as requirements
+source; OSAC-7749 obsolete; credentials as dependency; OSAC-9317 assumed
+complete; CSP tenants out of scope with mutually exclusive registration;
+OSAC-4884 superseded; this epic delivers the internal API; Fulfillment path
+replaces direct proxy for CaaS and VMaaS.
+
+D10–D14 (Round 1): caller-agnostic API with VM-lifecycle-only trigger
+surface; persisted error states with consumer propagation, VM reaction out of
+scope; both deployment topologies; bounded completion without numeric
+latency; clean cutover with architect-flagged removal-vs-flag decision.
+
+## Session Decisions (pre-clarify, from working session)
+
+Decisions made while establishing context for this PRD. Recorded here so
+`/draft` treats them as binding.
+
+### S1: Design target is the Epic; stories come later
+
+**Question (implicit):** Is this PRD for the Epic OSAC-9178 or one of its
+future stories?
+
+#### Answer
+
+The design and PRD target the Epic. Stories will be created from the design
+later, in accordance with the agentic flow.
+
+#### Impact
+
+The PRD scopes the whole epic: the internal API, the CSI driver attach
+rewrite, the operator/feedback path, and deployed VAST validation. Story
+breakdown is out of the PRD.
+
+#### Decision (D1)
+
+PRD and design cover the full epic scope; Jira stories are derived from the
+design afterwards.
+
+---
+
+### S2: No PRD exists; requirements come from Jira plus this session
+
+#### Answer
+
+No PRD was published for OSAC-9178 or its parent Feature. Requirements are
+drawn from the Jira issues (OSAC-9178, OSAC-8957, OSAC-3278) and the
+clarifications in this log.
+
+#### Impact
+
+The PRD is the first formal requirements document for this work; it must
+consolidate epic AC, feature DoD, and the OSAC-3278 contract scope into
+enumerable requirements.
+
+#### Decision (D2)
+
+Jira epic/feature text plus this clarification log are the authoritative
+requirements sources.
+
+---
+
+### S3: OSAC-7749 design is obsolete
+
+#### Answer
+
+The OSAC-7749 design ("Volume API owns VMaaS volume provisioning
+end-to-end") will not be implemented as written. It predates the decision to
+use osac-csi-driver for VMaaS.
+
+#### Impact
+
+OSAC-7749 is historical context only, not a constraint. The provisioning
+path reality (OSAC CSI → private Volume API) is assumed as delivered
+infrastructure.
+
+#### Decision (D3)
+
+Do not treat OSAC-7749 as binding; the OSAC CSI provisioning path is the
+assumed baseline.
+
+---
+
+### S4: CSI credential work (OSAC-9179) is a dependency, not in-epic scope
+
+#### Answer
+
+Everything related to credentials will be implemented as part of the parent
+Feature, but probably not in this epic. The internal attach API must carry
+tenant context the same way the existing CreateVolume call does (the CSI
+driver is tenant-scoped today).
+
+#### Impact
+
+Credential issuance/mechanics are listed as an external dependency. The PRD
+requires tenant-scoped authorization for publish/unpublish, without
+specifying the credential mechanism.
+
+#### Decision (D4)
+
+Tenant-scoped identity for the internal API is a requirement; the credential
+mechanism (OSAC-9179) is a dependency outside this epic.
+
+---
+
+### S5: DataVolume routing (OSAC-9317) is assumed complete
+
+#### Answer
+
+OSAC-9317 ("Route DataVolumes through OSAC CSI and attribute Volume
+ownership") is work-in-progress and will be implemented before this epic's
+stories start.
+
+#### Impact
+
+The PRD assumes DataVolumes already route through OSAC CSI with Volume
+ownership attribution. Listed as a dependency.
+
+#### Decision (D5)
+
+OSAC-9317 is a prerequisite dependency, not in-epic scope.
+
+---
+
+### S6: CSP-managed tenants are out of scope; registration is mutually exclusive
+
+#### Answer
+
+CSP tenants' DataVolumes do not pass through osac-csi-driver at all — they
+keep the existing VMaaS-controller registration and are out of scope for this
+design. Registration is mutually exclusive by tenant type: VMaaS-controller
+registration for CSP tenants, OSAC CSI registration for OSAC-managed
+tenants. There is no dual-registration case.
+
+#### Impact
+
+The "existing CSP-managed path still works" acceptance criterion is a
+non-interference requirement. The PRD explicitly narrows OSAC-9185's per-disk
+route resolution: no mixed-disk VMs, no per-disk route resolution logic.
+
+#### Decision (D6)
+
+Registration owner is determined by tenant type; dual/mixed registration is
+out of scope. CSP-path non-interference must be verified.
+
+---
+
+### S7: OSAC-4884 is superseded
+
+#### Answer
+
+OSAC-4884 was an obsolete planning effort for attach/detach independent of
+VAST support. No design exists for it. Its stories may be mined for ideas
+only.
+
+#### Impact
+
+OSAC-4884 imposes no requirements. This PRD/design is the operative
+requirements and architecture source.
+
+#### Decision (D7)
+
+OSAC-4884 is non-binding reference material.
+
+---
+
+### S8: This epic delivers the internal StorageControlPlane API
+
+#### Answer
+
+The stories created from this design deliver the internal Fulfillment
+PublishVolume/UnpublishVolume API itself (proto, server, persistence,
+orchestration, authorization). One of the stories adds the API. OSAC-3278
+remains the umbrella contract ticket.
+
+#### Impact
+
+The PRD includes the internal API as an in-scope deliverable with its
+authorization requirements (per OSAC-3278: CSI/component identities allowed,
+CSP-admin access blocked).
+
+#### Decision (D8)
+
+The internal StorageControlPlane API is delivered by this epic; OSAC-3278 is
+the contract umbrella.
+
+---
+
+### S9: Fulfillment-mediated attach/detach replaces the direct vendor proxy for both CaaS and VMaaS
+
+#### Answer
+
+The replacement applies to both CaaS and VMaaS deployments. Either the
+existing direct-proxy implementation is removed altogether or a transition
+flag ("use-direct-proxy-for-attach") is added; the user leans toward removing
+it. Whether removal vs. flag is a design decision — flagged to be re-raised
+as an explicit open point during design drafting.
+
+#### Impact
+
+The PRD states the end-state requirement: all deployments route
+publish/unpublish through Fulfillment. The removal-vs-flag mechanism and any
+CaaS migration path are design-phase questions.
+
+#### Decision (D9)
+
+End state: publish/unpublish always route through Fulfillment (CaaS and
+VMaaS). Removal vs. transition flag is deferred to design.
+
+---
+
+## Round 1 — lifecycle, failure visibility, acceptance, and migration
+
+### R1.Q1: Attach/detach lifecycle surface and caller-agnostic API
+
+**Question:** Since VM hot-plug and public API changes are out of scope, is
+the only attach/detach surface in this delivery the VM lifecycle — publish
+when the VM starts (boot and data disks, driven by kubevirt's
+VolumeAttachment when the virt-launcher pod schedules), unpublish when the VM
+is stopped or deleted — with no attach-existing-disk-at-create (OSAC-5888
+territory) and no detach-without-VM-removal? And does anything in this
+delivery need to preserve future reusability of the attach path?
+
+#### Answer
+
+Yes, the VM lifecycle is the only trigger surface for this delivery; a VM
+hot-plug API is still not needed. However, nothing in the implementation
+should prevent future use of the same path: when the osac-csi-driver calls
+the Fulfillment attach API, there is no reason that API could not later be
+called from, say, the UI or osac-cli. The behavior must be the same
+regardless of caller.
+
+#### Impact
+
+The PRD scopes this delivery's trigger surface to the kubevirt/CSI VM
+lifecycle (attach at VM start for boot and data disks; detach at VM stop or
+deletion) and keeps hot-plug and attach-existing-at-create out of scope. It
+adds an explicit extensibility requirement: the internal
+PublishVolume/UnpublishVolume API is a Fulfillment-owned, caller-agnostic
+volume-attach capability — the CSI driver is its first consumer, not its
+defining one. Future callers (UI, CLI, other OSAC components) must get
+identical behavior without re-implementation.
+
+#### Decision (D10)
+
+The internal attach/detach API contract must be caller-agnostic and free of
+CSI- or VM-lifecycle-specific assumptions; this delivery's only trigger
+surface is the VM lifecycle (no hot-plug, no attach-existing-at-create).
+
+---
+
+### R1.Q2: Attach failure visibility and error propagation
+
+**Question:** When attach fails (array error, capacity, connectivity), what
+is the minimum user-visible signal this epic commits to? (a) failure state on
+the Volume record plus an actionable VM-start error through existing status
+surfaces, (b) internal state/logs only, or something in between?
+
+#### Answer
+
+Something in between. The attach error state must be stored in the
+fulfillment service as an explicit error on the volume record. The
+osac-csi-driver, which polls or gets notified by the fulfillment service,
+must also become aware of the error. However, an attach error must not be
+required to prevent the VM from starting — a failing data volume should not
+necessarily fail the whole VM. Since storage is a low-level infrastructure
+component, VM-related logic (how to react to the error) remains out of scope.
+As for logs: attach should be logged only in alignment with the logging
+strategy of other actions — whether we log volume creation (success or
+failure) should determine whether we log attach the same way.
+
+#### Impact
+
+The PRD requires: (1) attach/unpublish failures are persisted as explicit,
+first-class error states on the fulfillment Volume record; (2) the error
+propagates to the calling consumer (the CSI driver) so it can report the
+failure through standard CSI error semantics to Kubernetes; (3) how the VM or
+VMaaS reacts to an attach failure is explicitly a non-goal — storage reports
+state, VM-layer policy is elsewhere; (4) logging parity with the existing
+volume create/delete lifecycle operations rather than a new logging
+convention. VM-reaction behavior and richer tenant-facing error reporting are
+out of scope.
+
+#### Decision (D11)
+
+Attach/detach failures are persisted as explicit error states on the Volume
+record and propagated to the calling consumer; VM-layer reaction to storage
+errors is out of scope; logging follows existing volume-lifecycle
+conventions.
+
+---
+
+### R1.Q3: Deployment topology and acceptance environment
+
+**Question:** Should the PRD pin deployed acceptance to a remote VMaaS
+workload cluster (per the parent feature DoD's "standalone OSAC CSI
+workload-cluster installer"), or is hub-hosted VMaaS acceptable for this
+epic's validation?
+
+#### Answer
+
+Both deployment topologies must be supported. Assume the osac-csi-driver can
+be installed on the VMaaS workload cluster (the target cluster) when it is
+different from the hub cluster; it may also be installed on the hub cluster
+when the hub cluster is itself the workload cluster. The current origin/main
+branch already contains the code that installs the osac-csi-driver on the hub
+cluster; the PR enabling installation on a remote target cluster is on the
+way.
+
+#### Impact
+
+The PRD requires the attach/detach flow to work in both topologies: CSI
+driver co-located with Fulfillment (hub = workload cluster) and CSI driver
+remote from the hub. This is precisely the assumption the current direct
+vendor-proxy implementation gets wrong, so the design must not assume the
+driver and the vendor controller or Fulfillment share a cluster. The
+remote-target installer capability (in-flight PR) is listed as a dependency
+for remote-topology validation.
+
+#### Decision (D12)
+
+Both hub-hosted (hub = workload cluster) and remote VMaaS workload-cluster
+deployments are supported; no co-location assumption between the CSI driver,
+Fulfillment, and the vendor controller.
+
+---
+
+### R1.Q4: Attach timeliness requirement
+
+**Question:** Is there a concrete expectation for how long attach should
+take under normal conditions (how much latency the Fulfillment-mediated path
+may add to VM start time), or should the PRD only require bounded completion
+with retries and backoff?
+
+#### Answer
+
+There is no specific number. The PRD should only require bounded completion
+with retries and backoff. No numeric latency budget is committed at this
+point.
+
+#### Impact
+
+The PRD states a non-functional requirement qualitatively: publish/unpublish
+operations complete or fail within a bounded time, with retries and backoff
+on transient failures. No numeric target is promised; any measurable latency
+budget is deferred to design and testing.
+
+#### Decision (D13)
+
+Attach/detach require bounded completion with retries and backoff; no
+numeric latency commitment.
+
+---
+
+### R1.Q5: CaaS migration and direct-proxy removal strategy
+
+**Question:** Do existing CaaS deployments need a transition path (direct
+vendor proxy stays functional until clusters are upgraded/reconfigured), or
+is a clean cutover in one release acceptable? This also decides whether
+"remove the direct proxy entirely vs. keep a transition flag" remains a live
+design question.
+
+#### Answer
+
+A clean cutover in one release is the preferred strategy. However, during
+review the architects may come to a different conclusion — draw their
+attention to this point: mention that alternatively a feature flag (for
+example, "use-direct-proxy-for-attach") can be kept, and state that this
+requires their decision.
+
+#### Impact
+
+The PRD commits to the end state — the direct vendor-proxy attach path is
+removed and all deployments (CaaS and VMaaS) route publish/unpublish through
+Fulfillment — with a clean cutover as the working migration strategy. The
+design document must present the removal-vs-feature-flag choice as an
+explicit open decision point for architect review, documenting the feature
+flag alternative alongside the recommended clean cutover.
+
+#### Decision (D14)
+
+Clean cutover in one release is the working strategy; the design must flag
+removal vs. feature flag as an explicit architect decision point.
+
+## Remaining Gaps
+
+None — all Round 1 questions resolved. Deferred items tracked for the design
+phase:
+
+- Removal vs. feature flag for the direct-proxy path — flagged for architect
+  decision during design review (D14)
+- CSI driver wait mechanism for async completion (poll, long-RPC, or
+  streaming) — deferred by the OSAC-2872 design; the design phase must
+  decide
+- Idempotency and retry semantics for (volume, node) pairs — design phase
+- Kubevirt attach trigger details (VolumeAttachment lifecycle) — design
+  phase, informed by D10's caller-agnostic contract
