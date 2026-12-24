@@ -74,8 +74,8 @@ The planned tiers and harnesses for each ID are mandatory in the evidence matrix
 |---|---|---|
 | IC-1 | high | automated |
 
-**Steps:** 1. Select A, change to B, then clear in the DiskImage editor, saving each operation. → 2. Reload the editor after each save.
-**Expected:** The persisted editor state matches each authorized selection and the final empty configuration.
+**Steps:** 1. Select A, change to B, then clear in the DiskImage editor, saving each operation. → 2. Reload the editor after each save. → 3. As a caller that cannot discover a configured Secret, open the same DiskImage details.
+**Expected:** The persisted editor state matches each authorized selection and the final empty configuration. A redacted configured reference renders only a non-linking “configured” state; it exposes no Secret identity, does not prefill the editor, and does not grant selection permission.
 
 ### L2: Immediate existence/type/authority validation
 
@@ -236,11 +236,11 @@ outcome, not private-row assertions. (L3/L4/L8; User; PR #477)
 ##### Steps
 1. Compare hidden-source configured/unconfigured controls through public/private tenant get/list, filters, sort/pagination, selectors, create/update responses, CLI JSON/text and UI details — including ComputeInstance **public** status and conditions during and after credential copy.
 2. Submit guessed protected IDs and nonexistent controls in the same undiscoverable scope, then trigger inherited acquisition failures.
-3. Check all captured responses/output for identity, value, origin, nonempty marker, field-dependent membership differences, and any Ready/condition that appears only when a protected Secret was selected.
+3. Check all captured responses/output for identity, value, origin, field-dependent membership differences, and any Ready/condition that appears only when a protected Secret was selected. DiskImage `status.pull_secret_set` is the allowed presence signal and carries no id or name.
 
 ##### Expected Results
-- Neither identity nor inherited-secret presence is disclosed on any **tenant-visible** surface (including no public `PullSecretReady` / equivalent); unauthorized reuse and nonexistent controls in the same undiscoverable scope have identical generic denial codes/text (`InvalidArgument` / “not found” style — not a distinct `PermissionDenied` oracle); errors name no protected source. Authorized normal selections retain visibility on Get when discoverable.
-- List filters (and equivalent membership probes) that reference `spec.pull_secret` are **rejected** with `InvalidArgument` so a hidden reference cannot change which images are returned; redaction of the response field alone is not sufficient evidence.
+- Secret identity is not disclosed on any **tenant-visible** surface. DiskImage responses may set `status.pull_secret_set` when a secret is stored and `spec.pull_secret` is omitted. Public ComputeInstance status must not show `PullSecretReady` or any condition that appears only when a protected Secret was selected. Unauthorized reuse and nonexistent controls in the same undiscoverable scope have identical generic denial codes/text (`InvalidArgument` / “not found” style — not a distinct `PermissionDenied` oracle); errors name no protected source. Authorized normal selections retain visibility on Get when discoverable.
+- List filters (and equivalent membership probes) that reference `spec.pull_secret` or `status.pull_secret_set` are **rejected** with `InvalidArgument` so a hidden reference cannot change which images are returned; redaction of the response field alone is not sufficient evidence.
 - Timing analysis is not claimed covered by these content/membership checks.
 
 #### TC-L5-03: Provisioner transport confidentiality
@@ -255,7 +255,7 @@ outcome, not private-row assertions. (L3/L4/L8; User; PR #477)
 3. Attempt tenant Secret read and pod-mount access to any staging location (there is no hub handoff Secret).
 
 ##### Expected Results
-- Tenant-visible records never show sentinel, source identity, or Ready/presence of a protected pull-secret.
+- Tenant-visible provision records never show the sentinel, the source identity, or a Ready condition that appears only when a protected pull-secret was selected. DiskImage `status.pull_secret_set` may still report that a secret is stored.
 - Trusted handoff may call `Secrets.Get` on the selected id only; ordinary job output still contains neither id nor bytes.
 - Tenant cannot retrieve/mount credential material. Supported runtime placement is prerequisite G1.
 
@@ -271,7 +271,7 @@ outcome, not private-row assertions. (L3/L4/L8; User; PR #477)
 - Same tenant image is viewed by an authorized secret discoverer and an image editor without secret discovery; both use real API, CLI and UI.
 
 **Steps:** 1. Read/list the image as both identities in all three surfaces; the hidden viewer changes an unrelated image property. → 2. Read as the authorized discoverer, then explicitly clear as an authorized selector.
-**Expected:** Only the discoverer sees the source reference; unrelated masked update preserves it; authorized clear removes it. No hidden-value placeholder or populated flag is returned.
+**Expected:** Only the discoverer sees the source reference. When the reference is omitted, `status.pull_secret_set` is true and the response has no Secret id, name, or placeholder reference. An unrelated masked update preserves the stored secret; an authorized clear removes it and `pull_secret_set` is then false.
 
 ### L7: Independent active DiskImage deletion guards
 

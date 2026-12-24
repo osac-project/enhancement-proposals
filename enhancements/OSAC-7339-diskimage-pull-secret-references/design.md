@@ -122,7 +122,7 @@ id comes only from the accept-time CI choice.
 | `DiskImageSpec.pull_secret` | `SecretReference` | No | Existing `SECRET_TYPE_PULL_SECRET`. Empty / cleared = no image-level Secret. |
 
 ```proto
-SecretReference pull_secret = 8; // DiskImageSpec; confirm number at gen time
+SecretReference pull_secret = 10; // DiskImageSpec
 ```
 
 Same DiskImage Create / Get / List / Update APIs. Validation reuses
@@ -136,7 +136,12 @@ triggers (same idea as migration 111) for DiskImage refs and pending
 boot copies. No new business tables.
 
 **CLI / UI:** set, change, or clear `pull_secret` on DiskImage; only list
-Secrets the caller may discover. Clear removes the DiskImage link only.
+Secrets the caller may discover. Clear removes the DiskImage link only. When
+the reference is visible, the UI and CLI render its name. When it is redacted
+but `status.pull_secret_set` is true, the UI renders a non-linking
+“configured” state and the CLI reports that a pull secret is set, without a
+Secret id, name, project, or tenant. The UI does not preselect a hidden Secret
+in an editor or treat the presence bit as selection permission.
 
 **Errors:** malformed / missing / wrong type / undiscoverable →
 `InvalidArgument` (generic “not found”; do not distinguish hidden vs
@@ -149,10 +154,13 @@ Tenant image-download failures stay generic (no Secret id in text).
   Secret (for set/change).
 - Create ComputeInstance: may use the DiskImage; no Secret discover/read
   required.
-- Create / Get / List / Update / CLI describe: omit `pull_secret` entirely
-  when the caller cannot discover that Secret.
-- List rejects CEL filters on `spec.pull_secret` (and nested paths) with
-  `InvalidArgument`.
+- Create / Get / List / Update / CLI describe: omit `pull_secret` when
+  the caller cannot discover that Secret. `status.pull_secret_set` is
+  true in that case, with no id or name. It is false when no pull secret
+  is stored.
+- List rejects CEL filters on `spec.pull_secret` (and nested paths) and
+  on `status.pull_secret_set` with `InvalidArgument`. The presence bit is
+  computed on the response and is not stored.
 
 ### Guard Rails
 
@@ -187,7 +195,7 @@ copy on the target cluster, not the original Secret.
 
 | Place | Change |
 |---|---|
-| `disk_image_type.proto` | `pull_secret` |
+| `disk_image_type.proto` | `pull_secret`; output-only `status.pull_secret_set` |
 | DiskImage servers | Validate / clear / redact / reject List filters |
 | CI accept path | Save id/empty + scope; start delete hold |
 | CI reconciler | Project retained id onto CI CR (fulfillment Secret ref) |
@@ -199,19 +207,21 @@ copy on the target cluster, not the original Secret.
 
 | UI / surface | Proto / CR | Notes |
 |---|---|---|
-| DiskImage `pull_secret` | `DiskImageSpec.pull_secret` | Omit if viewer cannot discover Secret |
+| DiskImage `pull_secret` | `DiskImageSpec.pull_secret`, `DiskImageStatus.pull_secret_set` | Show the reference only when discoverable. Otherwise render a non-linking “configured” state when `pull_secret_set` is true; never prefill the hidden reference or expose its identity. |
 | (private CI) | Saved id or empty + scope | Accept save; projected on CI CR |
 | (private) | `PullSecretReady` | Hold release only; not tenant-visible |
 
 ### Implementation Details/Notes/Constraints
 
-Proto field number `8` is proposed (`uefi_support` uses `7`); confirm at
-generation time.
+`pull_secret` uses field number `10`, after `sha256_digest` (`8`) and
+`minimum_boot_volume_size_gib` (`9`).
 
 ### Security Considerations
 
-Omit undiscoverable `pull_secret` on DiskImage responses. Keep
-`PullSecretReady` private. The CI CR fulfillment Secret ref is a platform
+Omit undiscoverable `pull_secret` on DiskImage responses, and set
+output-only `status.pull_secret_set` so the response still says a secret
+is stored. That flag carries no id or name. Keep `PullSecretReady`
+private. Do not copy it onto tenant-visible ComputeInstance status. The CI CR fulfillment Secret ref is a platform
 handoff (same idea as `userDataFulfillmentSecretRef`), not a tenant
 discovery path. Trusted Get callers must use only the saved id, check
 scope + type, and keep id/bytes out of ordinary logs and job vars.
