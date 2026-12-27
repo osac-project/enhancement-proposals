@@ -675,7 +675,7 @@ Verified against `private_compute_instances_server_test.go`: the cross-project C
 
 **Tier / owner:** E2E / [QE]. **Source DEV case:** TC-NFR2-01 (its Create rows; DEV's deployed spec is skipped under OSAC-8472).
 **Boundary:** two real tenants and the real tenancy checks behind the public `ComputeInstances/Create`, with the reference rejected at lookup. The VM specs select a WINDOWS-family DiskImage (`windows_disk_image`, a suite-local fixture mirroring `default_disk_image` with `GUEST_OS_FAMILY_WINDOWS`), so an OS-type mismatch cannot be the rejection cause and the rows prove the access isolation of `WINDOWS_USER_DATA` Secrets; the OS/type mismatch rows stay with DEV (TC-FR3-02). Rejected requests never reach the operator, so no VM is provisioned and no guest runs.
-**Deployed-only risk:** real Keycloak identities in two tenants and a real project membership decide what the caller can see. The in-process DEV tests use a tenancy double, and the Kind `it/` spec for this path is skipped (OSAC-8472), so no active spec checks real cross-tenant and cross-project isolation.
+**Deployed-only risk:** real Keycloak identities in two tenants and a real project membership decide what the caller can see. The in-process DEV tests use a tenancy double, and the Kind `it/` spec for this path is skipped (OSAC-8472), so these rejection rows are the only active deployed coverage of real cross-tenant and cross-project Secret-reference isolation.
 
 ##### Preconditions
 
@@ -827,7 +827,7 @@ no key is invented.
   Kind `it/` integration boundary (design, Integration Tests; `[DEV]`-owned)
   uncovered until OSAC-8472 un-skips; no deployed evidence for
   Windows VM acceptance. The only deployed spec is the skipped `XIt`; TC-NFR2-03
-  is a rejection-isolation case on a Linux image and is not a substitute. See the
+  is a rejection-isolation case on a Windows-family image and is not a substitute. See the
   deployed-tier gaps. Owner: the fulfillment-service `[DEV]` owner. Tracking:
   [OSAC-8472](https://redhat.atlassian.net/browse/OSAC-8472).
 - **FR-7 and FR-8** are design-owner extensions that the PRD does not state; their
@@ -858,7 +858,7 @@ would record ownership but would not count as coverage.
   in `fulfillment-service/it/it_windows_user_data_secret_test.go`, is skipped
   until the OpenBao JWT login race is fixed, and no deployed case is planned
   here. TC-NFR2-03 covers only rejection isolation of foreign references (on a
-  Linux image); it is not a substitute for the positive path or for the skipped
+  Windows-family image); it is not a substitute for the positive path or for the skipped
   spec's other rows. Unresolved. Owner: the fulfillment-service `[DEV]` owner.
   Tracking: [OSAC-8472](https://redhat.atlassian.net/browse/OSAC-8472) (the
   skip only).
@@ -877,7 +877,7 @@ would record ownership but would not count as coverage.
   design (Integration Tests) requires the Kind `it/` suite to reject non-UTF-8
   input, but the active Kind spec sends only UTF-8 text, including the
   UTF-8-text-declaring-UTF-16 row; it has no raw invalid-byte row. Raw bytes
-  are covered in process (TC-FR2-04) and, proposed, by the deployed `[QE]` case
+  are covered in process (TC-FR2-04) and by the deployed `[QE]` case
   TC-FR2-07, which does not replace the Kind `it/` row. Separate from the FR-3
   gap. Unresolved. Owner: the fulfillment-service `[DEV]` owner: add a Kind
   `it/` raw-byte row, or align the design with the UTF-8-only spec.
