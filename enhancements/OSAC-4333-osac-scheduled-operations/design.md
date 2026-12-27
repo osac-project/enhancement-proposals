@@ -29,14 +29,14 @@ flowchart LR
 1. Fulfillment saves a new schedule and publishes an event. The scheduler reads schedules at startup and adjusts its timers when schedules change. After a disconnect it reads the current schedules and recovers any edits it missed before resuming affected schedules.
 2. Each schedule uses a five-field cron expression and an IANA time zone. If clocks skip a scheduled time, such as 02:30 on a spring-forward day, mark that run MISSED. It cannot block another action. If clocks repeat a scheduled time, run at its first occurrence. [Locked: D3]
 3. Use the schedule settings that were in effect when the run was due. If two edits take effect in the same minute, use the higher version. Keep old settings and grant references while a run can still use them.
-4. Compare actions due in the same UTC minute for the same VM and tenant. Check the service account’s permission for each action before deciding whether the actions conflict. Record each run’s decision before moving to the next due time.
+4. Compare actions due in the same UTC minute for the same VM and tenant. Check the service account’s permission for each action before deciding whether the actions conflict. Save the group’s members and decisions in the scheduler’s durable storage before advancing schedule progress.
 5. Request VM power changes through ComputeInstances.Update. Use VM feedback to record the outcome in the schedule’s status. Fulfillment publishes that update as an event.
 
 ### VM power integration for 0.7
 
-Start sets the run strategy to Always. Stop sets it to Halted. If authorized Starts and Stops are due together, mark all conflicting runs MISSED. An unauthorized Stop fails and does not block an authorized Start. Two eligible Starts can share one VM update. Before accepting the update, check each run’s due time, schedule and permission. Mark the run FAILED if the VM is gone or permission cannot be verified.
+Start sets the run strategy to Always. Stop sets it to Halted. If authorized Starts and Stops are due together, mark all conflicting runs MISSED. An unauthorized Stop fails and does not block an authorized Start. Eligible runs that request the same power change can share one VM update. Before accepting the update, check each run’s due time, schedule and permission. Mark the run FAILED if the VM is gone or permission cannot be verified.
 
-A write that starts at or after the cutoff yields MISSED. An update that passes the time check can commit after the cutoff. A newer accepted power change takes precedence. Enable dispatch once the Update and authorization contracts below are settled.
+Check the cutoff at the guarded VM write. If the check happens at or after the cutoff, mark the run MISSED. If the write passes the check and commits, it counts even if the commit comes after the cutoff. A newer accepted power change takes precedence. Enable dispatch once the Update and authorization contracts below are settled.
 
 A run succeeds when reliable VM feedback confirms the requested state. The proposed timeout is five minutes, subject to the feedback policy below. [Locked: D4]
 
@@ -52,7 +52,7 @@ A run succeeds when reliable VM feedback confirms the requested state. The propo
 2. Keep Fulfillment CRUD and its existing one-transaction-per-gRPC-request model. The scheduler owns dispatch and recovery.
 3. A delayed Start or Stop cannot override a newer accepted power request.
 4. Advance schedule progress only after the group decision is recorded.
-5. Use the same authorization state for accepting an action and revoking its permission.
+5. Order permission revocation and action acceptance against the same authorization state so neither can race past the other.
 
 ## API and Access Changes
 
@@ -77,13 +77,13 @@ The latest run is the one due most recently. If a 10:00 Start completes after a 
 
 ## Observability
 
-Measure delays, outcomes by reason and event backlog age. Audit schedule and permission changes. Log run IDs and accepted power-change sequences.
+Measure how late runs start, how long they take to complete, outcomes by reason, and how long events wait to be published. Audit schedule and permission changes. Log run IDs and accepted power-change sequences.
 
 ## Security
 
 To create or edit a schedule, the caller needs permission to write the schedule, perform the action, and authorize the tenant service account for that action and target. Audit the scheduler and service account separately. The creator leaving the tenant does not revoke the account’s grant. [Locked: D5]
 
-If revocation follows acceptance, the scheduler can still report the outcome. Before accepting a new run, verify the permission for the settings that produced it. Block the action if verification fails or revocation committed first.
+If revocation follows acceptance, the scheduler can still recover the accepted action and report its outcome. For a new run, verify the permission for the schedule version that produced it. The permission check must hold through the commit that accepts the action. Block the action if verification fails or revocation committed first.
 
 ## Scale
 
@@ -104,10 +104,10 @@ Deploy a separate scheduler pod and subproject with its own durable storage. It 
 | Schedule (Fulfillment) | Spec holds recurrence and action. Status holds scheduler-reported results. Metadata holds tenant and attribution |
 | Revisions (scheduler) | Schedule version, effective UTC minute, action, cron, zone and grant reference |
 | Due group (scheduler) | Tenant, target, UTC minute, member revisions, occurrence decisions and dispatch evidence |
-| Schedule progress (scheduler) | Last UTC minute checked for due runs |
+| Schedule progress (scheduler) | Last UTC minute for which all due runs have been accounted for |
 | Event publication | ScheduledOperation status snapshot through existing object changes |
 
-Reuse ComputeInstanceReference and ServiceAccountReference. Resolve and save IDs within the schedule’s tenant. Look up VMs by project and name, and service accounts by name in the default project.
+Reuse ComputeInstanceReference and ServiceAccountReference. Resolve and save IDs within the schedule’s tenant. Look up a VM by ID or by project and name. Look up a service account by ID or by name in the default project.
 
 ```proto
 message ScheduledOperation {
@@ -164,14 +164,14 @@ Resolve the service account on create or authorized edit. Use UserReference for 
 
 ### Gotchas
 
-- Once deletion is marked, no new runs can start. Consider a finalizer so accepted runs can report before removal. Set a cleanup deadline for scheduler failures. The VM update must still check for deletion.
+- Once deletion is marked, no new runs can start. Consider a finalizer so accepted runs can report before removal. Set a cleanup deadline for scheduler failures. Block acceptance if deletion was marked before the VM update commits.
 - Schedules survive target deletion. A future multi-target schedule can remain when some or all targets disappear.
 - New handlers define target, permission, grouping, acceptance and observation.
 
 ## Validation Strategy
 
 - Unit tests cover skipped and repeated times when clocks change, including a skipped run due alongside a valid action.
-- Component tests cover schedule edits, restart recovery, permission races and VM updates.
+- Component tests cover choosing the right schedule version, recovering saved groups after a restart, permission races, and the agreed VM Update contract.
 - Contract tests cover public CRUD, tenant boundaries and Events compatibility.
 - Deployed VMaaS tests cover actual VM feedback and user journeys. See [testplan.md](testplan.md).
 
@@ -190,23 +190,23 @@ None.
 
 ### Schedule revision recovery
 
-Try private Events Watch with a stable consumer group to replay schedule changes after a disconnect. Receiving an event does not prove the scheduler saved it. Test a crash between those steps. If replay leaves a gap, recover the missing versions from retained history before resuming affected schedules. Record missed runs without running them later.
+Try private Events Watch with a stable consumer group to replay schedule changes after a disconnect. Receiving an event does not prove the scheduler saved it. Test a crash between those steps. If replay leaves a gap, recover the missing versions from retained history before resuming dispatch or advancing progress for affected schedules. Record missed runs without running them later.
 
 ### VM completion evidence
 
-Prefer a short grace period for fresh VM feedback. The handler requests the change once and waits for normal feedback. It can report success if the VM reaches the requested state before a newer power change takes precedence. This option extends the deadline.
+Prefer a short grace period for fresh VM feedback. The handler requests the change once and waits for normal feedback. It can report success if the VM reaches the requested state before a newer power change takes precedence. This option extends the deadline. If a newer power change is accepted while the run is still pending, mark the pending run FAILED.
 
-With a fixed deadline, the grace period would instead allow delayed reports that prove the VM reached the requested state by the deadline and before any newer power change. If the chosen policy cannot confirm success by the end of the grace period, report FAILED with the expected state.
+With a fixed deadline, the grace period would instead allow delayed reports that prove the VM reached the requested state by the deadline and before any newer power change. Keep a record of when the newer change took precedence so delayed feedback can be checked against it. If the chosen policy cannot confirm success by the end of the grace period, report FAILED with the expected state.
 
-Consider state_transition_time. It records when the VM entered its reported state and stays the same while that state holds. It can fall back to the time the state was observed. Confirm how to compare it with accepted power changes and how to verify a VM that already matches.
+A cached VM phase alone cannot show when the VM reached that state. Consider state_transition_time. It records when the VM entered its reported state and stays the same while that state holds. It can fall back to the time the state was observed. Confirm how to compare it with accepted power changes and how to verify a VM that already matches.
 
 ### Delegated dispatch
 
-Confirm which external changes revoke permission. Record an external revocation in Fulfillment before confirming it took effect. Scheduled actions require permissions Fulfillment can verify.
+Confirm which external changes revoke permission. Record an external revocation in Fulfillment before confirming it took effect. If Fulfillment cannot keep its authorization state in sync with an external permission, that permission cannot be used for scheduled actions.
 
 ### VM Update contract
 
-Confirm how a VM update can check the due minute, permission, schedule deletion and newer power requests within one transaction. A VM version alone cannot detect schedule deletion. If the response is lost, use a proposed execution ID to recover the saved result after newer writes or target deletion. A matching VM state cannot prove that request succeeded.
+Confirm how a VM update can check the due minute, permission, schedule deletion and newer power requests within one transaction. A VM version alone cannot detect schedule deletion. If the response is lost, use a proposed execution ID to recover the saved result after newer writes or target deletion. A matching VM state cannot prove that request succeeded. Check for prior acceptance before retrying.
 
 ### Events history
 
