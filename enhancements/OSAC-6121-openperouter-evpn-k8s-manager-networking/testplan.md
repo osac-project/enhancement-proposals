@@ -32,14 +32,14 @@ TC IDs use `TC-R<requirement>-<sequence>`. `TC-EVPN-*` is an operational ID outs
 
 ## Planning evidence and execution
 
-Source references below are relative to the `osac-project/osac` checkout, not this documentation repository. **None of these suites was executed for this revision.** The role `osac.templates.openperouter_evpn`, lane U's test file, lane K's target and lane L's module do not exist yet; they are part of the implementation. Lanes H and O use existing runners that must be extended with the listed assertions. Preserve the real/faked boundary when recording results.
+Source references below are relative to the `osac-project/osac` checkout, not this documentation repository. **None of these suites was executed for this revision.** The foundation of the role `osac.templates.openperouter_evpn`, lane U's test file and lane K's target exist; the implementation tasks extend them. Lane L's module does not exist yet. Lanes H and O use existing runners that must be extended with the listed assertions. Preserve the real/faked boundary when recording results.
 
 | Lane | Working directory and proposed command/procedure | Prerequisites and dependency boundary |
 |---|---|---|
 | H | `osac-installer/`: `python3 scripts/test-networking-values.py` | Python and Helm; chart render and schema checks only, no cluster. |
 | O | `osac-operator/`: `make test` | Go and downloadable Envtest assets. Real ephemeral API server/etcd; fake AAP and fulfillment clients. No Kind, manager role, OVN-Kubernetes, OpenPERouter or fabric. |
 | U | `osac-aap/`: `uv run pytest tests/unit/test_openperouter_evpn_role.py` | Python/uv. Pure functions of `plugins/filter/openperouter_evpn.py`; no cluster. |
-| K | `osac-aap/tests/integration/`: `uv run ansible-playbook targets/openperouter_evpn/tasks/baseline.yml -e '@common_vars.yml'` | Run `./setup_test_env.sh` first on disposable Kind and `./teardown_test_env.sh` afterward. Real Kubernetes API and the real role through the generic playbook. Fixture CRDs for `L3VNI`, `L2VNI`, `Underlay`, `RouterNodeConfigurationStatus`, ClusterUserDefinedNetwork, MultiNetworkPolicy, NetworkAttachmentDefinition, `IPAMClaim`, NodeNetworkConfigurationPolicy and the cluster `Network`; a fixture sets the network's conditions, creates and removes the NetworkAttachmentDefinition when a namespace gains or loses the Subnet's label, and writes `RouterNodeConfigurationStatus` and the NMState policy conditions. No AAP, OVN-Kubernetes, OpenPERouter or EVPN. The target refuses pre-existing CRDs of these groups. |
+| K | `osac-aap/tests/integration/`: `uv run ansible-playbook targets/openperouter_evpn/tasks/baseline.yml -e '@common_vars.yml'` | Run `./setup_test_env.sh` first on disposable Kind and `./teardown_test_env.sh` afterward. Real Kubernetes API and the real role through the generic playbook. Fixture CRDs for `L3VNI`, `L2VNI`, `Underlay`, `RouterNodeConfigurationStatus`, ClusterUserDefinedNetwork, MultiNetworkPolicy, NetworkAttachmentDefinition, `IPAMClaim`, NodeNetworkConfigurationPolicy, NodeNetworkConfigurationEnactment, NodeNetworkState and the cluster `Network`; a fixture sets the network's conditions, creates and removes the NetworkAttachmentDefinition when a namespace gains or loses the Subnet's label, and writes `RouterNodeConfigurationStatus`, the NMState policy conditions and enactments, and each node's bridges in its `NodeNetworkState`. No AAP, OVN-Kubernetes, OpenPERouter or EVPN. The target refuses pre-existing CRDs of these groups. |
 | L | OSAC root: `uv run pytest -n 0 -x tests/e2e/networking/vmaas/test_vmaas_secondary_interfaces.py` | Deployed Netris VMaaS profile with `secondary_k8s_manager: openperouter_evpn`, every VM-hosting cluster prepared (including the KubeVirt IPAM extensions, KubeMacPool and OpenPERouter v0.3.0 or later), at least two VM-capable nodes, authenticated API client, hub and cluster kubeconfigs, a VM image that runs cloud-init, so user data can turn on DHCP on secondary interfaces ([VMaaS — Guest network configuration](/enhancements/OSAC-1435-vmaas-networking/design.md#guest-network-configuration)), and that accepts a login on the serial console, SSH helper access and a routed external pool. Real fulfillment, operator, AAP, KubeVirt, OVN-Kubernetes, OpenPERouter and Netris. |
 | M | Any directory with authenticated `osac`, `oc`, `virtctl` and SSH: follow [Manual lab procedure](#manual-lab-procedure) and the named case | The lab of lane L, plus read access to the provider's Netris controller and to a leaf's EVPN tables, and a host on the fabric inside a VirtualNetwork's routing domain. No mocked completion. |
 | D | Enhancement-proposals root and the OSAC installation guide: review the linked sections against the named case | Read-only documentation review. No deployed behavior is claimed. |
@@ -351,7 +351,7 @@ Use this for TC-EVPN-01, TC-EVPN-02 and for the command checks of TC-R5-01. Subs
 - Step 9 succeeds and builds the same three kinds of objects as step 1, with `gatewayIPs: ["10.0.2.1/24"]` and the network's `ipam: {mode: Disabled}` and no `subnets` or `excludeSubnets`
 - This case does not run OVN-Kubernetes or OpenPERouter; deployed behavior belongs to the E2E cases
 
-#### TC-R7-02: Bridge mapping policy failure, removal and interrupted runs
+#### TC-R7-02: Missing bridge, bridge mapping policy failure, removal and interrupted runs
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
@@ -360,7 +360,7 @@ Use this for TC-EVPN-01, TC-EVPN-02 and for the command checks of TC-R5-01. Subs
 ##### Preconditions
 
 - **Tier / owner:** Unit + component integration / [DEV], lanes U and K.
-- Lane K: a prepared fixture cluster; the fixture sets the policy's conditions and writes an enactment
+- Lane K: a prepared fixture cluster; the fixture sets the policy's conditions and writes the enactments and the nodes' `NodeNetworkState`
 
 ##### Steps
 
@@ -370,6 +370,10 @@ Use this for TC-EVPN-01, TC-EVPN-02 and for the command checks of TC-R5-01. Subs
 4. Run `delete_subnet` with the policy held at `Available=False` after the role sets the mapping `absent`; release it and run again
 5. Create two Subnets, then delete the first
 6. Run `delete_subnet` with the policy held at `Degraded=True` after the role sets the mapping `absent`; delete the policy, as the support procedure does, and run again
+7. In a fresh case, keep the Subnet's bridge out of one node's `NodeNetworkState` and run `create_subnet`; add the bridge and run again
+8. In a fresh case, do the same with the `L2VNI` listed in that node's `failedResources` with reason `ValidationFailed`
+9. Create a Subnet, take its bridge out of a node's `NodeNetworkState` while its policy stays `Available` and run `create_subnet` again; add the bridge and run once more
+10. In a fresh case, run `create_subnet` with the policy `Available` while one node has no enactment, then with that node's enactment at another `status.policyGeneration` than the policy's `metadata.generation`; then set it to the policy's generation with `Available` True
 
 ##### Expected Results
 
@@ -378,6 +382,10 @@ Use this for TC-EVPN-01, TC-EVPN-02 and for the command checks of TC-R5-01. Subs
 - Step 4: the first run fails `retryable: true` with the policy and the `L2VNI` still present and the mapping `absent`; the second deletes the policy, then the `L2VNI`
 - Step 5: the second Subnet's policy, mapping and `L2VNI` are unchanged
 - Step 6: the first run fails `retryable: true`; the second creates the policy with the mapping `absent`, waits for it, deletes it, then deletes the `L2VNI`
+- Step 7: the first run fails `retryable: true`, names the bridge and the node, and leaves only the `L2VNI`; the second keeps the `L2VNI`'s UID and creates the policy and the network
+- Step 8: `retryable: false` with OpenPERouter's message; no policy and no network is created
+- Step 9: the first run fails `retryable: true`, names the bridge and the node, and changes nothing; the second succeeds and changes nothing
+- Step 10: the task keeps waiting while the enactment is missing or has another generation and at the limit fails `retryable: true` with the policy and the node; it succeeds once the enactment reports the policy's generation
 
 #### TC-R7-03: Subnet re-run, drift and foreign objects
 
@@ -795,20 +803,24 @@ Use this for TC-EVPN-01, TC-EVPN-02 and for the command checks of TC-R5-01. Subs
 ##### Steps
 
 1. Run `delete_network_attachment`, `delete_security_group`, `delete_subnet`, `delete_virtual_network`, in that order
-2. In a fresh case, leave the namespace label and the baseline deny in place (no attachment delete) and run `delete_subnet`
+2. In a fresh case, leave the namespace label and the baseline deny in place (no attachment delete) and run `delete_subnet`; repeat with a test finalizer on the baseline deny, then release it and run again
 3. Hold the network in deletion with a test finalizer and run `delete_subnet`; release it and run again
 4. Run every delete task for resources whose create never ran
 5. Give the Subnet's network foreign owner labels and run `delete_subnet`
 6. In a fresh case, keep one node's enactment at the policy's previous `status.policyGeneration` while the policy reports `Available`, run `delete_subnet`, then advance the enactment's generation with its `Available` condition False, then set it True
+7. Leave a MultiNetworkPolicy whose owner labels name the Subnet and whose manager label names another manager, and run `delete_subnet`
+8. In a fresh case, remove the CRD of the bridge mapping policy and run `delete_subnet`; install it and run again
 
 ##### Expected Results
 
 - Step 1: `delete_subnet` removes the network and waits until it is gone, sets the policy's mapping `absent`, waits for `Available` and for every node's enactment to report the policy's new generation with `Available` True, deletes the policy, then removes the `L2VNI` and waits until it is gone; `delete_virtual_network` then removes the `L3VNI` and waits until it is gone
-- Step 2: the task removes the label, then the baseline, then proceeds as in step 1
+- Step 2: the task removes the label, then the baseline, then proceeds as in step 1; with the finalizer it fails `retryable: true` and leaves the network, the policy and the `L2VNI` until the baseline is gone
 - Step 3: the first run fails while the network exists and the policy and the `L2VNI` remain; the second completes
 - Step 4: every task succeeds and changes nothing
 - Step 5: the task fails and deletes nothing that it does not own
 - Step 6: the task keeps waiting and does not delete the policy while the enactment shows the previous generation; it deletes the policy only once the enactment reports the new one with `Available` True
+- Step 7: the task fails `retryable: false`, names the policy and changes nothing
+- Step 8: the first run removes the network, then fails `retryable: true` with `NMState is not installed on cluster <id>, so the bridge mapping of Subnet <ID> cannot be removed` and keeps the `L2VNI`; the second creates the policy with the mapping `absent`, removes it and then the `L2VNI`
 
 #### TC-R12-02: The primary-role manager's objects in the shared namespace are untouched
 
@@ -916,8 +928,8 @@ Traces to IC-2, IC-3 and IC-6, to lab gates 2 and 8 and to the items the design 
 4. Read the conditions of the new Subnet's ClusterUserDefinedNetwork while `create_subnet` runs for it and after it succeeded, and compare with when the task's wait returns
 5. Create an `L2VNI` whose `vni` another `L2VNI` on the nodes uses (fixture object, not through OSAC); measure the time until every node's `RouterNodeConfigurationStatus` lists it in `status.failedResources`; delete it
 6. For a new VirtualNetwork and a new Subnet, compare when `create_virtual_network` and `create_subnet` finish their waits with when the VRF and the Subnet's VNI appear in OpenPERouter's `vtysh -c "show vrf"` and `vtysh -c "show evpn vni"` on every node, and record which status field or object, if any, turns positive when a node applied the `L3VNI` or the `L2VNI`; also change one node's `Underlay` and compare when its `RouterNodeConfigurationStatus` changes with when the new underlay is in effect
-7. On one node, read `ovs-vsctl get bridge br-hs-<VNI of A> stp_enable`. Create a bridge mapping policy for a new VNI before its `L2VNI` (fixture objects), then the `L2VNI` and a Localnet network, and pass traffic between two VMs on it. Delete that `L2VNI` and list the bridges on every VM-capable node until `br-hs-<VNI>` is gone from all of them; delete a fixture `L3VNI` without `L2VNI`s and list the VRFs until `osac-<l3_vni>` is gone
-8. Set `kubevirt.io/schedulable` to false on a node with a running VM on Subnet A, then back; separately, power off a VM-capable node and create a Subnet
+7. On one node, read `ovs-vsctl get bridge br-hs-<VNI of A> stp_enable`. Create a bridge mapping policy for a new VNI without its `L2VNI` (fixture objects); record the node's nmstate version, the enactment's conditions and message, and the time until the policy is `Degraded`. Create the `L2VNI`, record the time until each node's `NodeNetworkState` lists the bridge, and check whether the policy recovers on its own; if not, follow the recovery in [Support Procedures](design.md#support-procedures). Then create a Localnet network and pass traffic between two VMs on it. Delete that policy and `L2VNI` and list the bridges on every VM-capable node until `br-hs-<VNI>` is gone from all of them; delete a fixture `L3VNI` without `L2VNI`s and list the VRFs until `osac-<l3_vni>` is gone
+8. Set `kubevirt.io/schedulable` to false on a node with a running VM on Subnet A, then back, and read the node's bridges, bridge mappings and enactments; separately, power off a VM-capable node and create a Subnet; separately, set the label to false on a node without VMs, create a Subnet, set the label back to add the node, and follow the node-add steps of [Support Procedures](design.md#support-procedures)
 9. Create secondary-role VirtualNetworks with two Subnets each, in steps of 25 VirtualNetworks up to 250, or until a create exceeds its wait; at each step record the `create_virtual_network`, `create_subnet`, `delete_subnet` and `delete_virtual_network` durations, the NMState enactment time per node, and repeat step 1
 
 ##### Expected Results
@@ -928,8 +940,8 @@ Traces to IC-2, IC-3 and IC-6, to lab gates 2 and 8 and to the items the design 
 - Step 4: the conditions match the design's wait (`NetworkCreated` True, `NetworkAllocationSucceeded` not False) once the network is usable
 - Step 5: the failure appears on every node well within the wait of `create_subnet` (30 polls, 10 seconds apart); the time is recorded
 - Step 6 identifies the positive signal the design's waits and the `UnderlayNotReady` check use; until one is identified, gate 2 stays open
-- Step 7: STP is off; the mapping created first takes effect once the bridge exists; the bridge is removed from every node after the `L2VNI` delete and the VRF after the `L3VNI` delete, and the times are recorded
-- Step 8: the behavior is recorded (whether the VM's secondary interface keeps working, and whether `create_subnet` retries until the node is back); gate 2 passes only when it matches the design's Risks entry
+- Step 7: STP is off; the mapping without a bridge is rejected as the design's `create_subnet` step 3 states, the bridge appears in every `NodeNetworkState` within the wait of `create_subnet`, and the mapping is enacted and carries traffic after the recovery (a different result changes the design); the bridge is removed from every node after the `L2VNI` delete and the VRF after the `L3VNI` delete, and the times are recorded
+- Step 8: the behavior is recorded (whether the VM's secondary interface keeps working, and whether `create_subnet` retries until the node is back, and which mappings of the relabelled and the added node need the recovery); after the node-add steps every mapping of the added node is enacted, with an `Available` enactment of the policy's current generation; gate 2 passes only when it matches the design's Risks entry
 - Step 9 gives the tested numbers of VirtualNetworks and Subnets per cluster that the installation guide states; gate 8 passes once they are recorded
 
 ## Summary and gaps
