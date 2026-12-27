@@ -26,17 +26,17 @@ run happened.
 | ID | Scenario | IC | Priority |
 |----|----------|----|----------|
 | TC-R1-01 | Endpoint access per service and backend (parameterized, 9 rows) | IC-2 | critical |
-| TC-R1-02 | Access intent outside the reserved range or overlapping another set is rejected | IC-3 | medium |
+| TC-R1-02 | Invalid endpoint-set or attachment intent is rejected | IC-3 | medium |
 | TC-R2-01 | Two tenants with identical CIDRs stay isolated, including ordinary egress | IC-1, IC-2 | critical |
 | TC-R2-02 | Two tenants' disks on one shared worker stay isolated | IC-5 | critical |
-| TC-R2-03 | Revoking one tenant's access does not disturb another | IC-2 | high |
-| TC-R2-04 | A `StorageAccess` binding is immutable | IC-2 | medium |
-| TC-R2-05 | One failing endpoint set does not block another | IC-1, IC-2 | high |
+| TC-R2-03 | Revoking one tenant's attachment does not disturb another | IC-2 | high |
+| TC-R2-04 | A `StorageAttachment` is immutable | IC-2 | medium |
+| TC-R2-05 | One failing endpoint set or attachment does not block another | IC-1, IC-2 | high |
 | TC-R3-01 | Unrelated workloads proceed while the path is not ready | IC-4 | high |
 | TC-R4-01 | Tenant workload cannot reach the management endpoint | — | critical |
 | TC-R4-02 | Shared management endpoint operations stay tenant-scoped | — | high |
 | TC-R5-01 | Network readiness is reported separately from storage setup | IC-4 | high |
-| TC-R5-02 | Storage-dependent provisioning waits for the selected binding | IC-4 | high |
+| TC-R5-02 | Storage-dependent provisioning waits for the selected attachment | IC-4 | high |
 | TC-R6-01 | Storage path uses no NATGateway or ExternalIP | IC-2 | medium |
 
 ## Test Cases
@@ -47,7 +47,8 @@ run happened.
 
 - Deployed OSAC with provider networking enabled and a Fabric Manager declaring `storage_isolation`.
 - VAST, NetApp and Pure backends registered, all three coexisting in the same deployment.
-- Storage has supplied a per-tenant assignment for each backend and VirtualNetwork in use.
+- The provider has prepared and configured an endpoint set for each backend in use, and each tenant's
+  attachment to its VirtualNetwork is authorized.
 
 #### TC-R1-01: Tenant uses its assigned endpoint on each service/backend
 
@@ -55,9 +56,9 @@ run happened.
 |-----------------|----------|------------|
 | IC-2 | critical | automated |
 
-**Steps:** 1. Register a tenant endpoint per backend → 2. Create the service workload → 3. Open the
-data connection and read/write data (BM host mount, CaaS PVC I/O, or a VM guest mount over its routed
-tenant network) → 4. Attempt the other tenant's endpoint.
+**Steps:** 1. Prepare a `StorageEndpointSet` and authorized `StorageAttachment` per backend → 2. Create
+the service workload → 3. Open the data connection and read/write data (BM host mount, CaaS PVC I/O, or
+a VM guest mount over its routed tenant network) → 4. Attempt the other tenant's endpoint.
 
 ##### Expected Results
 
@@ -76,22 +77,25 @@ tenant network) → 4. Attempt the other tenant's endpoint.
 Each row requires real storage I/O on the deployed stack. Orchestration or StorageClass creation alone
 does not satisfy the row, and a routed guest check (not just same-subnet L2) is required.
 
-#### TC-R1-02: Access intent outside the reserved range or overlapping another set is rejected
+#### TC-R1-02: Invalid endpoint-set or attachment intent is rejected
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-3 | medium | automated |
 
-**Steps:** 1. Create a `StorageAccess` whose endpoint set contains an address outside every configured
-`excludedIpv4Cidrs` range → 2. Repeat with an address equal to the set's reserved gateway → 3. Create a
-set whose prefix or address overlaps an active set's array-side space, using a different VIP → 4. Bind an
-endpoint set that is already bound to a different VirtualNetwork of the same tenant → 5. Repeat with a
-valid, disjoint, unbound set.
+**Steps:** 1. Create a `StorageEndpointSet` whose subnet is outside the provider-verified storage range
+→ 2. Repeat with a canonical VIP outside its subnet and with a VIP equal to its gateway → 3. Race two
+`StorageEndpointSet` creates with overlapping prefix or addresses, using different VIPs → 4. Create a
+valid set and attach it, then attempt to attach the same set to another VirtualNetwork and attempt an
+unauthorized tenant claim → 5. Retry the successful set and attachment create or reconciliation.
 
-**Expected:** Steps 1–4 are rejected before any fabric job starts, naming the offending address, the
-gateway conflict, the overlapping set, or the existing binding, and store no second binding. Step 5
-creates the binding. Overlapping workload/VirtualNetwork CIDRs remain allowed, and a retry of an existing
-binding is not treated as a second assignment.
+**Expected:** Steps 1–2 are rejected before any attachment or tenant path, naming the invalid range,
+VIP or gateway conflict; a gateway-clashing set never becomes Ready. In step 3 exactly one overlapping
+set reserves space and fabric allocation; the other is rejected, naming the overlap, with no duplicate
+VLAN or CIDR. Step 4 rejects the second and unauthorized attachments before an attachment job starts and
+stores no second attachment; the first remains Ready. Step 5 returns the original VLAN and gateway, and
+the original attachment without a second reservation or claim. Overlapping workload/VirtualNetwork
+CIDRs remain allowed.
 
 ### R2: Data-path isolation
 
@@ -102,12 +106,12 @@ binding is not treated as a second assignment.
 | IC-1, IC-2 | critical | automated |
 
 **Steps:** 1. Give tenants A and B VirtualNetworks and Subnets with the same CIDR `10.200.0.0/20`,
-and workloads with the same address `10.200.8.11` → 2. Assign a distinct endpoint set on its own
-storage VLAN and gateway to each → 3. From A's workload, connect to A's endpoint and then to B's
-endpoint, inspecting replies at A's storage gateway → 4. Repeat from B, inspecting B's storage
-gateway → 5. Repeat A's attempt to B's endpoint through A's ordinary default route with a NATGateway
-present on A's VirtualNetwork → 6. While both tenants have active connections, trigger an array
-failover and repeat steps 3, 4 and 5.
+and workloads with the same address `10.200.8.11` → 2. Prepare a distinct endpoint set on its own
+storage VLAN and gateway and attach it to each tenant's VirtualNetwork → 3. From A's workload, connect
+to A's endpoint and then to B's endpoint, inspecting replies at A's storage gateway → 4. Repeat from B,
+inspecting B's storage gateway → 5. Repeat A's attempt to B's endpoint through A's ordinary default
+route with a NATGateway present on A's VirtualNetwork → 6. While both tenants have active connections,
+trigger an array failover and repeat steps 3, 4 and 5.
 
 **Expected:** Steps 3 and 4 reach only the tenant's own endpoint; replies return natively on that
 tenant's storage VLAN and gateway even though both source addresses are identical, while the other
@@ -141,38 +145,47 @@ reaches only A's endpoint. Step 4 is a manual inspection because the node-side p
 open dependency; it is not a pass criterion until that design is settled. No shared host route reaches
 either endpoint. Live migration is a separate case, not covered by reattach.
 
-#### TC-R2-03: Revoking one tenant's access does not disturb another
+#### TC-R2-03: Revoking one tenant's attachment does not disturb another
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-2 | high | automated |
 
-**Steps:** 1. Start continuous I/O for tenants A and B → 2. Delete A's `StorageAccess` → 3. Observe A's
-binding and B's I/O while A's tracked dependents are removed → 4. Delete tenant A → 5. Observe B's I/O
-and a new B mount → 6. On a separate VirtualNetwork with a binding, delete the VirtualNetwork and observe
-the child binding finish before the routing domain is removed.
+**Steps:** 1. Start continuous I/O for tenants A and B, each with an authorized attachment → 2. Delete
+A's `StorageAttachment` → 3. Observe A's attachment and B's I/O while A's tracked dependents are
+removed → 4. Verify A's endpoints become unreachable, B's I/O and a new B mount continue, and A's set
+retains its VLAN and gateway reservation; attempt to delete A's `StorageEndpointSet` while A's
+attachment is still detaching → 5. After detachment completes, delete the set and observe its network
+allocation released → 6. On a separate VirtualNetwork with an attachment, delete the VirtualNetwork and
+observe the attachment finish before the routing domain is removed → 7. In component integration, stall
+an attachment apply, accept its delete, release the apply and verify no late write restores the path.
 
-**Expected:** Step 2 is accepted and reports `Deleting`; new references to A's binding are refused and
-the path stays for tracked users until they are gone, after which it is revoked automatically without a
-second delete. B's existing session continues uninterrupted and a new B mount succeeds; A's endpoints
-become unreachable. The tag, subnet and addresses are released for reuse only after both fabric and
-array cleanup complete. Direct, untracked NFS mounts may stop when the path is revoked. In step 6 the
-VirtualNetwork delete waits for its `StorageAccess` children, and any other tenant's I/O is unaffected.
+**Expected:** Step 2 is accepted and reports `Deleting`; new references to A's attachment are refused
+and the path stays for tracked users until they are gone, then revokes automatically without a second
+delete. Direct, untracked NFS mounts may stop when the path is revoked. Step 4's set deletion is
+rejected while the attachment exists or is detaching, and the set keeps its reservation after detach.
+Step 5 releases the VLAN and gateway only after networking cleanup; provider array cleanup is separate.
+In step 6 the VirtualNetwork delete waits for its attachment cleanup and leaves the provider-owned set.
+Step 7 accepts the delete and completes cleanup only once the stalled apply can no longer change the
+fabric, leaving the path removed. Other tenants' I/O is unaffected throughout.
 
-#### TC-R2-04: A `StorageAccess` binding is immutable
+#### TC-R2-04: A `StorageAttachment` is immutable
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-2 | medium | automated |
 
-**Steps:** 1. Create a `StorageAccess` → 2. Attempt to patch the projected CR's spec → 3. Confirm the
-private API exposes no spec update → 4. Delete and recreate the binding with a different assignment.
+**Steps:** 1. With a prepared `StorageEndpointSet`, create an authorized `StorageAttachment` for a
+VirtualNetwork → 2. Attempt to patch the projected attachment CR's spec → 3. Confirm the private API
+exposes no spec update → 4. Delete and recreate the attachment with a different authorized set for the
+same VirtualNetwork.
 
 **Expected:** Step 2 is rejected by the documented Kubernetes immutability validation (`Invalid`, HTTP
 422) and the stored object is unchanged. Step 3 finds no update method. Step 4 succeeds, and replacing
-the binding does not modify the VirtualNetwork, its Subnets or a workload NIC.
+the attachment does not modify the VirtualNetwork, its Subnets, a workload NIC, or either set's VLAN and
+gateway allocation.
 
-#### TC-R2-05: One failing endpoint set does not block another
+#### TC-R2-05: One failing endpoint set or attachment does not block another
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
@@ -180,12 +193,13 @@ the binding does not modify the VirtualNetwork, its Subnets or a workload NIC.
 
 ##### Additional Preconditions
 
-- One tenant with two VirtualNetworks, each bound to its own endpoint set, where one backend is made
+- One tenant with two VirtualNetworks, each attached to its own endpoint set, where one backend is made
   unavailable.
 
-**Steps:** 1. Leave set A pending or failing → 2. Create and use a workload backed by set B → 3. While A
-is unready and B is ready, submit a `Volume`, a ComputeInstance and a CaaS PVC that each select A → 4.
-Resolve set A and retry each request → 5. Confirm B's I/O was unaffected throughout.
+**Steps:** 1. Leave set or attachment A pending or failing → 2. Create and use a workload backed by
+set or attachment B → 3. While A is unready and B is ready, submit a `Volume`, a ComputeInstance and a
+CaaS PVC that each select A → 4. Resolve A and retry each request → 5. Confirm B's I/O was unaffected
+throughout.
 
 **Expected:** Step 2 provisions and connects through B while A is not ready. A's condition reports its
 own failure reason. In step 3 the `Volume` and ComputeInstance are rejected with `FAILED_PRECONDITION`
@@ -200,9 +214,9 @@ once A is ready, and B's path and I/O are unchanged throughout.
 |-----------------|----------|------------|
 | IC-4 | high | automated |
 
-**Steps:** 1. Create a tenant and leave its `StorageAccess` not ready → 2. Create a ComputeInstance
-whose boot disk uses an unaffected tier, and a bare-metal instance on its tenant network → 3. Create a
-ComputeInstance whose disk uses an affected tier.
+**Steps:** 1. Create a tenant and leave its selected `StorageAttachment` not ready → 2. Create a
+ComputeInstance whose boot disk uses an unaffected tier, and a bare-metal instance on its tenant
+network → 3. Create a ComputeInstance whose disk uses an affected tier.
 
 **Expected:** Steps 1 and 2 succeed. Step 3 is rejected with `FAILED_PRECONDITION` and the fixed
 storage-network-not-ready message. The tenant's `StorageReady`, `StorageBackendReady` and
@@ -218,11 +232,12 @@ storage-network-not-ready message. The tenant's `StorageReady`, `StorageBackendR
 
 **Steps:** 1. From a VM guest, a CaaS pod and a BM host, attempt a TCP connection to the array
 management address and port → 2. Repeat through each workload's ordinary egress with a NATGateway →
-3. While the binding is created and then deleted, confirm a trusted provider controller still reaches
-the management API.
+3. While a tenant attachment is created and then deleted, confirm a trusted provider controller still
+reaches the management API.
 
 **Expected:** Steps 1 and 2 time out or are refused; no tenant path, including egress, reaches the
-management address. Step 3 shows trusted management access unaffected by the tenant binding lifecycle.
+management address. Step 3 shows trusted management access unaffected by the tenant attachment
+lifecycle.
 
 #### TC-R4-02: Shared management endpoint operations stay tenant-scoped
 
@@ -244,23 +259,24 @@ volume is unchanged.
 |-----------------|----------|------------|
 | IC-4 | high | automated |
 
-**Steps:** 1. Complete storage onboarding but leave one endpoint set not ready → 2. Read the
-management-cluster Tenant, the private Tenant API and the CLI output administrators already use.
+**Steps:** 1. Complete storage onboarding but leave one selected `StorageAttachment` not ready → 2.
+Read the management-cluster Tenant, the private Tenant API and the CLI output administrators already
+use.
 
-**Expected:** The network summary reports the binding as not ready with a network reason while
+**Expected:** The network summary reports the attachment as not ready with a network reason while
 `StorageReady` (and `StorageBackendReady`/`ClusterStorageReady`) keep their storage-setup meaning. The
 tenant-facing message on the affected resource or PVC event distinguishes the network cause, names no
 other tenant, and exposes no fabric identifiers or provider-only diagnostics.
 
-#### TC-R5-02: Storage-dependent provisioning waits for the selected binding
+#### TC-R5-02: Storage-dependent provisioning waits for the selected attachment
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-4 | high | automated |
 
-**Steps:** 1. With the selected binding not ready, create a `Volume`, a ComputeInstance whose disk uses
-an affected tier, and a CaaS PVC → 2. Confirm another ready binding for a different set does not admit
-the request → 3. Complete the path and retry.
+**Steps:** 1. With the selected `StorageAttachment` not ready, create a `Volume`, a ComputeInstance
+whose disk uses an affected tier, and a CaaS PVC → 2. Confirm another ready attachment for a different
+set does not admit the request → 3. Complete the path and retry.
 
 **Expected:** Step 1 is rejected with `FAILED_PRECONDITION` and the fixed message for the `Volume` and
 the ComputeInstance; the PVC is admitted, stays `Pending`, and its provisioning event records the same
@@ -285,9 +301,9 @@ not throughput or connection-capacity evidence; R6 remains best effort with no n
 
 | Boundary | Tier and owner | Suite, file or procedure | Dependencies | Status |
 |---|---|---|---|---|
-| Intent validation, capability derivation, readiness projection, gate selection | [DEV] unit, Fulfillment + operator | `fulfillment-service` server suites; `osac-operator` `make test` | none | planned |
+| Endpoint-set and attachment validation, capability derivation, readiness projection, gate selection | [DEV] unit, Fulfillment + operator | `fulfillment-service` server suites; `osac-operator` `make test` | none | planned |
 | Fabric task input/result and AAP role | [DEV] contract, Networking | `internal/networktask/wire_golden_test.go`, `tests/contract/network-task`, AAP `tests/unit/test_network_task_wire_contract.py` | shared goldens in one change | planned |
-| Binding lifecycle, drain and parent-delete ordering (TC-R2-03/04) | [DEV] component integration, Networking | Kind suite under `osac-installer` (`SUITE=operator`) | Kind cluster, manager ConfigMap | planned |
+| Attachment lifecycle, detach/apply race, drain and parent-delete ordering (TC-R2-03/04) | [DEV] component integration, Networking | Kind suite under `osac-installer` (`SUITE=operator`) | Kind cluster, manager ConfigMap | planned |
 | Nine combinations and coexistence (TC-R1-01) | [QE] E2E, Storage QE | `tests/e2e` storage journey, new per-backend cases | real VAST, NetApp iSCSI with separate SVM routing contexts, qualified Pure profile, fabric, workloads | blocked (NetApp shared-SVM contexts; Pure FlashBlade unqualified for overlapping VirtualNetworks; lab not confirmed) |
 | Identical CIDRs, egress and management denial (TC-R2-01, TC-R4-01/02) | [QE] E2E, Networking QE | `tests/e2e/networking` + storage journey | Netris, real endpoints, NATGateway, array failover | planned |
 | VAST native return with overlapping client addresses (TC-R2-01 return-path check) | [LAB] loopback appliance, Networking | isolated client and router namespaces on the VAST 5.4.1 loopback appliance; NFSv4.1 and NVMe/TCP reads to two tagged VIP pools | none | partial pass — `release-5-4-1-sp3-2209349` loopback datapath only; physical CNode trunking, failover and deployed OSAC not tested |
@@ -316,9 +332,9 @@ Commands and working directories belong with the owning suite guides (`docs/test
   by the current profile), but the current shared-SVM profile lacks the separate SVM routing contexts
   needed for overlapping VirtualNetworks; these rows remain blocked on a qualified profile rather than
   on absence of an IP path.
-- **Storage assignment source (IC-1)**: the cases assume Storage supplies the VirtualNetwork-scoped
-  assignment with a stable identity. Until Storage confirms the handoff, TC-R1-01, TC-R2-01 and
-  TC-R2-05 cannot be automated against a stable contract.
+- **Endpoint entitlement source (IC-1)**: the cases assume Storage or the provider authorizes which
+  prepared endpoint sets a tenant may attach to a VirtualNetwork with a stable identity. Until that
+  source is confirmed, TC-R1-01, TC-R2-01 and TC-R2-05 cannot be automated against a stable contract.
 - **Native CSI provisioning gate**: OSAC CSI can gate through Fulfillment; the equivalent point for
   native vendor CSI is not confirmed, so the CaaS rows are not proven for that path.
 - **Shared-worker automation**: the outcome assertions are automatable, but the node-side mechanism
