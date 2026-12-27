@@ -39,7 +39,7 @@ OSAC does not enforce naming discipline on resources. Resources can be created w
 ### Cloud Provider Admin / Cloud Infrastructure Admin
 
 - As a Cloud Provider Admin, I want tenant names to be globally unique so that I do not accidentally create a tenant that conflicts with an existing one.
-- As a Cloud Provider Admin or Cloud Infrastructure Admin, I want platform-scoped resources (such as network classes and IP pools) to have globally unique names so that I can configure and reference infrastructure without naming collisions.
+- As a Cloud Provider Admin or Cloud Infrastructure Admin, I want platform-scoped resources (such as IP pools) to have globally unique names so that I can configure and reference infrastructure without naming collisions.
 
 ### Tenant Admin
 
@@ -60,7 +60,7 @@ Name enforcement applies to all OSAC resource types across all services (BMaaS, 
 
 **Tenant-scoped resources:** VirtualNetwork, Subnet, SecurityGroup, ComputeInstance, ClusterOrder, PublicIP, PublicIPPool, Project.
 
-**Platform-scoped resources:** NetworkClass, PublicIPPool.
+**Platform-scoped resources:** ExternalIPPool, PublicIPPool.
 
 **Globally-scoped resources:** Tenant (Organization).
 
@@ -71,7 +71,7 @@ Some resource types (e.g., PublicIPPool) can be created at both tenant scope and
 | Resource scope | Uniqueness boundary | Example |
 |----------------|---------------------|---------|
 | Tenant-scoped | (Tenant, Project, ResourceType, Name) | Two VirtualNetworks named "prod-net" can exist if they are in different projects within the same tenant |
-| Platform-scoped | (ResourceType, Name) globally | Only one NetworkClass named "high-perf" can exist across the platform |
+| Platform-scoped | (ResourceType, Name) globally | Only one ExternalIPPool named "public-a" can exist across the platform |
 | Tenant (Organization) | Globally unique | No two tenants can share the same name |
 | Project | Unique within parent Tenant | No two projects under the same tenant can share the same name |
 | Nested Project | Unique within parent Project | Sibling projects under different parents can share a name |

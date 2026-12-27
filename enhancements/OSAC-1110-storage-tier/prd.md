@@ -20,7 +20,7 @@ OSAC has no API-managed catalog of storage tier offerings. Tier configuration fl
 - Each StorageTier binds a named offering to one or more registered StorageBackends with per-backend protocol and provider-neutral QoS properties (bandwidth, quota, encryption), establishing a formal relationship between offerings and infrastructure.
 - StorageTier replaces environment-variable-based tier configuration (`STORAGE_TIERS`) with API-managed definitions that are queryable, auditable, and validated against registered backends.
 - Tier definitions are queryable by internal services (osac-operator, OSAC Storage Controller) to drive downstream workflows such as Tenant Storage Onboarding and Resource Creation.
-- The StorageTier entity follows the same DB-backed private API pattern as StorageBackend and NetworkClass.
+- The StorageTier entity follows the same DB-backed private API pattern as StorageBackend.
 - StorageTier provides the referencing entity for tenant storage onboarding (OSAC-23), where the OSAC Storage Controller reads tier definitions to determine which backends and QoS parameters apply to a tenant.
 
 ### 2.3 Non-Goals
@@ -30,7 +30,7 @@ OSAC has no API-managed catalog of storage tier offerings. Tier configuration fl
 - CSI driver installation or StorageClass lifecycle on target clusters — part of the tenant storage onboarding flow (OSAC-23).
 - Quota enforcement per tier.
 - Per-tier capacity tracking or utilization monitoring — storage observability roadmap.
-- StorageTier as a Kubernetes CRD — consistent with StorageBackend and NetworkClass. A CRD may be introduced in a future milestone.
+- StorageTier as a Kubernetes CRD — consistent with StorageBackend. A CRD may be introduced in a future milestone.
 - Advanced QoS policies and per-tenant entitlements — deferred to future milestones.
 - Provider-specific QoS validation — QoS properties are stored as declared by the admin. Validation against provider capabilities is a future enhancement.
 - CSI-level volume interception — today QoS enforcement flows through StorageClass parameters and provider-side policies (e.g., VAST QoS policies). A future CSI proxy layer (see `.planning/storage/csi-proxy-architecture.md`) could resolve QoS from the tier definition at volume-creation time, fully decoupling enforcement from Kubernetes StorageClass immutability. That architecture is out of scope for this work.

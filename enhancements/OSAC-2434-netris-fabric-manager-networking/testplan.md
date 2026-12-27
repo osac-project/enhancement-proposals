@@ -84,7 +84,7 @@
 #### TC-R1-01: Installer renders the Netris registration
 
 **Steps:** 1. Render the `osac` chart with `global.networking.fabricManager: netris` → 2. Render it with another Fabric Manager.
-**Expected:** With `netris`, one immutable ConfigMap `osac-network-fabric-manager-netris` labelled `osac.openshift.io/network-fabric-manager: "true"` with `name: netris`, `ansible_role: osac.templates.netris`, `network_types: evpn`, `capabilities: eastWestEthernet,security_group_icmp`; otherwise no such ConfigMap. Existing: `test-networking-values.py` `test_netris_registration_is_contract_format`, `test_no_netris_registration_for_another_fabric_manager`.
+**Expected:** With `netris`, one immutable ConfigMap `osac-network-fabric-manager-netris` labelled `osac.openshift.io/network-fabric-manager: "true"` with `name: netris`, `ansible_role: osac.templates.netris`, `network_types: evpn`, `capabilities: eastWestEthernet,security_group_icmp,security_group_physical_noop`; otherwise no such ConfigMap. Existing: `test-networking-values.py` `test_netris_registration_is_contract_format`, `test_no_netris_registration_for_another_fabric_manager`.
 
 #### TC-R1-02: A bad setting is retryable and named (parameterized)
 

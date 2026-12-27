@@ -3,7 +3,7 @@ title: unified-networking-ux
 authors:
   - dmanor@redhat.com
 creation-date: 2026-11-08
-last-updated: 2026-12-02
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1433
   - https://redhat.atlassian.net/browse/OSAC-7279
@@ -24,12 +24,13 @@ This is the UX for the shared **Networking** pages of the OSAC console
 tenant users use these pages to create, inspect and delete virtual networks,
 subnets, security groups, NAT gateways and external IPs, and to see which
 workloads their external IPs are attached to. The provider admin manages the
-shared external IP pools and views the network class.
+shared external IP pools and views the networking setup.
 
 The screenshots come from a mock-data prototype of this design. Names,
 addresses and tenants in them are examples. They predate the interface role
 of a virtual network (sections 2 and 3), subnet addressing (section 4) and the
-secondary Kubernetes manager (section 11), and do not show them.
+**Networking setup** page (section 11), which the navigation in some of them
+shows as "Network class".
 
 Requirements: [prd.md](prd.md) (FR-11). Backend design: [design.md](design.md).
 For components, routes, hooks, failure handling and tests, see
@@ -45,10 +46,10 @@ For components, routes, hooks, failure handling and tests, see
   and security groups in tabs, and its NAT gateway as a row of its
   **Overview** details, with the creates pre-filled for that network.
 - **The provider admin sees provider resources only.** Their **Networking**
-  section has **External IP pools** and **Network class**. Tenant-scoped
+  section has **External IP pools** and **Networking setup**. Tenant-scoped
   resources are not in the provider admin's navigation, as for virtual
-  machines and clusters, and the PRD gives the provider admin only the network
-  class and the pools (FR-11).
+  machines and clusters, and the PRD gives the provider admin only the networking
+  setup and the pools (FR-11).
 - **Disable with a reason, do not hide.** An action the user cannot take
   stays in its place, focusable but disabled, and its tooltip says why or
   what to do. **Default** and **Auto** resources carry a badge, and their
@@ -84,7 +85,7 @@ For components, routes, hooks, failure handling and tests, see
   machine details page: titled sections, each a description list with the
   value under its label, and no cards. A related resource with one action is
   a row of that list with its action button next to the value, as the VM
-  page does for its external IP. The read-only **Network class** page groups
+  page does for its external IP. The read-only **Networking setup** page groups
   its values in cards (section 11).
 - **Every status explains itself.** A status with a message is a clickable
   label that opens the message in a popover. There is no extra icon. A
@@ -130,7 +131,7 @@ sidebar.
 **Explanation.** For tenant admins and tenant users, **Networking** lists
 **Virtual networks**, **Subnets**, **Security groups**, **NAT gateways** and
 **External IPs**. The provider admin's **Networking** has only **External IP
-pools** and **Network class** (see sections 10 and 11). A resource's item
+pools** and **Networking setup** (see sections 10 and 11). A resource's item
 stays active on its details and create pages.
 
 <img src="assets/01-virtual-networks-cards.png" alt="Networking sidebar for a tenant admin, with the Virtual networks card view" width="720" />
@@ -248,7 +249,7 @@ a workload uses the group.
 
 **Edit rules** opens the create form's rule sections with the group's rules.
 **Save** replaces every rule of the group; **Cancel** discards the changes.
-New rules never offer ICMP. A stored ICMP rule keeps its value. If the network
+Rules offer ICMP only where the deployment supports it. A stored ICMP rule keeps its value. If the network
 does not support ICMP, the server's error appears above the form, and each
 ICMP row says to remove the rule or use **All**, and that **All** also allows
 TCP and UDP on every port. After a save, a Ready group shows **Updating** and
@@ -371,8 +372,7 @@ glance. A pool with no free addresses shows a **None available** warning.
 The details page shows usage as a progress bar ("56 of 256 used") that turns
 to a warning at 80% used and to danger when the pool is full. **Create
 external IP pool** opens a page that asks for a name and one IPv4 CIDR, with
-no tenant, because pools are shared, and then opens the new pool. It is disabled with "Available when
-the network class is Ready." until the network class is Ready. Delete is
+no tenant, because pools are shared, and then opens the new pool. Delete is
 disabled while the pool has addresses in use: "Delete its 2 external IPs
 first."
 
@@ -380,28 +380,23 @@ first."
 
 ---
 
-## 11. Network class (provider admin)
+## 11. Networking setup (provider admin)
 
-**What this screen is for.** Checking whether tenant networking is ready, what
-the network managers support, and what every tenant and subnet gets.
+**What this screen is for.** Checking which network managers the deployment
+uses, what they support, and what every tenant and subnet gets.
 
-**Explanation.** This is a read-only view of the network class that the
-installer creates, in three cards. The first, across the page, shows its
-name, description and status, the fabric manager and the Kubernetes manager
-(the manager in use, with its Ansible role, or the requested one marked "not
-resolved yet"), the **Kubernetes manager for secondary interfaces**, shown
-the same way, or "None (secondary interfaces are not offered)" when none is
-requested (PRD FR-13), the network type, and the capabilities (east-west Ethernet,
-and whether security groups support ICMP), in three columns with each value
-under its label. Below it, side by side, **Tenant defaults** shows the default
-virtual network and subnet CIDRs and one table of the default security
-group's rules with a Direction column, and **Subnet address plan** is a table
-of each range (virtual machines, fabric and cluster ingress), its share of a
-subnet's addresses and what it is used for. The
-installer sets both at installation and they cannot change, so they are what
-every tenant and subnet got, except static subnets, which are one range for
-virtual machines. There are no actions. If the installer has not
-created a network class yet, the page says so. A deployment has one network class today; when sites arrive,
-this becomes a list with one network class per site.
-
-<img src="assets/20-network-class.png" alt="Network class, read-only view with status, managers, capabilities, tenant defaults and subnet address plan" width="720" />
+**Explanation.** This is a read-only view of the networking settings chosen at
+installation, in three cards. The first, across the page, shows whether
+provider networking is enabled, the fabric manager, the Kubernetes manager,
+the **Kubernetes manager for secondary interfaces**, or "None (secondary
+interfaces are not offered)" (PRD FR-13), and the capabilities (east-west
+Ethernet, and whether security groups support ICMP), in three columns with
+each value under its label. Below it, side by side, **Tenant defaults** shows
+the default virtual network and subnet CIDRs and one table of the default
+security group's rules with a Direction column, and **Subnet address plan** is
+a table of each range (virtual machines, fabric and cluster ingress), its
+share of a subnet's addresses and what it is used for. Both are set at
+installation, and they are what every new tenant and subnet gets, except
+static subnets, which are one range for virtual machines. There are no
+actions. The page does not show whether the managers work: while they do not, new
+networks stay **Pending**, and the administrator finds the reason on the hub.

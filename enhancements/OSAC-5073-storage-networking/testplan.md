@@ -39,7 +39,7 @@ not execution-ready. M5 and M6 are review steps.
 | TC-FR1-01 | Two excluded ranges render to the fulfillment service flag | IC-2 | medium |
 | TC-FR2-01 | VirtualNetwork and ExternalIPPool overlapping an excluded range are rejected | — | high |
 | TC-FR3-01 | Installation and tenant guides give the Cluster network guidance | IC-2 | high |
-| TC-FR4-01 | Startup refuses an excluded range over an existing network resource and skips Clusters (parameterized, 5 rows, existing) | — | high |
+| TC-FR4-01 | Startup refuses an excluded range over an existing network resource and skips Clusters (parameterized, 4 rows, existing) | — | high |
 | TC-FR4-02 | Installation guide gives the existing-Cluster check before adding a range | IC-2 | medium |
 | TC-FR5-01 | VM guest mounts NFS through the NATGateway | — | critical |
 | TC-FR5-02 | No NATGateway, no storage | — | medium |
@@ -142,10 +142,13 @@ decision; the admin check of existing Clusters is documentation (TC-FR4-02).
 | `{resource}` | `{excluded}` | Expected Result |
 |---|---|---|
 | VirtualNetwork `10.0.0.0/16` | `192.168.0.0/24` | No error |
-| NetworkClass default `10.200.0.0/16` | `10.200.1.0/24` | Error `excludedIpv4Cidrs range 10.200.1.0/24 overlaps the NetworkClass default virtual_network_ipv4_cidr 10.200.0.0/16` |
 | VirtualNetwork `vn-1` `10.0.0.0/16` | `10.0.5.0/24` | Error `excludedIpv4Cidrs range 10.0.5.0/24 overlaps VirtualNetwork vn-1` |
 | ExternalIPPool `pool-1` `192.0.2.0/24` | `192.0.2.128/25` | Error `excludedIpv4Cidrs range 192.0.2.128/25 overlaps ExternalIPPool pool-1` |
 | Cluster `cluster-1` with no `spec.network` | `10.0.0.0/8` | No error: Cluster networks are not compared |
+
+The default VirtualNetwork CIDR is checked when the chart renders, by the existing
+`scripts/test-networking-values.py` `test_excluded_ranges_must_not_overlap_the_default_virtual_network`
+(`make helm-networking-test`, `osac-installer/`).
 
 #### TC-FR4-02: Installation guide gives the existing-Cluster check before adding a range
 

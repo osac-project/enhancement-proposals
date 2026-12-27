@@ -3,7 +3,7 @@ title: netris-fabric-manager
 authors:
   - dmanor@redhat.com
 creation-date: 2026-11-08
-last-updated: 2026-12-15
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-2434
 prd:
@@ -41,7 +41,7 @@ It describes the desired state against the shared contract and CaaS flow. This
 proposal aligns with the contract updates for OSAC-owned guest-ingress
 allocation and serialized physical attachment tasks. The contract requires
 capacity accounting for attached hosts waiting for DHCP; the Netris role does
-not implement that check yet. NetworkClass status reports Netris's documented physical policy limit.
+not implement that check yet. The Netris registration declares its documented physical policy limit.
 The FabricDomain template input from BareMetalInstanceType remains a separate
 follow-up; CaaS does not create FabricDomains.
 
@@ -123,7 +123,7 @@ plane between the leaves and the hub nodes.
 3. The admin puts the [settings](#settings) into
    `aap.instanceGroups.networkFulfillment.config` and `.secret`.
 4. The admin completes the [installation prerequisites](#installation-prerequisites).
-5. The NetworkClass resolves and becomes READY. No provider image is built:
+5. The OSAC operator resolves the managers. No provider image is built:
    the role ships in `osac-aap`.
 
 #### Tenant network lifecycle
@@ -399,10 +399,10 @@ setting is retryable with a message naming it.
 The manager declares `security_group_icmp`, because every SecurityGroup rule
 is a no-op for it. Its physical SecurityGroup tasks and binds succeed without
 applying policy, so bare-metal servers and CaaS workers are unfiltered. The
-contract records the physical no-op in NetworkClass status and derives the
-blocked-port conformance skip from that status; every other check still runs.
-With `cudn_evpn`, which does not declare `security_group_icmp`, the NetworkClass
-still rejects ICMP rules.
+registration declares the physical no-op, and the conformance suite derives the
+blocked-port skip from it; every other check still runs.
+With `cudn_evpn`, which does not declare `security_group_icmp`, OSAC still
+rejects ICMP rules.
 
 #### Installation prerequisites
 
@@ -466,7 +466,6 @@ except:
 | Cluster ingress tasks | No `reserve_cluster_ingress_ip` or `release_cluster_ingress_ip` task file; the Fabric task set has 19 tasks ([Cluster ingress addresses](#cluster-ingress-addresses)) | The role reserves and releases `osac-ci-<id>` IPAM reservations, and the ClusterOrder controller calls both tasks ([osac#2151](https://github.com/osac-project/osac/pull/2151)). [osac#2286](https://github.com/osac-project/osac/pull/2286) removes the task files; the controller's calls and the reservation naming also have to go. |
 | EVPN V-Net DHCP | On from `create_subnet` over `physical_ipv4_cidrs`, except with `vm_services.default_route: false`; a rerun restores the plan ([Gateway and DHCP](#gateway-and-dhcp)) | Off on a Subnet with `evpn` until the first physical attachment turns it on; a rerun of `create_subnet` leaves it as it is. Changed by [osac#2286](https://github.com/osac-project/osac/pull/2286). |
 | Secondary-role Subnets | `create_subnet` reads `vm_services` and plans no DHCP when `default_route` is false ([Gateway and DHCP](#gateway-and-dhcp)) | The role does not read `vm_services`; its V-Net plan depends only on the network type and the address layout. |
-| Physical no-op capability registration | The Netris registration declares `security_group_physical_noop`, allowing NetworkClass status and conformance to represent unfiltered physical ports. | The current installer ConfigMap has only `eastWestEthernet,security_group_icmp`; add the capability before claiming capability-derived skips or `baremetal`/`cluster` conformance under the revised contract. |
 | Port-move serialization | The operator runs at most one physical attachment AAP job per Fabric Manager and starts the next after the prior job is terminal ([contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)). | Current operator does not yet serialize physical jobs; Netris rewrites the whole V-Net port list. [osac#3378](https://github.com/osac-project/osac/pull/3378) adds it. |
 | DHCP capacity check | The Fabric Manager counts every attached host without a confirmed lease as consuming a physical address; a full range fails apply before any write ([contract §4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#410-task-reference)). | Not implemented in the Netris role on osac `main`; it does not count IPAM hosts, ports, or pending leases before writing. |
 | Attachment delete | Returns every fabric port of the host and deletes the MAC's IPAM host ([Bare-metal servers](#bare-metal-servers-physical-attachments)) | Returns only `interface.name` and keeps the IPAM host, which keeps counting against the range. |
@@ -474,7 +473,7 @@ except:
 | Ownership proof | Same Netris tenant, site and VPC ([Ownership](#ownership)) | The proof compares the VPC and tenant only, not the site. |
 | Pool delete | Refuses a pool object whose CIDR differs from the stored input ([External addresses](#external-addresses)) | Deletes by name without comparing the CIDR. |
 | BMaaS end to end | BMaaS runs the contract's attachment tasks | The bare-metal fulfillment operator still calls a removed job template, so bare metal on Netris fails before the attachment. |
-| FabricDomain template | The template from the servers' BareMetalInstanceType binding, passed in the task input ([Ethernet east-west domains](#ethernet-east-west-domains)) | The BareMetalInstanceType API has `fabric_bindings`, but the operator does not read `fabricDomainInventory` or resolve the template yet; the contract input has only `spec.type` and `spec.servers`, and the role takes the one distinct template of `NETRIS_RESOURCE_CLASS_MAP` (more than one is final). Follow-up: the contract input field and the operator change, with the east-west work ([OSAC-1382](https://redhat.atlassian.net/browse/OSAC-1382)), whose design still puts `template_id` on NetworkClass. |
+| FabricDomain template | The template from the servers' BareMetalInstanceType binding, passed in the task input ([Ethernet east-west domains](#ethernet-east-west-domains)) | The BareMetalInstanceType API has `fabric_bindings`, but the operator does not read `fabricDomainInventory` or resolve the template yet; the contract input has only `spec.type` and `spec.servers`, and the role takes the one distinct template of `NETRIS_RESOURCE_CLASS_MAP` (more than one is final). Follow-up: the contract input field and the operator change, with the east-west work ([OSAC-1382](https://redhat.atlassian.net/browse/OSAC-1382)). |
 
 ### Security Considerations
 

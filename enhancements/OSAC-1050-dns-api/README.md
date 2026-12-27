@@ -3,7 +3,7 @@ title: dns-api
 authors:
   - dmanor
 creation-date: 2026-03-17
-last-updated: 2026-03-26
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1050
 see-also:
@@ -89,8 +89,7 @@ need DNS record management.
 
 This proposal introduces a new Ansible role `osac.service.dns` that provides a
 uniform interface for DNS record management. The role dispatches to
-class-specific driver roles based on a configurable `dns_class` variable,
-following the same pattern as NetworkClass in the Networking API. Each DNS class
+class-specific driver roles based on a configurable `dns_class` variable. Each DNS class
 implementation is a separate Ansible role (e.g., `osac.service.dns_route53`,
 `osac.service.dns_cloudflare`), and the `dns_class` variable holds the
 fully-qualified role name used for dispatch. This design allows third-party
@@ -216,7 +215,6 @@ argument_specs:
           (e.g., osac.service.dns_route53, osac.service.dns_cloudflare,
           or a third-party role like myorg.mycollection.custom_dns).
           Defaults to Route 53 for backward compatibility.
-          Follows the same pattern as NetworkClass in the Networking API.
       dns_record_name:
         type: str
         required: true

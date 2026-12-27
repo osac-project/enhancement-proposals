@@ -114,7 +114,7 @@ personas are affected.
 | Persona | Role | Examples |
 |---------|------|----------|
 | **Cloud Provider Admin** | Works for the cloud provider. Handles tenant onboarding, sets quotas, manages global catalogs. Super-user who can see all tenants. | Tenant onboarding, quota management, global template catalogs |
-| **Cloud Infrastructure Admin** | Works for the cloud provider. Manages core infrastructure: network, firewall, compute, storage. Integrates control plane with local infrastructure. | Network classes, IP pools, storage tiers, DNS, Netris/VAST/ESI integration |
+| **Cloud Infrastructure Admin** | Works for the cloud provider. Manages core infrastructure: network, firewall, compute, storage. Integrates control plane with local infrastructure. | Networking settings, IP pools, storage tiers, DNS, Netris/VAST/ESI integration |
 | **Tenant Admin** | Works for the tenant organization. Manages their org's config, users, IDP, quotas, and org-specific catalogs. Can only see their own organization. | Create networking objects, manage tenant resources, onboard users |
 | **Tenant User** | Works for the tenant organization. Self-service provisions cloud resources, manages full lifecycle. Prefers click-ops but wants API/CLI for automation. | Order machines/clusters/VMs, manage instance lifecycle, view quota |
 

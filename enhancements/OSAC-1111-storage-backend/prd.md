@@ -19,7 +19,7 @@ Three prior enhancements addressed tenant-to-StorageClass resolution (`tenant-sp
 - Cloud Provider Admins can register, list, update, and decommission storage backends through the OSAC private gRPC API without modifying environment variables or Ansible playbooks.
 - Cloud Provider Admins can rotate storage backend credentials by updating the credential fields, without redeploying the fulfillment-service.
 - Cloud Provider Admins can inspect backend operational status (state, model, firmware version) through the API to verify availability and troubleshoot connectivity.
-- The StorageBackend entity follows the same DB-backed private API pattern as NetworkClass and PublicIPPool, maintaining consistency across OSAC infrastructure entities.
+- The StorageBackend entity follows the same DB-backed private API pattern as PublicIPPool, maintaining consistency across OSAC infrastructure entities.
 - The StorageBackend entity provides the foundation for future StorageTier composition (OSAC-1110), where tiers reference registered backends.
 
 ### 2.3 Non-Goals
@@ -38,7 +38,7 @@ Three prior enhancements addressed tenant-to-StorageClass resolution (`tenant-sp
 - **FR-1:** The fulfillment-service must expose a `StorageBackends` gRPC service under `osac.private.v1` with Create, Get, List, Update, and Delete RPCs.
 - **FR-2:** All CRUD RPCs must include HTTP annotations for REST access via grpc-gateway (POST, GET, GET, PATCH, DELETE).
 - **FR-3:** `CreateStorageBackend` must accept provider type, management endpoint (host + optional port), credentials (username and password), and optional description. The backend must be created with initial state `READY`.
-- **FR-4:** `ListStorageBackends` must support pagination (`offset`/`limit`), CEL-based filtering, and SQL-like ordering. This follows the established OSAC List API pattern used by all existing entities (NetworkClass, Clusters, ComputeInstances, Roles, etc.).
+- **FR-4:** `ListStorageBackends` must support pagination (`offset`/`limit`), CEL-based filtering, and SQL-like ordering. This follows the established OSAC List API pattern used by all existing entities (Clusters, ComputeInstances, Roles, etc.).
 - **FR-5:** `UpdateStorageBackend` must support partial updates (only specified fields are modified) and optimistic concurrency control to prevent conflicting writes.
 - **FR-6:** `DeleteStorageBackend` must perform a soft delete. Deleted backends must be excluded from List results but preserved for audit and future references from StorageTier.
 - **FR-7:** Cloud Provider Admins must be able to update backend operational metadata (model, firmware_version) and status message via the standard `Update` RPC. No Signal RPC is needed — StorageBackend has no reconciler or controller.

@@ -3,7 +3,7 @@ title: vmaas-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-07-08
-last-updated: 2026-12-02
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1435
   - https://redhat.atlassian.net/browse/OSAC-6121
@@ -221,7 +221,7 @@ None beyond the [Unified PRD](/enhancements/OSAC-1433-unified-networking/prd.md)
 ### 8.1 Virtualization platform integration blocked or delayed
 
 - **Owner:** Engineering / Product
-- **Mitigation:** Without an OSAC Kubernetes Manager, VM creation is rejected; a Fabric Manager that lacks its network type makes the NetworkClass FAILED, so no networking resource can be created.
+- **Mitigation:** Without an OSAC Kubernetes Manager, VM creation is rejected; with a Fabric Manager that lacks its network type, networking resources stay pending with the reason and nothing is provisioned.
 
 ### 8.2 Shared manager contract not implemented
 

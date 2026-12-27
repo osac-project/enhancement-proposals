@@ -3,7 +3,7 @@ title: storage-tier-api
 authors:
   - rgolan@redhat.com
 creation-date: 2026-06-24
-last-updated: 2026-07-01
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1110
 prd:
@@ -169,7 +169,7 @@ Design notes:
 - `backends` is `repeated` to support future multi-backend tiers, but v0.1 validates that exactly one backend is provided.
 - No `status` sub-message — StorageTier has no async provisioning lifecycle. The `state` field is sufficient.
 
-**`storage_tiers_service.proto`** follows the established private service pattern (see [`network_classes_service.proto`](https://github.com/osac-project/fulfillment-service/blob/main/proto/private/osac/private/v1/network_classes_service.proto) for reference):
+**`storage_tiers_service.proto`** follows the established private service pattern (see [`storage_backends_service.proto`](https://github.com/osac-project/osac/blob/main/proto/private/osac/private/v1/storage_backends_service.proto) for reference):
 
 ```protobuf
 service StorageTiers {
@@ -208,7 +208,7 @@ Request and response messages follow the established List/Update pattern (offset
 
 #### Server Implementation
 
-`private_storage_tiers_server.go` follows the established private server pattern (see [`private_network_classes_server.go`](https://github.com/osac-project/fulfillment-service/blob/main/internal/servers/private_network_classes_server.go) for reference):
+`private_storage_tiers_server.go` follows the established private server pattern (see [`private_storage_backends_server.go`](https://github.com/osac-project/osac/blob/main/fulfillment-service/internal/servers/private_storage_backends_server.go) for reference):
 
 - Builder pattern: `PrivateStorageTiersServerBuilder` with `SetLogger`, `SetNotifier`, `SetAttributionLogic`, `SetTenancyLogic`, `SetMetricsRegisterer`.
 - Embeds `GenericServer[*privatev1.StorageTier]` for standard CRUD delegation.
@@ -439,7 +439,7 @@ All operations are transactional. No partial state is possible — either the fu
 
 ### RBAC / Tenancy
 
-StorageTier is platform-scoped, managed exclusively by Cloud Provider Admins. It follows the same tenancy approach as NetworkClass:
+StorageTier is platform-scoped, managed exclusively by Cloud Provider Admins. It follows the same tenancy approach as StorageBackend:
 
 - The `tenants` column is populated by the existing `tenancyLogic` (which assigns platform-scoped entities to the system tenant or all tenants, depending on configuration).
 - Tenant isolation annotations (`osac.openshift.io/tenant`) are set by the standard attribution logic.

@@ -3,7 +3,7 @@ title: bmaas-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-07-08
-last-updated: 2026-11-22
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1437
 prd: "prd.md"
@@ -104,7 +104,7 @@ The fulfillment service validates and stores the single network attachment. BMF 
 
 Actors: the Tenant User and the [components](#component-responsibilities). The inventory contract supplies a map from logical port names to MAC addresses. Fulfillment validates the selected interface against the `BareMetalInstanceType`'s declared fabric ports. BMF's existing host-selection flow uses the type's selector and trusts its declared fabric ports; it does not filter candidate hosts by interface MAC. After assignment, BMF reads the selected interface's MAC from inventory and validates it with the common parser. The management interface controls host power; AAP templates install the OS. RunStrategy (`run_strategy`: `Always`, the default, or `Halted`) is the requested power state; each change of `restart_trigger` requests one reboot.
 
-Starting state: provider networking enabled; READY tenant default networking ([Default Networking](/enhancements/OSAC-1433-default-networking/design.md)); a NetworkClass selecting a conformant Fabric Manager; every free host's fabric ports on the provider-managed provisioning network described in [Provisioning network and port moves](#provisioning-network-and-port-moves).
+Starting state: provider networking enabled; READY tenant default networking ([Default Networking](/enhancements/OSAC-1433-default-networking/design.md)); a conformant Fabric Manager selected in the networking settings; every free host's fabric ports on the provider-managed provisioning network described in [Provisioning network and port moves](#provisioning-network-and-port-moves).
 
 #### Create
 
@@ -511,14 +511,14 @@ Shared rules: [Unified — Provider networking control](/enhancements/OSAC-1433-
 
 #### Component responsibilities
 
-BMaaS uses the NetworkClass's Fabric Manager and runs no Kubernetes Manager task for its NetworkAttachment, also when the deployment selects one, because the Kubernetes Manager has no enforcement point on a physical port ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#deployment-support-boundary), [contract §4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#410-task-reference)). A provider may implement the Fabric tasks with its own switch, router, and DHCP APIs; BMF uses the same gates either way.
+BMaaS uses the deployment's Fabric Manager and runs no Kubernetes Manager task for its NetworkAttachment, also when the deployment selects one, because the Kubernetes Manager has no enforcement point on a physical port ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#deployment-support-boundary), [contract §4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#410-task-reference)). A provider may implement the Fabric tasks with its own switch, router, and DHCP APIs; BMF uses the same gates either way.
 
 | Component | Responsibility |
 |---|---|
 | fulfillment-service | Validation, gates, and guards; the BMI CR and automatic resources. |
 | BMF | Inventory, OS provisioning, power, MAC resolution, NetworkAttachment create and delete, handoff, offboard power-off, status mirroring, and the disabled fallback. Never calls a manager. |
 | Networking controller | Runs every BMaaS manager task; builds `destination`; reports status. |
-| Fabric Manager | Moves ports, serves DHCP, and returns the selected MAC's lease; restores ports on delete. It enforces physical SecurityGroup policy when supported, or reports a declared no-op through NetworkClass capability status so bare-metal traffic is understood to be unfiltered. Never reboots the host. |
+| Fabric Manager | Moves ports, serves DHCP, and returns the selected MAC's lease; restores ports on delete. It enforces physical SecurityGroup policy when supported, or declares a no-op in its registration so bare-metal traffic is understood to be unfiltered. Never reboots the host. |
 | osac-operator BareMetalInstance cleanup controller | Adds its finalizer on first reconcile of every BMI with the API ID label; requests the automatic ExternalIPAttachment; on delete, removes its finalizer once no automatic CR for the BMI remains, deleting none ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#automatic-external-access)). |
 | osac-operator BareMetalInstance feedback controller | Adds its finalizer on first reconcile; signals the fulfillment service on status changes and after it removes its finalizer; removes its finalizer last ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#hub-crs)). |
 
@@ -557,7 +557,7 @@ Retries follow [contract §4.6](/enhancements/OSAC-1433-network-manager-integrat
 ### RBAC / Tenancy
 
 - BMF: create, get, list, watch, patch, and delete NetworkAttachments in the OSAC release namespace. Configure the NetworkAttachment cache with a namespace-scoped `ByObject` entry and a `spec.target.id` index; do not start a cluster-wide NetworkAttachment cache. Direct API-server reads remain for create/delete decisions and power-state observations, and timed requeues remain for deadlines and recovery. Create and patch events through `events.k8s.io` in the OSAC release namespace.
-- Networking controller: get, list, and watch BareMetalInstances, including status; read VirtualNetworks, Subnets, SecurityGroups, and the NetworkClass; update NetworkAttachment status and finalizers.
+- Networking controller: get, list, and watch BareMetalInstances, including status; read VirtualNetworks, Subnets, and SecurityGroups; update NetworkAttachment status and finalizers.
 - BareMetalInstance cleanup controller: get, list, and watch BareMetalInstances, and update their finalizers; get, list, and watch `externalipattachments` and `externalips` in the hub networking namespace; call the fulfillment private API.
 - Fulfillment checks the Cluster identity, Cluster tenant ownership, and authorized network references for CaaS worker BMIs; a missing Cluster or failed lookup is rejected. The NetworkAttachment tenant annotation carries the Cluster's tenant. Fulfillment enforces the FabricDomain deletion dependency, so BMF needs no FabricDomain get/list/watch permission. The hub networking namespace is the OSAC release namespace; there is no separate namespace setting or startup check.
 - Manager-job access follows [contract §4.12](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#412-security-rbac-and-tenancy).

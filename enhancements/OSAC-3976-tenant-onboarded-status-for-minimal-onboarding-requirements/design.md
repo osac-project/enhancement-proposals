@@ -3,7 +3,7 @@ title: tenant-onboarded-status-for-minimal-onboarding-requirements
 authors:
   - sbarlev@redhat.com
 creation-date: 2026-11-01
-last-updated: 2026-11-15
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-3976
 prd:
@@ -465,7 +465,7 @@ would change whether the existing controller can continue. Tenant Admin/User
 views remain `Not On-Boarded` throughout active, waiting, and failed outcomes
 until all four requirements succeed. [User answers: Q2, Q3]
 
-`DEFAULT_NETWORKING_READY` includes NetworkClass readiness and the configured
+`DEFAULT_NETWORKING_READY` covers the configured
 default VirtualNetwork, Subnet, SecurityGroup, and, when provider networking
 is enabled, ExternalIP/NATGateway. `ReservedTenant` and `ProvisioningDisabled`
 are successful reasons once the required core resources are ready.

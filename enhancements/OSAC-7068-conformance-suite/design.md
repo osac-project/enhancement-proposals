@@ -3,7 +3,7 @@ title: osac-conformance-suite
 authors:
   - dmanor@redhat.com
 creation-date: 2026-10-22
-last-updated: 2026-12-02
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7068
 prd: "prd.md"
@@ -251,7 +251,7 @@ profiles:
 
 A selector has an `id`, a `type` of `marker`, and a non-empty list of pytest markers. A profile has an `id` and a list of selector IDs. The loader rejects duplicate IDs, an unsupported selector type, and a profile that references an unknown selector.
 
-`vmaas_secondary` selects the networking tests for VM secondary interfaces, and only the profile `vm_secondary` contains it. The operator selects `vm_secondary` only when the provider offers VM secondary interfaces; unselected, it is in neither the plan nor the report and makes no claim, as any unselected profile. Selected on a lab whose NetworkClass names no `secondary_k8s_manager`, it is a networking configuration error that the networking tests raise once they ship ([contract §4.11](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#411-conformance-tests)). The core ships no test with this marker and reads no NetworkClass or registration, so it raises no such error: it reports a selected `vm_secondary` that no planned test counts toward as `required: false` and `skip` ([Result rules and checks](#result-rules-and-checks)), and stops with a configuration error only when the plan holds no tests.
+`vmaas_secondary` selects the networking tests for VM secondary interfaces, and only the profile `vm_secondary` contains it. The operator selects `vm_secondary` only when the provider offers VM secondary interfaces; unselected, it is in neither the plan nor the report and makes no claim, as any unselected profile. Selected on a lab that sets no `global.networking.secondaryK8sManager`, it is a networking configuration error that the networking tests raise once they ship ([contract §4.11](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#411-conformance-tests)). The core ships no test with this marker and reads no networking setting or registration, so it raises no such error: it reports a selected `vm_secondary` that no planned test counts toward as `required: false` and `skip` ([Result rules and checks](#result-rules-and-checks)), and stops with a configuration error only when the plan holds no tests.
 
 Selection rules:
 

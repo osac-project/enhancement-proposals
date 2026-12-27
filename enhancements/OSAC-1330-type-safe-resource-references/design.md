@@ -3,7 +3,7 @@ title: type-safe-resource-references
 authors:
   - Haim Tayrie
 creation-date: 2026-07-15
-last-updated: 2026-12-02
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1330
 prd:
@@ -41,7 +41,7 @@ three classes of problems:
 
 2. **No cross-tenant addressability.** References carry only an identifier (or
    name) with no tenant or project context. Referencing a shared resource in a
-   different tenant (a global ClusterTemplate, a platform-scoped NetworkClass)
+   different tenant (a global ClusterTemplate, a platform-scoped ExternalIPPool)
    requires out-of-band knowledge of the target's identifier.
 
 3. **Scattered, inconsistent validation.** Each server validates references
@@ -176,28 +176,27 @@ Reference resolution treats every entry alike and reports each by its index.
 6. On success, the created ComputeInstance is returned with the reference
    fields populated exactly as submitted.
 
-#### Creating a virtual network with a cross-tenant network class (Tenant Admin)
+#### Creating an external IP from a platform-scoped pool (Tenant Admin)
 
-Starting state: A Cloud Infrastructure Admin has created a NetworkClass named
-`high-perf` in the platform scope.
+Starting state: A Cloud Infrastructure Admin has created an ExternalIPPool named
+`public-a` in the platform scope.
 
-1. The Tenant Admin submits a CreateVirtualNetwork request:
+1. The Tenant Admin submits a CreateExternalIP request:
    ```json
    {
-     "metadata": { "name": "prod-net" },
+     "metadata": { "name": "web-ip" },
      "spec": {
-       "network_class": { "name": "high-perf" },
-       "ipv4_cidr": "10.0.0.0/16"
+       "pool": { "name": "public-a" }
      }
    }
    ```
 
-2. The `network_class` field is a `NetworkClassReference` (full reference).
-   Since NetworkClass is a platform-scoped resource, the interceptor looks it
+2. The `pool` field is an `ExternalIPPoolReference` (full reference).
+   Since ExternalIPPool is a platform-scoped resource, the interceptor looks it
    up without tenant filtering.
 
-3. The interceptor validates that `high-perf` exists. The server handler
-   validates CIDR format and NetworkClass capabilities (IPv4 support).
+3. The interceptor validates that `public-a` exists. The server handler
+   validates that the pool is ready and has capacity.
 
 #### Creating a catalog item referencing a template in another tenant (Cloud Provider Admin)
 
@@ -300,7 +299,6 @@ add new gRPC services, CRDs, webhooks, or finalizers.
 | `baremetal_instance_common_type.proto` | Reuse `SubnetLocalReference` and `SecurityGroupLocalReference` in `BareMetalNetworkAttachment`. |
 | `cluster_common_type.proto` | Reuse `SubnetLocalReference` and `SecurityGroupLocalReference` in `ClusterNetworkAttachment`. |
 | `subnet_type.proto` | Add `VirtualNetworkLocalReference`. Replace `SubnetSpec.virtual_network`. |
-| `virtual_network_type.proto` | Add `NetworkClassReference`. Replace `VirtualNetworkSpec.network_class`. |
 | `security_group_type.proto` | Add `VirtualNetworkLocalReference` (reuse from subnet). Replace `SecurityGroupSpec.virtual_network`. |
 | `external_ip_attachment_type.proto` | Add `ExternalIPLocalReference`, `ComputeInstanceLocalReference`, `ClusterLocalReference`, `BareMetalInstanceLocalReference`. Replace string fields in `ExternalIPAttachmentSpec` oneof. |
 | `external_ip_type.proto` | Add `ExternalIPPoolReference`. Replace `ExternalIPSpec.pool`. |
@@ -339,7 +337,6 @@ structure.
 
 | UI code location | Current wire format | New wire format | Notes |
 |---|---|---|---|
-| `networking.ts` `CreateVirtualNetworkInput.networkClass` | `spec: { network_class: networkClass }` (string) | `spec: { network_class: { name: networkClass } }` | Local var already holds the name |
 | `networking.ts` `CreateSubnetInput.virtualNetworkId` | `spec: { virtual_network: virtualNetworkId }` (string) | `spec: { virtual_network: { name: vnetName } }` | Rename variable from `Id` to name-based |
 | `networking.ts` `CreateSecurityGroupInput.virtualNetworkId` | `spec: { virtual_network: virtualNetworkId }` (string) | `spec: { virtual_network: { name: vnetName } }` | Same pattern as Subnet |
 | `networking.ts` `virtualNetworkFilterForSubnetList` | `this.spec.virtual_network == "${id}"` | `this.spec.virtual_network.name == "${name}"` | CEL filter path change |
@@ -478,7 +475,6 @@ resource can be in a different tenant or project from the referencing resource:
 | `PublicIPAttachmentSpec.public_ip` | `PublicIPLocalReference` | Same tenant/project |
 | `PublicIPAttachmentSpec.compute_instance` | `ComputeInstanceLocalReference` | Same tenant/project |
 | `InstanceTypeDeprecation.replacement` | `InstanceTypeLocalReference` | Same scope |
-| `VirtualNetworkSpec.network_class` | `NetworkClassReference` | NetworkClass is platform-scoped (cross-tenant) |
 | `ClusterSpec.template` | `ClusterTemplateReference` | Templates may be shared across tenants |
 | `ClusterSpec.catalog_item` | `ClusterCatalogItemReference` | Catalog items may be shared across tenants |
 | `ClusterNodeSet.host_type` | `HostTypeReference` | HostTypes are platform-scoped |
@@ -705,7 +701,7 @@ per invalid reference, where the `field` is the proto field path (e.g.,
 `spec.network_attachments[0].subnet.name`) and the `description` is a
 human-readable message.
 
-**Platform-scoped resources.** Resources like NetworkClass, ExternalIPPool,
+**Platform-scoped resources.** Resources like ExternalIPPool,
 PublicIPPool, and HostType are platform-scoped and not filtered by tenant. The
 lookup function registered for these types omits tenant filtering.
 
@@ -755,9 +751,8 @@ to name-based matching. The scoping rule depends on the reference type:
   CI→CatalogItem): Already have tenant scoping via
   `(tenant = new.tenant OR tenant = 'shared')`. After migration, drop the
   ID match alternative and update JSON paths to nested `->>'name'`.
-- **Platform-scoped references** (VN→NetworkClass): No triggers exist
-  today. If added, no tenant filter is needed — platform-scoped names are
-  globally unique.
+- **Platform-scoped references** (for example ExternalIP→ExternalIPPool): no
+  tenant filter is needed — platform-scoped names are globally unique.
 
 Associated indexes must include `tenant` as a leading column for
 same-tenant triggers to keep queries efficient.
@@ -874,7 +869,7 @@ database triggers, CLI, UI), and leaves the system fully functional.
 
 | Chunk | Resources | Reference Fields | Rationale |
 |-------|-----------|-----------------|-----------|
-| 1 - Interceptor + Networking | VirtualNetwork, Subnet, SecurityGroup, NetworkClass | `network_class`, `virtual_network` (x3) | Foundation: build interceptor with the simplest reference graph. Networking resources have clear local-reference semantics. |
+| 1 - Interceptor + Networking | VirtualNetwork, Subnet, SecurityGroup | `virtual_network` (x3) | Foundation: build interceptor with the simplest reference graph. Networking resources have clear local-reference semantics. |
 | 2 - Compute | ComputeInstance, ComputeInstanceTemplate, ComputeInstanceCatalogItem, InstanceType | `template`, `catalog_item`, `instance_type`, `subnet`, `security_groups`, `replacement` | Highest user-facing impact. Depends on networking references from Chunk 1. |
 | 3 - IP Management | ExternalIP, ExternalIPPool, ExternalIPAttachment, PublicIP, PublicIPPool, PublicIPAttachment, NATGateway | `pool` (x2), `external_ip` (x2), `public_ip`, `virtual_network`, `compute_instance`, `cluster`, `baremetal_instance` | IP resources have complex oneof targets. |
 | 4 - Clusters + Bare Metal | Cluster, ClusterTemplate, ClusterCatalogItem, BareMetalInstance, BareMetalInstanceCatalogItem, BareMetalInstanceTemplate, HostType | `template` (x2), `catalog_item` (x2), `host_type` (x2) | CaaS and BMaaS services. |
@@ -1079,8 +1074,8 @@ details on the URI/ARN trade-off.
 - End-to-end Create with invalid reference: Attempt to create a Subnet
   referencing a nonexistent VirtualNetwork. Verify `InvalidArgument` with
   the correct field path.
-- Cross-tenant reference: Create a VirtualNetwork referencing a NetworkClass
-  in platform scope. Verify resolution succeeds.
+- Cross-tenant reference (Chunk 3): Create an ExternalIP referencing an
+  ExternalIPPool in platform scope. Verify resolution succeeds.
 - Database trigger enforcement: Delete a VirtualNetwork that has Subnets.
   Verify the trigger prevents deletion (SQLSTATE Z0003).
 - CEL filter with new path: List Subnets filtered by
@@ -1121,7 +1116,7 @@ details on the URI/ARN trade-off.
 
 **E2E tests (osac-test-infra, pytest):**
 
-- Full provisioning workflow: Create NetworkClass, VirtualNetwork, Subnet,
+- Full provisioning workflow: Create VirtualNetwork, Subnet,
   SecurityGroup, and ComputeInstance with all references by name. Verify the
   ComputeInstance reaches RUNNING state.
 - Error scenario: Attempt to create a ComputeInstance with a nonexistent

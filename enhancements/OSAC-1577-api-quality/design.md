@@ -3,7 +3,7 @@ title: api-quality
 authors:
   - htayrie@redhat.com
 creation-date: 2026-07-26
-last-updated: 2026-09-16
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1577
 prd:
@@ -158,8 +158,7 @@ import "buf/validate/validate.proto";
 option (cleanapi.file).package = "osac.public.v1";
 
 message VirtualNetworkSpec {
-  string network_class = 1 [(buf.validate.field).string.min_len = 1];
-  string ipv4_cidr = 2;
+  string ipv4_cidr = 1 [(buf.validate.field).string.min_len = 1];
   string region = 3 [(cleanapi.field).private = true];
   string implementation_strategy = 4 [(cleanapi.field).private = true];
 }
@@ -170,7 +169,7 @@ message VirtualNetworkStatus {
 }
 ```
 
-The generated public proto for this file would contain `VirtualNetworkSpec` with only `network_class` and `ipv4_cidr`, `VirtualNetworkStatus` with only `conditions`, the `Get` RPC without HTTP annotations, and no `Signal` RPC.
+The generated public proto for this file would contain `VirtualNetworkSpec` with only `ipv4_cidr`, `VirtualNetworkStatus` with only `conditions`, the `Get` RPC without HTTP annotations, and no `Signal` RPC.
 
 Entirely private files (hub, storage_backend, storage_tier types and services) use file-level exclusion:
 

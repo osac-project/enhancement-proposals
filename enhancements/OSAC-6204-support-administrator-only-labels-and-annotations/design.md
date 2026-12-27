@@ -3,7 +3,7 @@ title: support-administrator-only-labels-and-annotations
 authors:
   - Haim Tayrie <htayrie@redhat.com>
 creation-date: 2026-10-13
-last-updated: 2026-10-15
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-6204
 prd:
@@ -60,7 +60,7 @@ IS-1 through IS-5 identify the PRD's five In Scope bullets. These interface IDs 
 | ID | Change | Requirements |
 |---|---|---|
 | IC-1 | Reserve the namespace and its subdomains; keep key/value validation | IS-1, IS-2, IS-3, IS-4, IS-5 |
-| IC-2 | Cover all 35 private persistent types and supported metadata updates | IS-1, IS-2, IS-4 |
+| IC-2 | Cover all 34 private persistent types and supported metadata updates | IS-1, IS-2, IS-4 |
 | IC-3 | Preserve tenant reserved entries during existing masked or unmasked updates | IS-1, IS-3, IS-4 |
 | IC-4 | Reject forbidden input observable in public requests atomically | IS-3, IS-4 |
 | IC-5 | Filter object responses, nested Metadata, and events | IS-2, IS-4 |
@@ -77,7 +77,7 @@ Add a shared predicate for `admin.osac.openshift.io` and its subdomains. Split v
 
 `admin.osac.openshift.io/tracking-id` and `child.admin.osac.openshift.io/tracking-id` are reserved, including deeper subdomains. `fakeadmin.osac.openshift.io/tracking-id`, `admin.osac.openshift.io.example/tracking-id`, `osac.openshift.io/tenant`, `osac.openshift.io/owner-reference`, `admin`, and `system` stay ordinary. Keys without a `/` have no reserved DNS prefix.
 
-Cover all 35 persistent types:
+Cover all 34 persistent types:
 
 | Area | Types |
 |---|---|
@@ -85,11 +85,11 @@ Cover all 35 persistent types:
 | Compute | ComputeInstance, ComputeInstanceTemplate, ComputeInstanceCatalogItem, InstanceType, DiskImage |
 | Bare metal | BareMetalInstance, BareMetalInstanceTemplate, BareMetalInstanceCatalogItem, BareMetalInstanceType |
 | Add-ons | AddOnOperator |
-| Networking | NetworkClass, VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool, ExternalIP, ExternalIPAttachment, NATGateway, FabricDomain |
+| Networking | VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool, ExternalIP, ExternalIPAttachment, NATGateway, FabricDomain |
 | Storage | StorageBackend, StorageTier, Volume |
 | Administration | Hub, Tenant, User, IdentityProvider, Project, ProjectMembership, Role, RoleBinding, Secret |
 
-Each has private Update; service enablement still applies. Only Hub, NetworkClass, and StorageBackend are private-only. Volume and FabricDomain have public CRUD, including Update; apply the public protection to those existing methods. Apply input/output protection to ephemeral SelfSubjectAccessReview without adding persistent CRUD.
+Each has private Update; service enablement still applies. Only Hub and StorageBackend are private-only. Volume and FabricDomain have public CRUD, including Update; apply the public protection to those existing methods. Apply input/output protection to ephemeral SelfSubjectAccessReview without adding persistent CRUD.
 
 #### Authorization and write validation
 
@@ -145,14 +145,14 @@ For public queries, inspect parsed, type-checked CEL filters. Explicit reserved-
 
 #### Private networking Updates
 
-Reuse private Update for NetworkClass, VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool, ExternalIP, ExternalIPAttachment, and NATGateway; all eight current paths accept map-level metadata. ExternalIP, ExternalIPAttachment, and NATGateway require a nonempty existing mask. [Codebase: fulfillment-service/internal/servers/external_ip_lifecycle.go]
+Reuse private Update for VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool, ExternalIP, ExternalIPAttachment, and NATGateway; all seven current paths accept map-level metadata. ExternalIP, ExternalIPAttachment, and NATGateway require a nonempty existing mask. [Codebase: fulfillment-service/internal/servers/external_ip_lifecycle.go]
 
-Retain supported ordinary/mixed edits, specification/status/ownership validation, system-default-label restrictions, and controller status operations. Clients retain untouched operational labels. Public Update stays absent for these eight services; the documentation conflict remains below. FabricDomain retains its existing public/private Update methods and validators. [Locked: D3, D5] [User]
+Retain supported ordinary/mixed edits, specification/status/ownership validation, system-default-label restrictions, and controller status operations. Clients retain untouched operational labels. Public Update stays absent for these seven services; the documentation conflict remains below. FabricDomain retains its existing public/private Update methods and validators. [Locked: D3, D5] [User]
 
 #### CLI and console
 
 - **CLI:** reuse existing `label`/`annotate`, `key=value`, `key-`, request construction, and error reporting. Backend responses provide the correct public/private view. Supplied reserved entries are rejected by the server; removals represented only by omission preserve the stored entry and may succeed. [Locked: D7]
-- **Console:** add `/admin/metadata`, a type/object selector, and shared map editor for all 35 private services. Link existing detail pages and reuse existing administrator navigation. Forward the user's token; existing private method authorization controls access. Public pages use backend-filtered maps for display/search. Editors display server errors and retain unsaved changes. [Locked: D5, D7]
+- **Console:** add `/admin/metadata`, a type/object selector, and shared map editor for all 34 private services. Link existing detail pages and reuse existing administrator navigation. Forward the user's token; existing private method authorization controls access. Public pages use backend-filtered maps for display/search. Editors display server errors and retain unsaved changes. [Locked: D5, D7]
 
 Refresh UI types for the existing API inventory and update API reference, CLI help, administrator/tenant guides, and component testing maps. Document the reserved namespace, subdomain matching, and server support requirement. Reuse metadata columns/indexes, versions, and events; no API field, database migration, CRD/controller/AAP change, or Helm setting is required.
 
@@ -178,7 +178,7 @@ Reuse existing RPC status metrics and logs. Feature-specific validation messages
 
 | Risk | Mitigation |
 |---|---|
-| Metadata leaks or a handler drops update controls | Cover all 35 types, nested/events, and every transport. |
+| Metadata leaks or a handler drops update controls | Cover all 34 types, nested/events, and every transport. |
 | Replacement loses entries | Retain untouched client entries and restore public callers' reserved entries from the locked row. |
 | Client discards a reserved removal target | Preserve the stored entry; document that omission may succeed with ordinary edits applied. |
 | Whole-map queries add cost | Keep literal-key indexes and inspect query plans. |
@@ -206,7 +206,7 @@ Clients must retain untouched map entries and reload after conflicts. The consol
 
 ### 1. Networking metadata contract
 
-How should the [networking design](../OSAC-1433-unified-networking/design.md#api-operation-constraint) reconcile metadata immutability for its eight listed types with existing private updates and reserved-key edits? Preserve their supported ordinary operations and absent public Update methods. FabricDomain retains its existing public/private methods. [User]
+How should the [networking design](../OSAC-1433-unified-networking/design.md#api-operation-constraint) reconcile metadata immutability for its seven listed types with existing private updates and reserved-key edits? Preserve their supported ordinary operations and absent public Update methods. FabricDomain retains its existing public/private methods. [User]
 
 - **Owner:** Fulfillment Service API and networking maintainers.
 - **Impact:** IC-2, IC-3, IC-9; TC-IS1-03 and TC-IS4-05 verify validators and lifecycle behavior.
@@ -221,7 +221,7 @@ Prefix/validation; public raw-input rejection; map selection/preservation; versi
 
 ### Integration Tests
 
-All 35 types through deployed API, Keycloak, PostgreSQL, REST, and CLI under existing permissions. Include real database concurrency, Kafka events/filters, ordinary compatibility, and unchanged objects/versions/side effects after mixed forbidden requests.
+All 34 types through deployed API, Keycloak, PostgreSQL, REST, and CLI under existing permissions. Include real database concurrency, Kafka events/filters, ordinary compatibility, and unchanged objects/versions/side effects after mixed forbidden requests.
 
 ### E2E Tests
 

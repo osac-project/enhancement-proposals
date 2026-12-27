@@ -3,7 +3,7 @@ title: internationalized-object-descriptions
 authors:
   - sbarlev@redhat.com
 creation-date: 2026-11-16
-last-updated: 2026-11-23
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-4047
 prd:
@@ -496,7 +496,7 @@ Two numbered migrations (next available numbers, 149+):
    to the document id, stamp the document's typed owner reference for
    that source object, and rewrite the object's `data` blob without the
    removed fields. Fields documented as Markdown in the source protos
-   (templates, catalog items, AddOnOperator, NetworkClass, Role,
+   (templates, catalog items, AddOnOperator, Role,
    InstanceType) migrate verbatim; plain-text fields
    (BareMetalInstanceType, StorageTier, StorageBackend, Project,
    IdentityProvider) are CommonMark-escaped at migration time so

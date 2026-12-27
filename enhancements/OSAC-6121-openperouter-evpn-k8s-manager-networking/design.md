@@ -3,7 +3,7 @@ title: openperouter-evpn-k8s-manager-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-12-02
-last-updated: 2026-12-15
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-6121
 prd:
@@ -103,7 +103,7 @@ leaf switch
 
 **Starting state:**
 
-- The deployment's NetworkClass has `fabric_manager`, `k8s_manager: cudn_evpn` and `secondary_k8s_manager: openperouter_evpn`, and is READY. The Fabric Manager declares the network type `evpn`.
+- The deployment sets `global.networking.fabricManager`, `global.networking.k8sManager: cudn_evpn` and `global.networking.secondaryK8sManager: openperouter_evpn`, and all three managers are registered. The Fabric Manager declares the network type `evpn`.
 - Every VM-hosting cluster has the [per-cluster prerequisites](#per-cluster-prerequisites), and the provider's fabric peers with the manager's [EVPN endpoint](#evpn-endpoint) on each VM-capable node.
 
 **VirtualNetwork create.** A Tenant Admin creates a secondary-role VirtualNetwork. The Fabric `create_virtual_network` creates its routing domain and returns its `l3_vni`, which OSAC records in `status.l3Vni`. The Kubernetes `create_virtual_network` then creates the `L3VNI` `osac-vn-<VirtualNetwork API ID>` with that VNI and route targets `0:<l3_vni>`, and waits until no VM-capable node reports it as failed. The VirtualNetwork is Ready when both tasks succeeded.
@@ -214,7 +214,7 @@ N/A: this design changes no tenant-facing resource and no field of one. The inte
 
 #### osac-installer: registration
 
-The hub chart renders the registration when `global.networking.secondaryK8sManager` is `openperouter_evpn`. The value accepts only `openperouter_evpn` or empty in this release (an enum in `values.schema.json`). The installer rejects it unless `global.networking.k8sManager` is set and VMaaS is enabled; with `provisioningEnabled: false` a non-empty value fails the rollout with the message `secondaryK8sManager needs provider networking enabled`; and when the hub hosts VMs and the value is set, `evpn.secondaryInterfaces.enabled` must be true on the hub ([Unified — NetworkClass](/enhancements/OSAC-1433-unified-networking/design.md#networkclass)). The template is `osac-installer/charts/osac/templates/networking/openperouter-evpn-registration.yaml`.
+The hub chart renders the registration when `global.networking.secondaryK8sManager` is `openperouter_evpn`. The value accepts only `openperouter_evpn` or empty in this release (an enum in `values.schema.json`). The installer rejects it unless `global.networking.k8sManager` is set and VMaaS is enabled; with `provisioningEnabled: false` a non-empty value fails the rollout with the message `secondaryK8sManager needs provider networking enabled`; and when the hub hosts VMs and the value is set, `evpn.secondaryInterfaces.enabled` must be true on the hub ([Unified — Networking settings](/enhancements/OSAC-1433-unified-networking/design.md#networking-settings)). The template is `osac-installer/charts/osac/templates/networking/openperouter-evpn-registration.yaml`.
 
 ```yaml
 apiVersion: v1
@@ -234,9 +234,9 @@ data:
   # (a MultiNetworkPolicy cannot match ICMP).
 ```
 
-- `interface_roles: secondary`: the NetworkClass may select it only as `secondary_k8s_manager`. Selecting it as `k8s_manager` fails the NetworkClass.
+- `interface_roles: secondary`: the deployment may select it only as `global.networking.secondaryK8sManager`. Selected as `global.networking.k8sManager`, it cannot be resolved, so networking resources wait with the reason and no task runs.
 - VM services follow from the interface role ([contract §4.5](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#45-task-input)): OSAC passes `vm_services: {dhcp: kubernetes, default_route: false}` to every Fabric and Kubernetes task of this manager's VirtualNetworks, Subnets and NetworkAttachments, except that a static Subnet and its NetworkAttachments get `{dhcp: none, default_route: false}`. The manager serves `gateway_ipv4` for VM interfaces on every Subnet.
-- No capability: with this manager selected the NetworkClass has `status.security_group_icmp` false, as it already has with `cudn_evpn`, and the API rejects ICMP rules.
+- No capability: with this manager selected `global.networking.securityGroupICMP` is false, as it already is with `cudn_evpn`, and the API rejects ICMP rules.
 - The role is in OSAC's base execution environment image; no image change is needed to select it.
 
 **Environment variables** ([contract §4.3](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#43-invocation-settings-and-secrets)). None: the manager reads no setting and no secret from `network-fulfillment-ig`. Everything that differs between clusters (the underlay and its nodes) is in the cluster's own prerequisite objects, which the role reads there.
@@ -303,7 +303,7 @@ Without the grant OpenPERouter's pods do not start, no node gets a `RouterNodeCo
 
 2. **MultiNetworkPolicy enabled** in the cluster network configuration: `spec.useMultiNetworkPolicy: true` on `network.operator.openshift.io/cluster`. On the lab, `ovnkube-node` enforced MultiNetworkPolicy only after a rollout restart once the setting was enabled; the admin restarts it after enabling ([Support Procedures](#support-procedures)), and lab gate 3 checks whether that is still needed.
 
-**Prerequisite checks.** `create_virtual_network`, `create_subnet` and `apply_network_attachment` check the rows below before they change anything, in this order, and fail `retryable: true` with the message of the first unmet row. `create_security_group` checks only the last row. Delete tasks run no prerequisite check: a step whose API is no longer served has no objects left and succeeds. The node state those objects made (a bridge mapping, a bridge, a VRF) is then not removed by the task, so removing OpenPERouter or NMState from a cluster that still holds secondary-role Subnets is unsupported; [Disabling the feature](#support-procedures) removes the prerequisites only after the NetworkClass replacement deleted every such Subnet. The readiness probe of a VM-hosting cluster uses the same predicates when the deployment selects this manager and reports the reason in the third column ([OSAC-7305 — Readiness](/enhancements/OSAC-7305-remote-vm-cluster-networking/design.md#416-readiness) defines the reasons); the first row is the probe's shared row for ClusterUserDefinedNetwork support, the others are its rows for the secondary manager.
+**Prerequisite checks.** `create_virtual_network`, `create_subnet` and `apply_network_attachment` check the rows below before they change anything, in this order, and fail `retryable: true` with the message of the first unmet row. `create_security_group` checks only the last row. Delete tasks run no prerequisite check: a step whose API is no longer served has no objects left and succeeds. The node state those objects made (a bridge mapping, a bridge, a VRF) is then not removed by the task, so removing OpenPERouter or NMState from a cluster that still holds secondary-role Subnets is unsupported; [Disabling the feature](#support-procedures) removes the prerequisites only after every such Subnet is deleted. The readiness probe of a VM-hosting cluster uses the same predicates when the deployment selects this manager and reports the reason in the third column ([OSAC-7305 — Readiness](/enhancements/OSAC-7305-remote-vm-cluster-networking/design.md#416-readiness) defines the reasons); the first row is the probe's shared row for ClusterUserDefinedNetwork support, the others are its rows for the secondary manager.
 
 OpenPERouter reports each node's state in a `RouterNodeConfigurationStatus` in `openperouter-system` whose `metadata.name` is the node name (the Node is its owner): the conditions `Ready` and `Degraded`, and `status.failedResources`, a list of `{kind, name, reason, message}`. The status has a node-wide `Ready` (reason `ConfigurationSuccessful` when everything applied) but no observed generation and nothing per object, and its conditions change `lastTransitionTime` only on a transition, so nothing in it proves that it is newer than a given `Underlay` or `L2VNI`. The checks below therefore read failures; a positive signal per `Underlay`, `L3VNI` and `L2VNI` is part of [lab gate 2](#provisional-until-lab-verified). A status left from an earlier configuration has no failure and would pass, so once gate 2 identifies the signal the `UnderlayNotReady` row also requires evidence that the node applied its selected `Underlay`, not only the absence of failures; the manager is not released before that.
 
@@ -892,7 +892,7 @@ Build secondary interfaces as OVN-Kubernetes networks of role Secondary with EVP
 
 - **Pros:** one endpoint, one peering, OVN-Kubernetes IPAM and IP source checks.
 - **Cons:** not available: EVPN is supported on primary user-defined networks only.
-- **Rejected for now.** When it is available, `cudn_evpn` can declare the secondary role and be selected for it by replacing the NetworkClass.
+- **Rejected for now.** When it is available, `cudn_evpn` can declare the secondary role and be selected for it with `global.networking.secondaryK8sManager`.
 
 ### An OVN-Kubernetes overlay network of role Secondary
 
@@ -946,7 +946,7 @@ The [test plan](testplan.md) has every case with its tier, lane and coverage sta
 
 - **osac-aap (pytest), `plugins/filter/openperouter_evpn.py`:** the rule mapping for `tcp`, `udp`, `all`, a port range, an empty direction, and the rejection of `icmp`; the bridge name `br-hs-<l2_vni>` and the VRF name `osac-<l3_vni>` within 15 characters for the largest VNI, and the physical network name; the `excludeSubnets` for several layouts and the 25-entry limit; the `policy-for` list for one and several Subnets of a VirtualNetwork and for a VM bound in two VirtualNetworks; the member list with a first bind and a last unbind.
 - **osac-installer (render checks):** the registration is rendered exactly when `global.networking.secondaryK8sManager` is `openperouter_evpn`, with `interface_roles: secondary` and no `capabilities`; the installer rejects the value without `k8sManager` or without VMaaS; `evpn.secondaryInterfaces` renders the `Underlay` objects with the macvlan underlay and the node addresses, and nothing when disabled.
-- **osac-operator (Go, Ginkgo):** a NetworkClass with this registration as `secondary_k8s_manager` resolves and records `{name, ansibleRole}`; it is FAILED when the registration is selected as `k8s_manager`. These are the contract's resolution rules, exercised with this registration.
+- **osac-operator (Go, Ginkgo):** with this registration selected as `secondaryK8sManager` the managers resolve and a secondary-role VirtualNetwork records `{name, ansibleRole}`; with it selected as `k8sManager` resolution fails and networking resources wait. These are the contract's resolution rules, exercised with this registration.
 
 ### Integration Tests
 
@@ -966,8 +966,9 @@ Release labels are not assigned by this design. The manager is released when eve
 
 This design follows [contract §8](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#8-impact-and-compatibility): upgrading an existing installation is unsupported; use a fresh, compatible installation with the registrations, execution environment, operator and fulfillment service of one tested release.
 
-- **Adding, removing or changing the manager** changes `secondary_k8s_manager`, and the NetworkClass is immutable: it means [Replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass), which deletes every workload, networking resource and Tenant of the deployment. Prepare every VM-hosting cluster before the replacement that adds the manager. For the life of a resource its delete uses the manager it recorded at create, so it reaches this role as long as the role is in the image. After a removal the administrator removes the per-cluster prerequisites.
-- **A deployment without `secondary_k8s_manager`** is unaffected: nothing of this design is rendered or run.
+- **Adding the manager** to a running deployment is a rollout that sets `global.networking.secondaryK8sManager`; nothing is deleted, because no existing VirtualNetwork uses it. Prepare every VM-hosting cluster before that rollout.
+- **Removing or changing the manager** needs every secondary-role VirtualNetwork, with its children and the VMs that have an interface on it, deleted first ([Disabling the feature](#support-procedures)). Until then the OSAC operator refuses to start with the new value. Primary-role networks and other workloads are not affected. For the life of a resource its delete uses the manager it recorded at create, so it reaches this role as long as the role is in the image. After a removal the administrator removes the per-cluster prerequisites.
+- **A deployment without `secondaryK8sManager`** is unaffected: nothing of this design is rendered or run.
 
 ## Version Skew Strategy
 
@@ -999,16 +1000,17 @@ No cross-release skew is supported: the installer, execution environment, operat
 
 A node that was not VM-capable when a Subnet was deleted can keep that Subnet's bridge mapping, without a policy that names it. An administrator compares `ovs-vsctl get Open_vSwitch . external_ids:ovn-bridge-mappings` on the node with the cluster's bridge mapping policies, and removes an `osac-sn-<ID>` mapping that no policy has with an NMState policy that selects the node and sets the mapping `absent`; once it is `Available`, the policy is deleted.
 
-**Disabling the feature.** Removing `secondary_k8s_manager` replaces the NetworkClass, which deletes every workload, networking resource and Tenant of the deployment, not only those with secondary interfaces.
+**Disabling the feature.** Only secondary-role VirtualNetworks and the VMs that use them are deleted.
 
-1. Replace the NetworkClass without `secondary_k8s_manager` ([Replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass)), and remove the registration ConfigMap.
-2. On each VM-hosting cluster, remove the per-cluster prerequisites (on the cluster where the installer runs, set `evpn.secondaryInterfaces.enabled: false`) and the fabric peering with the endpoint.
+1. Delete every VM with a secondary interface, then the Subnets and SecurityGroups of the secondary-role VirtualNetworks, then those VirtualNetworks. Their delete tasks need the role in the image and the clusters' prerequisites in place.
+2. Roll out with `global.networking.secondaryK8sManager` empty ([Changing the networking setup](/enhancements/OSAC-1433-default-networking/design.md#changing-the-networking-setup)); the rollout removes the registration ConfigMap. While a VirtualNetwork that records `openperouter_evpn` exists, the OSAC operator refuses to start and names it.
+3. On each VM-hosting cluster, remove the per-cluster prerequisites (on the cluster where the installer runs, set `evpn.secondaryInterfaces.enabled: false`) and the fabric peering with the endpoint.
 
 - **Cluster health:** no impact; the objects are inert without Subnets.
-- **Running workloads:** every workload is deleted by the NetworkClass replacement, with or without secondary interfaces.
-- **New workloads:** the API rejects secondary-role VirtualNetworks once the NetworkClass has no secondary manager.
+- **Running workloads:** VMs with secondary interfaces are deleted in step 1, because a VM's interfaces cannot change; every other workload keeps running.
+- **New workloads:** the API rejects secondary-role VirtualNetworks once `secondaryK8sManager` is empty.
 
-**Re-enabling.** Prepare the clusters, replace the NetworkClass with the manager selected (which again deletes every workload, networking resource and Tenant), and recreate the networks. Nothing is adopted from before.
+**Re-enabling.** Prepare the clusters, roll out with the manager selected, and recreate the secondary-role networks and their VMs. Nothing is adopted from before.
 
 **Adding a VM-capable node.** Add the node's `nodes[]` entry (its underlay interface and address and its leaf neighbors), so it gets its `Underlay`, and have the provider peer with its OpenPERouter, before or when the node is labelled `kubevirt.io/schedulable: "true"`. Every VirtualNetwork's `L3VNI` and every Subnet's `L2VNI` and bridge mapping policy reach it by label. Until its `Underlay` exists and is not failed, `UnderlayNotReady` makes `create_virtual_network`, `create_subnet` and `apply_network_attachment` on that cluster fail `retryable: true`.
 

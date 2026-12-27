@@ -3,7 +3,7 @@ title: bmaas-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-07-08
-last-updated: 2026-11-22
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1437
 see-also:
@@ -199,7 +199,7 @@ Beyond the [Unified PRD](/enhancements/OSAC-1433-unified-networking/prd.md): FR-
 ## 6. Assumptions
 
 - The tenant's default networking resources (VirtualNetwork, Subnet, SecurityGroup) are pre-created at onboarding (see Default Networking PRD). Without them, creating a server without network attachments fails with a clear error.
-- The NetworkClass selects a registered Fabric Manager.
+- The deployment selects a registered Fabric Manager.
 - Every Subnet has the address range the service needs, because the provider's address plan covers every enabled service ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#subnet-address-plan)).
 - The selected instance type exposes at least one suitable tenant-facing interface; otherwise creating a server fails with a clear error.
 - Only ports whose port role is `fabric` can be selected for tenant networking; `management`, `storage`, and `lifecycle` (BMC) ports cannot.

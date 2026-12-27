@@ -45,11 +45,11 @@ Reserved-key public input returns InvalidArgument with “Label or annotation is
 | Clusters | Cluster, ClusterTemplate, ClusterCatalogItem, ClusterVersion |
 | Compute | ComputeInstance, ComputeInstanceTemplate, ComputeInstanceCatalogItem, InstanceType, DiskImage |
 | Bare metal | BareMetalInstance, BareMetalInstanceTemplate, BareMetalInstanceCatalogItem, BareMetalInstanceType |
-| Networking | NetworkClass, VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool, ExternalIP, ExternalIPAttachment, NATGateway, FabricDomain |
+| Networking | VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool, ExternalIP, ExternalIPAttachment, NATGateway, FabricDomain |
 | Storage | StorageBackend, StorageTier, Volume |
 | Platform / identity | Hub, Tenant, User, IdentityProvider, Project, ProjectMembership, Role, RoleBinding, Secret |
 
-Total: 35 persistent types. Only Hub, NetworkClass, and StorageBackend are private-only. The other 32 include Volume and FabricDomain with public CRUD; include their existing public methods in input, response, preservation, and query coverage under existing permissions. Use only existing public event payloads. Test every private Update. SelfSubjectAccessReview is the additional ephemeral Metadata-bearing message, covered by TC-IS2-06 without persistent CRUD. Inventory completeness is an explicit assertion.
+Total: 34 persistent types. Only Hub and StorageBackend are private-only. The other 32 include Volume and FabricDomain with public CRUD; include their existing public methods in input, response, preservation, and query coverage under existing permissions. Use only existing public event payloads. Test every private Update. SelfSubjectAccessReview is the additional ephemeral Metadata-bearing message, covered by TC-IS2-06 without persistent CRUD. Inventory completeness is an explicit assertion.
 
 ## Execution and evidence matrix
 
@@ -84,7 +84,7 @@ Remote integration or E2E execution must follow `~/.codex/skills/remote-integrat
 
 - **Tier / owner:** Component integration / [DEV].
 
-For each of the 35 persistent types, seed valid dependencies and an object with ordinary entries in both maps. The administrator account has existing platform-admin authority.
+For each of the 34 persistent types, seed valid dependencies and an object with ordinary entries in both maps. The administrator account has existing platform-admin authority.
 
 ##### Steps
 
@@ -95,7 +95,7 @@ For each of the 35 persistent types, seed valid dependencies and an object with 
 ##### Expected Results
 
 - Every supported Create/Update succeeds for the authorized caller and both maps; private Get/List include exact reserved keys and values.
-- All 35 persistent types have private Update coverage, including private-only types. Clients retain untouched entries and fields.
+- All 34 persistent types have private Update coverage, including private-only types. Clients retain untouched entries and fields.
 
 #### TC-IS1-02: Administrator map replacement, empty values, and deletion by omission
 
@@ -136,21 +136,21 @@ An administrator reads a private object with two ordinary and two reserved entri
 
 - **Tier / owner:** Component integration / [DEV].
 
-Fixtures cover NetworkClass, VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool, ExternalIP, ExternalIPAttachment, NATGateway, and FabricDomain in valid stored states. Record existing metadata operations, operational/default-label checks, and immutable-field restrictions. The first eight have no public Update; FabricDomain has public/private Update under existing permissions.
+Fixtures cover VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool, ExternalIP, ExternalIPAttachment, NATGateway, and FabricDomain in valid stored states. Record existing metadata operations, operational/default-label checks, and immutable-field restrictions. The first eight have no public Update; FabricDomain has public/private Update under existing permissions.
 
 ##### Steps
 
 1. Using the authorized administrator, set, change, and remove reserved entries through private Update on all nine services using fetched replacement maps and existing map-level masks. Repeat with lock omitted/false and with lock=true plus the current version.
 2. Exercise supported ordinary and mixed ordinary/reserved map edits, retaining untouched operational labels. ExternalIP, ExternalIPAttachment, and NATGateway use a nonempty ordinary mask.
 3. Attempt each recorded forbidden field/default-label change together with a reserved edit. Also omit the mandatory mask on the three lifecycle services.
-4. Verify public Update remains absent for the first eight services. Exercise an authorized ordinary public FabricDomain Update and verify that stored reserved entries survive; retain its existing resource validators and controller status behavior.
+4. Verify public Update remains absent for the first seven services. Exercise an authorized ordinary public FabricDomain Update and verify that stored reserved entries survive; retain its existing resource validators and controller status behavior.
 
 ##### Expected Results
 
 - All nine private services accept the required reserved metadata edits under existing method/object permissions and resource rules; editing metadata needs no new reserved-only mode.
 - Supported ordinary and mixed map updates remain supported. Unselected spec/status and lifecycle state remain unchanged.
 - Forbidden field/default-label changes and missing mandatory masks retain their existing errors; no subset or version change is saved.
-- The first eight services gain no public Update. Existing public FabricDomain Update remains available under existing permissions and public metadata protection; its type/virtual-network immutability and status/server-list restrictions remain enforced. Controller status operations remain supported.
+- The first seven services gain no public Update. Existing public FabricDomain Update remains available under existing permissions and public metadata protection; its type/virtual-network immutability and status/server-list restrictions remain enforced. Controller status operations remain supported.
 
 #### TC-IS1-04: REST uses existing whole-map PATCH masks
 
@@ -216,7 +216,7 @@ The existing CLI has private administrator credentials against a server implemen
 
 - **Tier / owner:** E2E / [QE].
 
-The administrator can sign in to the deployed console using existing credentials. Valid fixtures exist for all 35 types; private schema/proxy support matches the API.
+The administrator can sign in to the deployed console using existing credentials. Valid fixtures exist for all 34 types; private schema/proxy support matches the API.
 
 ##### Steps
 
@@ -226,7 +226,7 @@ The administrator can sign in to the deployed console using existing credentials
 
 ##### Expected Results
 
-- The authorized administrator can perform the required actions; registry completeness is checked against all 35 types.
+- The authorized administrator can perform the required actions; registry completeness is checked against all 34 types.
 - Editors display complete private maps and submit their edited replacements using existing update options, with no mandatory version checking. Untouched entries and unselected maps/fields remain intact.
 - Connect/proxy/API persistence and existing detail-page links reach the same shared editor.
 
@@ -427,7 +427,7 @@ The existing CSI identity has universal tenant visibility and private Volume Cre
 
 - **Tier / owner:** Component integration / [DEV].
 
-SelfSubjectAccessReview is an ephemeral message carrying Metadata, not one of the 35 persistent objects.
+SelfSubjectAccessReview is an ephemeral message carrying Metadata, not one of the 34 persistent objects.
 
 ##### Steps
 
@@ -697,14 +697,14 @@ Use existing and older CLI fixtures against feature-enabled servers, ordinary cl
 
 1. Perform established ordinary label/annotation operations through existing clients; inspect request construction and existing mask/lock defaults.
 2. Repeat ordinary console editing on mutable public resources and inspect filtered responses.
-3. Verify public Update remains absent for NetworkClass, VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool, ExternalIP, ExternalIPAttachment, and NATGateway. Exercise existing public Volume CRUD and FabricDomain Update with authorized callers and verify public metadata protection.
+3. Verify public Update remains absent for VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool, ExternalIP, ExternalIPAttachment, and NATGateway. Exercise existing public Volume CRUD and FabricDomain Update with authorized callers and verify public metadata protection.
 4. Replay supported private networking metadata updates with existing masks and full-map requests, retaining system/default labels.
 
 ##### Expected Results
 
 - Supported ordinary operations remain available using unchanged CLI requests and existing optional lock behavior. Backend candidate handling preserves unrelated fields under the existing update semantics.
 - The new server preserves reserved entries on tenant updates. Ordinary older-server operations remain supported. Reserved writes use the existing request contract without metadata-support discovery.
-- The eight named services gain no public Update. Volume and FabricDomain keep their existing public methods and authorization. Existing private networking metadata, operational-label, immutable-field, and lifecycle-mask rules remain enforced.
+- The seven named services gain no public Update. Volume and FabricDomain keep their existing public methods and authorization. Existing private networking metadata, operational-label, immutable-field, and lifecycle-mask rules remain enforced.
 
 ### IS-5: Prefix and behavior documentation
 
@@ -778,9 +778,9 @@ Guide examples, CLI help, and API schema are available for the proposed implemen
 | Gap | Required work / owner | Affected coverage | Ticket status and closure evidence |
 |---|---|---|---|
 | G-1 | QE with console maintainers: establish a maintained browser runner, correct discovery/configuration, add deployed metadata journeys, and document the execution command | TC-IS1-06, TC-IS2-04, TC-IS3-06; browser portions of stale/error cases | Work belongs to OSAC-6204; no separate follow-up ticket has been created. Close with committed suite/runner, reproducible command, deployed administrator and tenant results, and saved failure artifacts. |
-| G-2 | Fulfillment DEV with QE: create valid inventory fixtures and deployed identity credentials/seed setup for all 35 persistent types, both maps, the authorized administrator, both tenant personas, and restricted CSI identity | TC-IS1-01, TC-IS1-03, TC-IS1-05, TC-IS1-08, TC-IS2-01, TC-IS2-05, TC-IS3-01 and exhaustive regression matrix | Work belongs to OSAC-6204; no separate follow-up ticket has been created. Close with executable fixtures, explicit seeded lifecycle states, inventory completeness assertions, and real deployed transport/auth evidence. |
+| G-2 | Fulfillment DEV with QE: create valid inventory fixtures and deployed identity credentials/seed setup for all 34 persistent types, both maps, the authorized administrator, both tenant personas, and restricted CSI identity | TC-IS1-01, TC-IS1-03, TC-IS1-05, TC-IS1-08, TC-IS2-01, TC-IS2-05, TC-IS3-01 and exhaustive regression matrix | Work belongs to OSAC-6204; no separate follow-up ticket has been created. Close with executable fixtures, explicit seeded lifecycle states, inventory completeness assertions, and real deployed transport/auth evidence. |
 
-The networking contract question concerns the eight types listed in the accepted metadata-immutability document and their existing private updates. TC-IS1-03 and TC-IS4-05 verify current masks and resource validation, plus FabricDomain's existing public/private methods. Preserve supported ordinary operations and existing API availability. G-1/G-2 remain delivery prerequisites for the full resource/interface scope.
+The networking contract question concerns the seven types listed in the accepted metadata-immutability document and their existing private updates. TC-IS1-03 and TC-IS4-05 verify current masks and resource validation, plus FabricDomain's existing public/private methods. Preserve supported ordinary operations and existing API availability. G-1/G-2 remain delivery prerequisites for the full resource/interface scope.
 
 ### Acceptance evidence
 

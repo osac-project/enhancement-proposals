@@ -3,7 +3,7 @@ title: storage-backend-api
 authors:
   - rgolan@redhat.com
 creation-date: 2026-06-15
-last-updated: 2026-06-15
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1111
 prd:
@@ -20,11 +20,11 @@ superseded-by:
 
 ## Summary
 
-This enhancement adds a `StorageBackend` entity to the fulfillment-service, providing a private gRPC API (CRUD) for managing storage array registrations. StorageBackend follows the NetworkClass pattern: DB-backed with no Kubernetes CRD and no reconciler. See [PRD](prd.md) for detailed requirements.
+This enhancement adds a `StorageBackend` entity to the fulfillment-service, providing a private gRPC API (CRUD) for managing storage array registrations. StorageBackend follows the private-service pattern for platform infrastructure: DB-backed with no Kubernetes CRD and no reconciler. See [PRD](prd.md) for detailed requirements.
 
 ## Motivation
 
-OSAC manages networking infrastructure through first-class API entities (NetworkClass, VirtualNetwork, Subnet) but has no equivalent for storage. Storage backend configuration is embedded in Ansible extra vars (`VAST_ENDPOINT`, `VAST_USERNAME`, `VAST_PASSWORD`), making backends invisible to the OSAC data model. Cloud Provider Admins cannot discover registered backends, rotate credentials, or inspect backend health through the API.
+OSAC manages networking infrastructure through first-class API entities (ExternalIPPool, VirtualNetwork, Subnet) but has no equivalent for storage. Storage backend configuration is embedded in Ansible extra vars (`VAST_ENDPOINT`, `VAST_USERNAME`, `VAST_PASSWORD`), making backends invisible to the OSAC data model. Cloud Provider Admins cannot discover registered backends, rotate credentials, or inspect backend health through the API.
 
 This gap blocks two capabilities: (1) composing tiered storage offerings where StorageTier entities (OSAC-1110) reference registered backends by ID, and (2) credential rotation without redeploying the fulfillment-service. Three prior enhancements addressed tenant-to-StorageClass resolution but left the infrastructure layer unmanaged.
 
@@ -32,7 +32,7 @@ StorageBackend introduces the infrastructure registration layer. It stores the p
 
 ### Goals
 
-- Reuse the NetworkClass DB-backed server pattern (generic server, generic DAO, builder construction) with no reconciler or CRD. [Codebase: internal/servers/private_network_classes_server.go]
+- Reuse the existing DB-backed server pattern (generic server, generic DAO, builder construction) with no reconciler or CRD. [Codebase: internal/servers/generic_server.go]
 - Expose a private CRUD API only — no public API. Tenants interact with storage through StorageTier (OSAC-1110), not directly with backends.
 - Store credentials inline in the JSONB `data` column, consistent with all existing OSAC entities (break_glass_credentials, identity_provider, user, cluster_template, hub).
 - Keep the StorageBackend schema provider-agnostic so that non-VAST backends (Ceph, Pure) use the same entity without schema changes.
@@ -40,7 +40,7 @@ StorageBackend introduces the infrastructure registration layer. It stores the p
 
 ### Non-Goals
 
-- Kubernetes CRD for StorageBackend — the entity is DB-backed only, like NetworkClass.
+- Kubernetes CRD for StorageBackend — the entity is DB-backed only.
 - Reconciler or controller registration — no backend provisioning occurs on create; the initial state is `READY`.
 - Provider-specific credential validation — credential content is opaque per NFR-2.
 - CSI driver installation or StorageClass creation on target clusters — these are part of the tenant onboarding reconciliation flow, which depends on both StorageBackend and StorageTier.
@@ -99,7 +99,7 @@ The diagram shows the registration path. The admin registers the backend via the
 
 This enhancement adds the following API extensions:
 
-- **Private gRPC service** `osac.private.v1.StorageBackends` — CRUD, registered in the gRPC server startup alongside `NetworkClasses`.
+- **Private gRPC service** `osac.private.v1.StorageBackends` — CRUD, registered in the gRPC server startup alongside the other private services.
 - **Event payload field** `storage_backend` added to `osac.private.v1.Event` — enables event-driven notifications for StorageBackend changes.
 
 No public API is registered. Tenants do not need direct access to storage backends.
@@ -163,7 +163,7 @@ The `UNSPECIFIED` sentinel follows proto3 convention.
 
 **`storage_backends_service.proto`** (`osac.private.v1`):
 
-The service defines five RPCs following the NetworkClass service pattern (without Signal, since StorageBackend has no reconciler):
+The service defines five RPCs following the private service pattern (without Signal, since StorageBackend has no reconciler):
 
 | RPC | HTTP Method | Path | Notes |
 |-----|-------------|------|-------|
@@ -177,7 +177,7 @@ No Signal RPC is defined. Signal exists on other entities to wake up a reconcile
 
 #### Server Implementation
 
-**`private_storage_backends_server.go`**: Follows the `PrivateNetworkClassesServer` pattern:
+**`private_storage_backends_server.go`**: Follows the private server pattern:
 
 - Struct wraps `GenericServer[*privatev1.StorageBackend]`
 - Builder pattern: `NewPrivateStorageBackendsServer()` returns a builder with `SetLogger`, `SetNotifier`, `SetAttributionLogic`, `SetTenancyLogic`, `SetMetricsRegisterer`, `Build()`
@@ -251,7 +251,7 @@ This partial index permits name reuse after deletion while preventing duplicate 
 
 #### gRPC Server Registration
 
-In `start_grpc_server_cmd.go`, add registration blocks for both servers following the NetworkClass pattern:
+In `start_grpc_server_cmd.go`, add registration blocks for both servers following the existing pattern:
 
 ```go
 // Private StorageBackends server
@@ -288,12 +288,12 @@ All operations are transactional (wrapped by the gRPC database transaction inter
 
 ### RBAC / Tenancy
 
-StorageBackend is platform-scoped, not tenant-scoped. It follows the same access model as NetworkClass:
+StorageBackend is platform-scoped, not tenant-scoped. Its access model:
 
 - **Private API:** Accessible to Cloud Provider Admins and internal systems (osac-operator). OPA policies enforce role-based access. The `tenants` column in the database is empty (platform-scoped resources have no tenant owner).
 - **No public API.** Tenants interact with storage through StorageTier (OSAC-1110), not directly with backends.
 
-No `osac.openshift.io/tenant` or `osac.openshift.io/owner-reference` annotations are set on StorageBackend. This is consistent with NetworkClass, which is also platform-scoped. Tenant isolation applies at the StorageTier level (OSAC-1110), where tiers are assigned to tenants.
+No `osac.openshift.io/tenant` or `osac.openshift.io/owner-reference` annotations are set on StorageBackend. Tenant isolation applies at the StorageTier level (OSAC-1110), where tiers are assigned to tenants.
 
 ### Observability and Monitoring
 
