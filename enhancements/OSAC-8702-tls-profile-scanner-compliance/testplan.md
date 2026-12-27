@@ -38,7 +38,7 @@ deployed code is identical across flavors reuse the same evidence.
 
 | Path (outbound clients) | Flavor | Test | CI job |
 |---|---|---|---|
-| operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, gateway path), operator → AAP, CSI → vendor array, metering/notifications → Kafka, notifications gRPC/HTTP, fulfillment m360/MCP/kafka_tool, UI ai-grid BFF, bare-metal nico/secretapi | all flavors (clients are compiled into shared binaries) | TC-FR4-03 | component unit/integration jobs (PR CI) |
+| operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, gateway path), operator → AAP, CSI → vendor array, metering/notifications → Kafka, notifications gRPC/HTTP, fulfillment m360/MCP/kafka_tool, bare-metal nico/secretapi/installation_setting | all flavors (clients are compiled into shared binaries) | TC-FR4-03 | component unit/integration jobs (PR CI) |
 | BMC client, NetBox client | BMaaS full install | TC-FR6-*, TC-FR7-* | `e2e-bmaas-full-install.yml` |
 
 The gate (QG-02) fails when a required matrix cell has no retained result
@@ -67,7 +67,7 @@ toward the total and the priority/automation counts.
 | TC-FR2-04 | Unreachable target fails the gate with retained diagnostics | IC-3 | high |
 | TC-FR3-01 | Weaker cluster profile (`Custom`/`VersionTLS12`) does not lower OSAC's floor | IC-3 | high |
 | TC-FR3-02 | Stricter cluster profile (`Custom`/`VersionTLS13`) governs the hop OpenShift owns | IC-3 | high |
-| TC-FR3-03 | G402 lint with floor TLS 1.3 fails explicit TLS 1.2 regression | — | medium |
+| TC-FR3-03 | The osac-tls-floor hook fails an explicit TLS 1.2 regression | — | medium |
 | TC-FR4-01 | Bundled services reject TLS 1.2 on fresh install (×4 parameterized) | IC-1 | critical |
 | TC-FR4-02 | All OSAC server endpoints reject TLS 1.2 in the scan | IC-3 | high |
 | TC-FR4-03 | Outbound clients refuse TLS 1.2-only peers via the real construction path (×7 parameterized) | — | high |
@@ -206,14 +206,14 @@ toward the total and the priority/automation counts.
 - The frontend terminator rejects TLS 1.2 handshakes; the effective minimum observed on the terminator matches the configured profile
 - The backend hop is verified independently by the scan (a passing public listener check is not accepted as proof of backend TLS)
 
-#### TC-FR3-03: G402 lint with floor TLS 1.3 fails explicit TLS 1.2 regression
+#### TC-FR3-03: The osac-tls-floor hook fails an explicit TLS 1.2 regression
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | — | medium | automated |
 
-**Steps:** 1. Add a test commit setting an explicit `MinVersion: tls.VersionTLS12` in any component → 2. Run golangci-lint with the G402 floor config
-**Expected:** G402 flags the line; CI lint fails
+**Steps:** 1. Add a test commit setting an explicit `MinVersion: tls.VersionTLS12` in any component → 2. Run the `osac-tls-floor` pre-commit hook over the file
+**Expected:** The hook flags the line and the commit fails; a same-line `nolint:osac-tls-floor` escape lets a registered exception site through
 
 ### FR-4: Endpoints and clients at the floor; bundled services on fresh installs
 
@@ -268,7 +268,7 @@ toward the total and the priority/automation counts.
 | osac-csi-driver → vendor array | Handshake refused, volume op fails | Volume op succeeds |
 | metering + notifications → Kafka | Handshake refused, consumer fails | Consumer succeeds |
 | notifications gRPC/HTTP | Handshake refused, notification delivery fails | Delivery succeeds |
-| fulfillment (m360, MCP server, kafka_tool) + osac-ui ai-grid BFF | Handshake refused, call fails | Call succeeds |
+| fulfillment (m360, MCP server, kafka_tool) | Handshake refused, call fails | Call succeeds |
 | bare-metal (`nico`, `secretapi`, `installation_setting`) | Handshake refused, operation fails | Operation succeeds |
 
 ### FR-5: Customer-managed instance requirements documented and usable

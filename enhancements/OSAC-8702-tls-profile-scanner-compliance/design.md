@@ -3,7 +3,7 @@ title: tls-profile-scanner-compliance
 authors:
   - obochan-rh
 creation-date: 2026-12-24
-last-updated: 2026-12-24
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-8702
 prd: "prd.md"
@@ -37,12 +37,11 @@ flowchart LR
   P[tls-policy.yaml<br/>floor + exceptions] -.evaluates.-> E
 ```
 
-The diagram shows where TLS terminates on each ingress path (router for
-edge/reencrypt — cluster-profile governed; backends for Gateway API
-passthrough — OSAC's floor) and how server probes and outbound-client
-tests feed one CI evidence artifact, evaluated against `tls-policy.yaml`
-by target ID: a below-floor target without an exception entry, an
-unreachable target, or an inconclusive result fails the run.
+The diagram shows where TLS terminates on each ingress path and how
+server probes and outbound-client tests feed one CI evidence artifact,
+evaluated against `tls-policy.yaml` by target ID: a below-floor target
+without an exception entry, an unreachable target, or an inconclusive
+result fails the run.
 
 ### Definitions
 
@@ -60,19 +59,18 @@ unreachable target, or an inconclusive result fails the run.
    OpenShift-owned frontend hops (router edge/reencrypt Routes, control
    plane, kubelet). Gateway API frontends are moving off the interim Envoy
    implementation; today's HTTPRoutes use `tls.mode: Passthrough`, so the
-   backend's floor is the effective minimum there. Each hop is verified
-   against its actual TLS terminator.
+   backend's floor applies there. Each hop is verified against its actual
+   TLS terminator.
 2. Every `tls.Config` in OSAC-owned code gets its `MinVersion` from the
-   shared package — no literals, no defaults (Go's default minimum is
-   TLS 1.2).
+   shared package — no literals, no defaults (Go defaults to TLS 1.2).
 3. A below-floor endpoint or client without a matching exception entry
    fails CI; missing or inconclusive required evidence fails the gate.
 4. Exception entries carry minimum, reason, and owner, each approved on
    its own evidence. A runtime exception is bound to one approved target
-   ID (`NewExceptionTLSConfig(targetID, min)`), changes the minimum only
-   for that target, and is never a fallback after a failed connection;
-   CI drift-checks the runtime setting, policy file, and published
-   table, and a mismatch fails the gate.
+   ID — minimum from the registered entry, unregistered target is a hard
+   failure — changes the minimum only for that target and is never a
+   fallback after a failed connection. CI drift-checks the runtime
+   setting, policy file, and published table; a mismatch fails the gate.
 
 ## API and Access Changes
 
@@ -90,8 +88,7 @@ No new metrics or events — the evidence artifact is the compliance signal:
 a workflow artifact on the full-install run, retained per the runner's
 artifact policy, owned by the OSAC CI owner. Each result identifies the
 deployed build, policy revision, and endpoint or client path; failed-run
-results are kept, with protocol mismatch and unreachable as distinct
-kinds.
+results are kept, protocol mismatch and unreachable distinct.
 
 ## Security
 
@@ -124,25 +121,29 @@ lands.
 ## Implementation
 
 - **New:** `proto`-style sibling Go module `pkg/tlsconfig`
-  (`github.com/osac-project/osac/pkg`), added to the monorepo `go.work`
-  alongside `proto` and consumed via the workspace's sibling replace
-  entries. It holds the moved `MinTLSVersion`/`NewServerTLSConfig`/
-  `NewClientTLSConfig` plus `NewExceptionTLSConfig(targetID, min)` bound
-  to an approved entry. `tls-policy.yaml`; `tls-compliance.md`; the CI
-  TLS-scan job (OSAC CI owner) with per-target evaluation and drift
+  (`github.com/osac-project/osac/pkg`) in the monorepo `go.work`,
+  consumed via workspace sibling replace entries. It holds the moved
+  `MinTLSVersion`/`NewServerTLSConfig`/`NewClientTLSConfig` plus
+  `RegisterException` and `NewExceptionTLSConfig(targetID)`: the minimum
+  comes from the registered entry and an unregistered target panics, so
+  drift surfaces in tests. `tls-policy.yaml`; `tls-compliance.md`; the
+  CI TLS-scan job (OSAC CI owner) with per-target evaluation and drift
   checks.
 - **Changed:** every component replaces hand-rolled `tls.Config` with the
   shared package — the site list is the testplan's TC-FR4-03 matrix
   (fulfillment stragglers, operator clients and servers, CSI,
-  metering/notifications, osac-ui ai-grid BFF, bare-metal
-  `nico`/`secretapi`/`installation_setting`). The BMC client keeps a TLS
-  1.2 exception (failure surface in the table below); the NetBox client
-  moves to the floor (see Open questions). gosec G402 (floor TLS 1.3,
-  per-component golangci config) is a regression backstop, not compliance
-  proof. TLS 1.2-pinned fixtures (`cspfixture`, caas networking fixture,
-  IT login helpers) become adversarial TLS 1.2-only peers asserting a
-  successful TLS 1.3 connection and a version rejection through the real
-  client path.
+  metering/notifications, bare-metal
+  `nico`/`secretapi`/`installation_setting`). The ai-grid BFF is vendored
+  third-party code and is not edited; reviewers decide between
+  documenting its TLS requirement or an exception entry. The BMC client
+  keeps a TLS 1.2 exception (failure surface in the table below); the
+  NetBox client moves to the floor (see Open questions). The
+  `osac-tls-floor` pre-commit hook is the explicit-literal regression
+  guard — gosec G402's floor is hard-coded to TLS 1.2 and cannot be
+  raised — with a same-line nolint escape for registered exception
+  sites. TLS 1.2-minimum fixtures stay (they still negotiate 1.3);
+  adversarial peers assert a TLS 1.3 success and a version rejection
+  via the real client path.
 - **Evidence matrix:** the testplan maps every endpoint and client path to
   its deployment flavor (VMaaS, CaaS, BMaaS, MaaS, Enclave), its proving
   test, and its evidence-producing CI job; results are tagged with the
@@ -212,9 +213,8 @@ None.
    release-supported deployment whose configured NetBox HTTPS endpoint
    cannot offer TLS 1.3, evidenced from the endpoint's actual TLS
    terminator — the application-version requirement is not a TLS 1.2
-   commitment. Close with an explicit no-exception decision or a separate
-   evidence-backed exception review. *Owner: bare-metal team.* *Impact:
-   NetBox client minimum and exception list (FR-7).*
+   commitment. *Owner: bare-metal team.* *Impact: NetBox client
+   minimum and exception list (FR-7).*
 3. **AAP support scope.** Requires a maintained, approved OSAC 0.7
    support matrix distinguishing bundled and external AAP and stating
    patch boundaries — the bundled pin and OSAC-5663 do not establish it;
