@@ -3,7 +3,7 @@ title: windows-user-data-secret-type
 authors:
   - ibengal@redhat.com
 creation-date: 2026-11-10
-last-updated: 2026-11-26
+last-updated: 2026-12-27
 tracking-link: https://redhat.atlassian.net/browse/OSAC-6781
 prd:
   - prd.md
