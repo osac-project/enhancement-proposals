@@ -113,10 +113,12 @@ These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
   PostgreSQL, Vault and Keycloak from the installer profile. The `osac` CLI is
   built from the same git ref as the cluster (the `osac-run-e2e` prerequisite)
   so client/server version skew cannot cause a failure.
-- **Proposed suite:** `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py`
-  (proposed; it does not exist yet). Run from the osac repository root:
-  `uv run pytest -n 0 tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py`
-  (proposed command). The module carries `pytestmark = pytest.mark.regression`
+- **Suite:** `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py`
+  (implemented and merged at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py`;
+  the relocation to this directory is coordinated in osac-project/osac#3465).
+  Run from the osac repository root:
+  `uv run pytest -n 0 tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py`.
+  The module carries `pytestmark = pytest.mark.regression`
   (as `ssh_key_registry/test_secret_registry.py` does), each test docstring
   cites its TC ID, and a suite README holds a TC-to-test table (as
   `ssh_key_registry/README.md` does). CI selection is by that marker: the

@@ -529,9 +529,11 @@ provider provisioning, which this change does not alter.
   non-UTF-8 and file-entity directive input with no persisted Secret and no
   content in API output, immutability, and rejection of cross-project, shared
   and other-tenant Windows Secret references against an unknown-ID baseline.
-- The suite is proposed at
-  `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py`
-  and carries `pytestmark = pytest.mark.regression`. In `e2e-vmaas-full-install.yml`
+- The suite is implemented and merged in osac at
+  `tests/e2e/vmaas/regression/test_windows_user_data_secret.py`; its relocation
+  to `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py`
+  is coordinated in osac-project/osac#3465, and this document uses the relocated
+  path. It carries `pytestmark = pytest.mark.regression`. In `e2e-vmaas-full-install.yml`
   the scheduled run on `main` and the manual "VMaaS Full Install · sanity +
   regression" PR variant (`e2e-vmaas-full`) select that marker; the PR default
   and the merge queue select only `sanity`. The workflow's dispatch form offers
@@ -541,7 +543,7 @@ provider provisioning, which this change does not alter.
   a run selects the regression tier for these cases, their execution is an open
   dependency; no owner or ticket exists for adding that selection.
 
-No suite under `tests/e2e/` exercises Windows user-data Secrets today. FR-3
+FR-3
 deployed admission remains `[DEV]`-owned and its Kind `it/` spec is skipped under
 OSAC-8472, so no deployed evidence covers Windows VM acceptance. The testplan's
 Gaps section records what the deployed tier does not cover.
