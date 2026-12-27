@@ -286,6 +286,9 @@ expression evaluated against each candidate object. Examples:
 **Bulk update:** `Notifications.Update` accepts an optional CEL `filter`. When present, the masked update applies to
 every object matching the filter within the caller’s visibility, the optimistic-concurrency lock does not apply, and
 the response reports the updated count. Mark-all-as-read and clear-all use it; the client never enumerates rows.
+**Bulk delete:** `Notifications.Delete` accepts the same optional `filter` with the same composition rules — every
+matching row within the caller’s visibility is deleted, master announcements excluded, and the response reports the
+deleted count. Dismissing a whole view (the drawer’s clear-all) uses it.
 
 The inbox search field matches case-insensitively, implemented server-side in the title-search path only. CEL
 `contains` stays standard (case-sensitive) for List filters and subscription matching — one dialect.
