@@ -36,9 +36,9 @@ flowchart LR
 2. Each schedule uses a five-field cron expression and an IANA time zone. If clocks skip a scheduled time, such as 02:30 on a spring-forward day, mark that run MISSED. It cannot block another action. If clocks repeat a scheduled time, run at its first occurrence. [Locked: D3]
 3. Use the schedule settings that were in effect when the run was due. If two edits take effect in the same minute, use the higher version. Keep old settings and grant references while a run can still use them.
 4. Group runs due for the same VM and tenant in the same UTC minute.
-5. The scheduler asks Fulfillment to check each service account through standard OSAC authorization. Mark unauthorized runs FAILED. If authorized Starts and Stops are due together, mark the conflicting runs MISSED.
+5. The scheduler asks Fulfillment to check each service account through standard OSAC authorization. Only authorized runs count toward a conflict. A Stop without permission fails and leaves an authorized Start eligible. If authorized Starts and Stops are due together, mark them MISSED.
 6. Save the group’s members and decisions before advancing schedule progress.
-7. Request VM power changes through ComputeInstances.Update. Fulfillment authorizes the write. Record the outcome from VM feedback. Fulfillment publishes the status update as an event.
+7. Request VM power changes through ComputeInstances.Update. Fulfillment checks permission again when writing, in case it changed after the conflict check. Record the outcome from VM feedback. Fulfillment publishes the status update as an event.
 
 ### VM power integration for 0.7
 
@@ -58,28 +58,28 @@ A run succeeds when reliable VM feedback confirms the requested state. The propo
 
 ## API and Access Changes
 
+IC means interface change. The test plan uses these IDs to refer to the table.
+
 | Interface | Change | Permissions |
 | --- | --- | --- |
 | ScheduledOperations.Create (IC-1) | Add gRPC/REST create | Schedule write, action and delegation authority |
-| ScheduledOperations.Get (IC-1) | Add detail with latest result | Authorized tenant user or admin |
+| ScheduledOperations.Get (IC-1) | Return the schedule and its latest run | Authorized tenant user or admin |
 | ScheduledOperations.List (IC-1) | List schedules by target or tenant, in pages | Authorized tenant view |
 | ScheduledOperations.Update (IC-1) | Add field-mask update with version check | Schedule write, resulting action and delegation authority |
-| ScheduledOperations.Delete (IC-1) | Add deletion that cancels future dispatch | Schedule delete or tenant admin |
-| ComputeInstances.Get/Update (IC-1) | Read VM state and request a due power change | Current permission for the action and target |
+| ScheduledOperations.Delete (IC-1) | Delete the schedule and stop future runs. Keep the target VM | Schedule delete or tenant admin |
+| ComputeInstances.Get/Update (IC-1) | Use existing methods to read state and request a power change | Current permission for the action and target |
 | VM UI (IC-2) | Per-VM schedules and latest run, plus tenant admin list | ScheduledOperations permissions |
 | CLI (IC-3) | Scheduled-operation CRUD and latest result | ScheduledOperations permissions |
 | Private ScheduledOperations.Update (IC-1) | Persist scheduler-reported status | Authenticated scheduler |
 | Events Watch (IC-4) | Emit ScheduledOperation snapshots on terminal outcomes | Existing Events visibility |
 
-IC-1 covers R1–R6. IC-2 and IC-3 cover R1–R3. IC-4 covers R3–R7.
-
 Callers can update action, cron and time zone. The target is fixed. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions, and Aborted for stale versions.
 
-The latest run is the one due most recently. If a 10:00 Start completes after a 10:01 run is marked MISSED, the event reports the Start in last_completed_run. The schedule still shows 10:01 in latest_run. Each result keeps the action from the settings that produced it. Events provides earlier results.
+Show only the most recently due run in the schedule view. If a 10:00 Start finishes after a 10:01 run is marked MISSED, publish the Start outcome in Events and keep 10:01 as the latest run. Each result keeps its original action. The event representation remains open.
 
 ## Observability
 
-Measure how late runs start, how long they take to complete, outcomes by reason, and how long events wait to be published. Audit schedule and permission changes. Log run IDs and accepted power-change sequences.
+Proposed scheduler metrics measure start delay, run duration, outcomes by reason, and event publication delay. Use the existing Prometheus scraping pattern. Audit schedule and permission changes. Log run IDs and accepted power-change sequences.
 
 ## Security
 
@@ -97,7 +97,7 @@ Apply additive schedule migrations first. Enable dispatch after settling VM upda
 
 ## Deployment
 
-Deploy a separate scheduler pod and subproject with its own durable storage. It uses gRPC and a change stream for Fulfillment access.
+Deploy the scheduler alongside Fulfillment. It reads schedules over gRPC and watches for changes. A separate scheduler-owned database holds revisions, run decisions, progress, and recovery records. Agree on backup and restore before deployment. Restoring an older backup must not repeat a power action.
 
 ## Implementation
 
@@ -139,7 +139,6 @@ enum ScheduledOperationState {
 }
 message ScheduledOperationStatus {
   ScheduledOperationRun latest_run = 1; // Latest occurrence by due order.
-  ScheduledOperationRun last_completed_run = 2; // Most recently finalized occurrence, including skips.
 }
 message ScheduledOperationRun {
   ScheduledOperationState state = 1;
@@ -210,6 +209,10 @@ Confirm which external changes revoke permission. Record an external revocation 
 
 Confirm how a VM update can check the due minute, permission, schedule deletion and newer power requests within one transaction. A VM version alone cannot detect schedule deletion. If the response is lost, use a proposed execution ID to recover the saved result after newer writes or target deletion. A matching VM state cannot prove that request succeeded. Check for prior acceptance before retrying.
 
+### Editing the action
+
+Ask UX and the PRD owner whether changing Start to Stop should require creating a new schedule. The current design allows edits and keeps the original action on each run.
+
 ### Events history
 
 AuditRecord captures API outcomes and omits payloads and error details. A successful status write therefore cannot supply run state and reason from audit alone. Before merge, agree on tenant-visible Events lookup by schedule ID, retention and access after deletion. Public Watch excludes disconnected delivery. Private grouped Watch serves scheduler recovery. [Events Watch contract](https://github.com/osac-project/osac/blob/main/proto/public/osac/public/v1/events_service.proto)
@@ -219,8 +222,8 @@ AuditRecord captures API outcomes and omits payloads and error details. A succes
 ## Provenance
 
 Authored: draft @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Final: revise [manual] @ design 0.19.0 - c7d2362, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
+Final: respond @ design 0.19.0 - c7d2362, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
 
-> Context changed between draft and revise.
+> Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"c7d2362","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond","respond","respond","respond","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"c7d2362","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond","respond","respond","respond","revise","revise","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->

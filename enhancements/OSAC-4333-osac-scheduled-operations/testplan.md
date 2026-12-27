@@ -259,7 +259,7 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 2. Halt the relay, complete two runs and restore publication. Inject failure after send.
 3. Once maintainers confirm the history contract, reconnect after two runs in A and V and retrieve the outcomes by schedule ID. Repeat after schedule deletion and as tenant B. If audit history is selected, verify its link to the corresponding Events outcomes.
 
-**Expected results** The late terminal snapshot shows 10:00 SUCCESS in last_completed_run and 10:01 MISSED in latest_run. The schedule still shows 10:01 as latest. Relay retry keeps its event ID. Once history is defined, verify both expected outcomes within retention, with schedule association, UTC timestamps and applicable reasons. Tenant B receives no outcomes.
+**Expected results** Once the event representation is agreed, verify the late terminal event reports 10:00 SUCCESS. The schedule still shows 10:01 MISSED as its latest run. Relay retry keeps its event ID. Once history is defined, verify both expected outcomes within retention, with schedule association, UTC timestamps and applicable reasons. Tenant B receives no outcomes.
 
 ## Gaps
 
