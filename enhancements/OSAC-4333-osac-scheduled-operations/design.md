@@ -26,25 +26,27 @@ flowchart LR
   API --> Events["OSAC Events"]
 ```
 
-1. Fulfillment saves a new schedule and publishes an event. The scheduler reads schedules at startup and adjusts its timers when schedules change. After a disconnect it reads the current schedules and recovers any edits it missed before resuming affected schedules.
-2. Each schedule uses a five-field cron expression and an IANA time zone. If clocks skip a scheduled time, such as 02:30 on a spring-forward day, mark that run MISSED. It cannot block another action. If clocks repeat a scheduled time, run at its first occurrence. [Locked: D3]
-3. Use the schedule settings that were in effect when the run was due. If two edits take effect in the same minute, use the higher version. Keep old settings and grant references while a run can still use them.
-4. Compare actions due in the same UTC minute for the same VM and tenant. Check the service account’s permission for each action before deciding whether the actions conflict. Save the group’s members and decisions in the scheduler’s durable storage before advancing schedule progress.
-5. Request VM power changes through ComputeInstances.Update. Use VM feedback to record the outcome in the schedule’s status. Fulfillment publishes that update as an event.
-
-### VM power integration for 0.7
-
-Start sets the run strategy to Always. Stop sets it to Halted. If authorized Starts and Stops are due together, mark all conflicting runs MISSED. An unauthorized Stop fails and does not block an authorized Start. Eligible runs that request the same power change can share one VM update. Before accepting the update, check each run’s due time, schedule and permission. Mark the run FAILED if the VM is gone or permission cannot be verified.
-
-Check the cutoff at the guarded VM write. If the check happens at or after the cutoff, mark the run MISSED. If the write passes the check and commits, it counts even if the commit comes after the cutoff. A newer accepted power change takes precedence. Enable dispatch once the Update and authorization contracts below are settled.
-
-A run succeeds when reliable VM feedback confirms the requested state. The proposed timeout is five minutes, subject to the feedback policy below. [Locked: D4]
-
 ### Definitions
 
 - An occurrence is one run due under a schedule, including a run skipped when clocks move forward.
-- A due group is the scheduler’s record of runs for one target and UTC minute. Fulfillment exposes no resource for it.
+- A due group contains all runs due for the same VM and tenant in the same UTC minute. Each run is a member. The scheduler keeps the group internally.
 - Acceptance means Fulfillment committed the requested power change and its execution reference.
+
+1. Fulfillment saves a new schedule and publishes an event. The scheduler reads schedules at startup and adjusts its timers when schedules change. After a disconnect it reads the current schedules and recovers any edits it missed before resuming affected schedules.
+2. Each schedule uses a five-field cron expression and an IANA time zone. If clocks skip a scheduled time, such as 02:30 on a spring-forward day, mark that run MISSED. It cannot block another action. If clocks repeat a scheduled time, run at its first occurrence. [Locked: D3]
+3. Use the schedule settings that were in effect when the run was due. If two edits take effect in the same minute, use the higher version. Keep old settings and grant references while a run can still use them.
+4. Group runs due for the same VM and tenant in the same UTC minute.
+5. The scheduler asks Fulfillment to check each service account through standard OSAC authorization. Mark unauthorized runs FAILED. If authorized Starts and Stops are due together, mark the conflicting runs MISSED.
+6. Save the group’s members and decisions before advancing schedule progress.
+7. Request VM power changes through ComputeInstances.Update. Fulfillment authorizes the write. Record the outcome from VM feedback. Fulfillment publishes the status update as an event.
+
+### VM power integration for 0.7
+
+Start sets the run strategy to Always. Stop sets it to Halted. Eligible runs that request the same power change can share one VM update. Before accepting the update, check each run’s due time, schedule and permission. Mark the run FAILED if the VM is gone or permission cannot be verified.
+
+The deadline for starting a run is the end of its due UTC minute. For a 10:00 UTC run, Fulfillment checks the time as part of the VM write. At or after 10:01, mark the run MISSED. If the check passes and the write commits, it counts even if the commit finishes after 10:01. A newer accepted power change takes precedence. Enable dispatch once the Update and authorization contracts below are settled.
+
+A run succeeds when reliable VM feedback confirms the requested state. The proposed timeout is five minutes, subject to the feedback policy below. [Locked: D4]
 
 ### Guard Rails
 
