@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature:** OSAC-7682, Show progress and failures for VM start, stop and restart.
-- **Total planned test cases:** 50, across 23 case IDs. Expanded groups are R1-05 (7), R1-07 (2), R1-08 (4), R1-09 (5), R2-01 (6), R2-03 (2), R4-01 (3), R4-02 (2), R5-01 (3), R5-02 (2), and R7-01 (2).
+- **Total planned test cases:** 51, across 24 case IDs. Expanded groups are R1-05 (7), R1-07 (2), R1-08 (4), R1-09 (5), R2-01 (6), R2-03 (2), R4-01 (3), R4-02 (2), R5-01 (3), R5-02 (2), and R7-01 (2).
 - **Requirements with planned cases:** 7 of 7 PRD requirement groups.
 - **Interface changes with planned cases:** 6 of 6. No cases have been run. See the execution matrix and gaps below.
 
@@ -32,6 +32,7 @@ The PRD has no numbered requirements. R1 to R7 here group its scope and stories 
 | TC-R5-01 | Bound the Restart snapshot lookup | IC-2 | critical |
 | TC-R5-02 | Verify a Restart with a running replacement | IC-1, IC-2, IC-4, IC-6 | critical |
 | TC-R5-03 | Retain the last verified Restart time | IC-1 | critical |
+| TC-R5-04 | Verify Start, Stop, and Restart with a custom template | IC-1 | high |
 | TC-R6-01 | Keep report visibility within existing VM permissions | IC-1 | critical |
 | TC-R6-02 | Reject client writes to the report | IC-1 | critical |
 | TC-R7-01 | Keep execution and retry rules unchanged | — | critical |
@@ -419,6 +420,23 @@ The report is `UNVERIFIED` with no `finished_at`. It does not report `COMPLETED`
 - The fourth Restart retains `T1` while pending and replaces it with `T2` only on verified completion.
 - The later Stop and Start reports replace the latest action report but leave `last_verified_restart_at` equal to `T2`.
 
+#### TC-R5-04: Verify Start, Stop, and Restart with a custom template
+
+| Interface Change | Tier | Owner | Priority | Automation |
+|---|---|---|---|---|
+| IC-1 | E2E | VMaaS [QE] | high | automated |
+
+##### Steps
+
+1. In an isolated deployed VMaaS environment, use the [OSAC-7812 suite's template registration and cleanup pattern](https://github.com/osac-project/osac/blob/main/tests/e2e/vmaas/regression/provisioning/test_compute_instance_retry_status.py). Register a custom template that honors `Always` and `Halted`, produces an owned VMI at the VM's namespace and name, and runs without the retry fault role.
+2. Create a stopped VM from the custom template. Record its VM UID and initial verified restart time. Submit Start and then Stop, waiting for each action report before issuing the next. Compare each report in Get with KubeVirt evidence within the existing action polling bound.
+3. Start the VM again. Record its running VMI UID before submitting Restart. Poll Get and read the VM and VMI within the same per-action bound. Delete the test VM before cleaning up the template.
+
+##### Expected Results
+
+- Start reports `COMPLETED` with the same VM UID and an owned running VMI. Stop reports `COMPLETED` with the same VM UID, `Halted` strategy, and either no VMI at the canonical key or an owned terminal VMI. The verified restart time stays unchanged through the Start and Stop actions.
+- Restart reports `COMPLETED` with the same VM UID and a different, non-deleting running VMI owned by that VM at the canonical key. The verified restart time is set from the replacement observation and is at or after acceptance.
+
 ### R6: Existing permissions and system-only status
 
 #### TC-R6-01: Keep report visibility within existing VM permissions
@@ -495,7 +513,7 @@ Details shows `Running` and the existing power buttons. It shows neither an acti
 
 ### Requirement Coverage Gaps
 
-- **R4 and R5:** Deployed checks use the built-in VM template. Custom templates have not been verified. This plan records no confirmed owner or follow-up ticket for that coverage. TC-R4-02 and TC-R5-01 use controlled observations to check that job success does not prove a power outcome when required evidence is missing.
+- **R4 and R5:** The main deployed checks use the built-in VM template. TC-R5-04 adds one representative compatible custom template under VMaaS QE ownership. Other custom templates remain outside deployed coverage. TC-R4-02 and TC-R5-01 use controlled observations to check that job success does not prove a power outcome when required evidence is missing.
 
 ### Interface Change Coverage Gaps
 
@@ -505,12 +523,12 @@ Details shows `Running` and the existing power buttons. It shows neither an acti
 
 | Metric | Count |
 |---|---|
-| Total test cases | 50 |
+| Total test cases | 51 |
 | Critical | 28 |
-| High | 20 |
+| High | 21 |
 | Medium | 2 |
 | Low | 0 |
-| Automated | 50 |
+| Automated | 51 |
 | Manual | 0 |
 | Requirements with test cases | 7 / 7 |
 | Interface changes with test cases | 6 / 6 |
@@ -534,3 +552,4 @@ Commands are planned for implementation. They select existing suites. None was r
 | R4-01 and R5-02 (VM and VMI evidence) | E2E, VMaaS [QE] | `tests/e2e/vmaas/sanity/test_compute_instance_instance_type.py` for Start/Stop and `tests/e2e/vmaas/sanity/test_compute_instance_restart.py` for Restart | From the repo root, `uv run pytest -n 0 tests/e2e/vmaas/sanity/`. Use the built-in VM template and each suite's deployed prerequisites, including metering for the existing Restart suite. The test runner needs read access to the hub and VM clusters. | Real CLI, Fulfillment, database, hub operator, AAP, and KubeVirt. The suite reads VM and VMI evidence for its own test VM. No browser or simulated provider data. |
 | R7-01 (actual AAP inputs) | E2E, VMaaS [QE] | `tests/e2e/vmaas/sanity/test_compute_instance_restart.py` | From the repo root, `uv run pytest -n 0 tests/e2e/vmaas/sanity/test_compute_instance_restart.py` with the deployed prerequisites and provision and delete job-input read access. | Real operator and AAP job inputs. |
 | R2-03 | E2E, VMaaS [QE] | `osac-ui/apps/e2e-tests/src/vmaas/lifecycle.vm.spec.ts` | Extend the deployed VM power-action browser flow with the OSAC-7812 fixture adapted to Restart and a fail-always variant. | Real browser, Fulfillment, operator, AAP, and KubeVirt. A test-scoped fixture controls the matched AAP attempts. |
+| R5-04 | E2E, VMaaS [QE] | `tests/e2e/vmaas/sanity/test_compute_instance_restart.py` for lifecycle assertions, with template setup adapted from `tests/e2e/vmaas/regression/provisioning/test_compute_instance_retry_status.py` | From the repo root, run the deployed VMaaS sanity suite with custom-template registration and KubeVirt read access. | Real Fulfillment, operator, AAP, and KubeVirt with a QE-registered compatible custom template. |
