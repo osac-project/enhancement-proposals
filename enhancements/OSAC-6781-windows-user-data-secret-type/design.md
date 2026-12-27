@@ -539,9 +539,8 @@ provider provisioning, which this change does not alter.
   and the merge queue select only `sanity`. The workflow's dispatch form offers
   `vmaas/sanity`, `vmaas/serial` and `vmaas` suites plus a marker input, so a
   manual run of this suite must select the full variant or pass the
-  `regression` marker explicitly. Until
-  a run selects the regression tier for these cases, their execution is an open
-  dependency; no owner or ticket exists for adding that selection.
+  `regression` marker explicitly. That selection is configured: the scheduled
+  `main` run and the `e2e-vmaas-full` variant execute these regression cases.
 
 FR-3
 deployed admission remains `[DEV]`-owned and its Kind `it/` spec is skipped under
