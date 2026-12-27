@@ -86,7 +86,7 @@ Default networking supports IPv4 only.
 
 ### Cloud Infrastructure Admin Stories
 
-- As a Cloud Infrastructure Admin, I want to configure a default CIDR range and default SecurityGroup rules on the NetworkClass, so that OSAC creates each tenant's default networking resources at onboarding.
+- As a Cloud Infrastructure Admin, I want to configure a default CIDR range and default SecurityGroup rules in the networking settings, so that OSAC creates each tenant's default networking resources at onboarding.
 
 ### Cloud Provider Admin Stories
 
@@ -99,7 +99,7 @@ Default networking supports IPv4 only.
 #### Default Networking
 
 - **FR-1:** Tenant onboarding provides default network resources, so tenants can create workloads without first building a network, and reports when the defaults are ready or what needs attention. With provider networking disabled, the default VirtualNetwork, Subnet, and SecurityGroup stay available for workload requests, but provider connectivity and outbound access are not promised.
-- **FR-2:** The Cloud Infrastructure Admin sets the defaults (IPv4 CIDRs and SecurityGroup rules) on the NetworkClass through the installation's Helm values. Defaults are required: a NetworkClass without them is rejected, and so is one whose default Subnet range is too small for the deployment's address plan ([Unified PRD FR-1](/enhancements/OSAC-1433-unified-networking/prd.md#fr-1-network-isolation-and-connectivity-r1)). Enabling BMaaS or CaaS once tenant defaults exist is not supported ([Unified PRD Non-Goals](/enhancements/OSAC-1433-unified-networking/prd.md#23-non-goals)).
+- **FR-2:** The Cloud Infrastructure Admin sets the defaults (IPv4 CIDRs and SecurityGroup rules) through the installation's Helm values. Defaults are required, and an installation whose default Subnet range is too small for the deployment's address plan is rejected ([Unified PRD FR-1](/enhancements/OSAC-1433-unified-networking/prd.md#fr-1-network-isolation-and-connectivity-r1)). Enabling BMaaS or CaaS once tenant defaults exist is not supported ([Unified PRD Non-Goals](/enhancements/OSAC-1433-unified-networking/prd.md#23-non-goals)).
 - **FR-3:** All tenants get the same default IPv4 CIDRs and stay isolated despite the overlap.
 - **FR-4:** Default resources are labeled as defaults and visible in list and detail views. They follow the unified create/read/delete contract; a change means delete and recreate, except that a tenant can replace the default SecurityGroup's rules ([Unified PRD FR-8](/enhancements/OSAC-1433-unified-networking/prd.md#fr-8-createreaddelete-networking-contract-r8)). Tenants cannot delete them; they are removed with the Tenant.
 - **FR-5:** Custom VirtualNetworks coexist with the defaults and do not affect them.
@@ -139,7 +139,7 @@ Automatic external access is designed in [Unified — Automatic external access]
 - **Unified Networking:** the resource model of the [Unified Networking design](/enhancements/OSAC-1433-unified-networking/design.md).
 - **ExternalIPPools:** provider networking exposes ready IPv4 capacity for default and automatic ExternalIPs.
 - **Tenant onboarding:** creates the default resources.
-- **Installation configuration:** valid NetworkClass defaults exist before tenant onboarding.
+- **Installation configuration:** valid tenant defaults are set before tenant onboarding.
 
 ## 7. Risks
 
@@ -151,7 +151,7 @@ Automatic external access is designed in [Unified — Automatic external access]
 ### 7.2 Default SecurityGroup too permissive
 
 - **Owner:** Cloud Infrastructure Admin
-- **Mitigation:** Minimal default rules on the NetworkClass; a Tenant Admin can tighten the default SecurityGroup's rules, also for running workloads, or create stricter SecurityGroups for later workloads.
+- **Mitigation:** Minimal default rules in the networking settings; a Tenant Admin can tighten the default SecurityGroup's rules, also for running workloads, or create stricter SecurityGroups for later workloads.
 
 ### 7.3 External access cleanup blocks deletion
 
@@ -161,7 +161,7 @@ Automatic external access is designed in [Unified — Automatic external access]
 ### 7.4 Deployment misconfiguration
 
 - **Owner:** Cloud Infrastructure Admin
-- **Mitigation:** Defaults are required. The installer creates the NetworkClass from the Helm values, and a rollout whose values, address plan included, differ from the stored NetworkClass fails.
+- **Mitigation:** Defaults are required, and the installer checks them, address plan included, before it applies anything.
 
 ---
 

@@ -24,7 +24,7 @@ Without it, the tenant-facing capability has nothing to deliver it on deployment
 
 ## In Scope
 
-- Deployments with VMaaS enabled on the provider's routed fabric. The capability is chosen per deployment at installation; a deployment that does not choose it behaves as today.
+- Deployments with VMaaS enabled on the provider's routed fabric. The capability is chosen per deployment, at installation or later; a deployment that does not choose it behaves as today.
 - Two ways to address a secondary interface, chosen per Subnet: automatically, with an address the platform assigns, or by the tenant, who sets the address inside the VM, for example through its console. Neither needs the fabric provider to serve addresses to VMs.
 - Secondary interfaces of VMs: up to seven per VM beside its primary interface, each on a network created for secondary interfaces. IPv4 only.
 - Every VM-hosting cluster of the deployment, each prepared once for the capability before tenants are placed on it.

@@ -118,7 +118,7 @@ normalized-outcome JSON examples in the same section.
 3. Delete in dependency-safe order using `delete_network_resource`.
 4. Reject IPv6 and dual-stack network inputs, and extra attachments on the
    workload create tools, before a public resource RPC, including values still
-   expressible in legacy public fields. Keep NetworkClass and ExternalIPPool
+   expressible in legacy public fields. Keep ExternalIPPool
    out of tenant write tools.
 
 ##### Expected Results

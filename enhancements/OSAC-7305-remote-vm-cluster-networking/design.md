@@ -303,9 +303,10 @@ idempotency rules, created on a different cluster. VNI allocation is unaffected
 because the fabric remains the single VNI authority and each tenant's networks
 live on exactly one cluster [NG-4].
 
-**The secondary Kubernetes Manager.** When the deployment's `NetworkClass`
-selects a Kubernetes Manager for secondary-role VirtualNetworks
-([`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md)),
+**The secondary Kubernetes Manager.** When the deployment selects a
+Kubernetes Manager for secondary-role VirtualNetworks
+(`global.networking.secondaryK8sManager`, this release
+[`openperouter_evpn`](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md)),
 its tasks are targeted exactly like `cudn_evpn`'s: the same
 `cluster: {id: <VM target ID>}`, the same credential, the same failure without
 a valid `cluster.id`, and no fallback. Everything it creates is on the VM
@@ -358,8 +359,8 @@ resources or use ACM as a readiness dependency.
 | Node network configuration | As the [manager design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#per-cluster-prerequisites) lists it | `NMStateNotInstalled` |
 | Policy on secondary interfaces | As the [manager design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#per-cluster-prerequisites) lists it | `MultiNetworkPolicyNotEnabled` |
 
-The last five rows apply only when the deployment's `NetworkClass` records a
-secondary Kubernetes Manager (`status.networkManagers.secondaryKubernetes`);
+The last five rows apply only when the deployment selects a secondary
+Kubernetes Manager (`global.networking.secondaryK8sManager`);
 a deployment without one never probes them. With one, a cluster reports `True`
 only when they also pass. Their predicates are the manager design's
 prerequisite checks, which that design owns.
@@ -406,13 +407,12 @@ registration and networking signals.
 There is exactly one `Hub`: the management cluster where OSAC runs and where
 every OSAC CR is created. The networking hub boundary is therefore unchanged from
 the accepted contract [Codebase: OSAC-1433 unified networking design], and this
-design makes no change to `NetworkClass`: it is not recreated, it gains no field,
-and it keeps resolving to the single `Hub` exactly as today.
+design changes no networking setting.
 
 Registering a VM-hosting `WorkloadCluster` is invisible to that boundary. It
-does not add a `Hub`, so `ResolveResourceNetworkingHub` still finds one active
-hub. Day-2 registration must not require updating or replacing the
-`NetworkClass` [R-1].
+does not add a `Hub`, so OSAC still finds one registered hub. Day-2
+registration must not require changing the networking settings or restarting the
+operator [R-1].
 
 ### 4.1.8 External access
 
@@ -463,9 +463,9 @@ foundation. Its name and placement in `TenantSpec` or `TenantStatus` are the
 placement foundation's decision [NG-2]; this design reads it and treats it as
 immutable.
 
-**`NetworkClass` (private API).** No change. This design adds no field, and a
-deployment that registers VM-hosting clusters still uses one `NetworkClass`
-pointing at the single `Hub`.
+**Networking settings (Helm).** No change. A deployment that registers
+VM-hosting clusters keeps the same `global.networking` values and the single
+`Hub`.
 
 **CR annotation.** `osac.openshift.io/vm-cluster` on the tenant-scoped CR kinds
 listed in §4.1.2. It mirrors the existing `osac.openshift.io/tenant` annotation
@@ -497,9 +497,6 @@ implementation owns the method name and protobuf schema.
 **`Tenants.Create`** is unchanged by this design. OSAC-977 owns the assignment
 and the provider-visible admission errors, including use of the networking
 condition and its diagnostic for R-5.
-
-**`NetworkClasses`** unchanged. Adding a VM-hosting cluster must not require an
-update or replacement.
 
 **`Hubs`** unchanged. This design adds no delete guard to `Hub`; VM targets
 are represented by `WorkloadCluster` records even when hosted on management.
@@ -783,7 +780,7 @@ creation.
 hosts the VMs, tenant-visible attachment, address reporting, readiness, external
 access, and cleanup are unchanged. A fresh split-cluster deployment uses the
 same networking flow on each assigned VM host registered after OSAC is
-installed. `TenantNetworkingReady` is additive; `NetworkClass` is untouched.
+installed. `TenantNetworkingReady` is additive; the networking settings are untouched.
 In-place upgrades and annotation backfill are out of scope.
 
 **Relies on (already merged).** The unified hub boundary and the network manager

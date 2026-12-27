@@ -36,7 +36,7 @@ When users create or update OSAC resources that reference other resources — a 
 
 ### Cloud Infrastructure Admin
 
-- As a Cloud Infrastructure Admin, I want to manage external IP pools and network classes using name-based references so that infrastructure configuration is human-readable and auditable.
+- As a Cloud Infrastructure Admin, I want to manage external IP pools using name-based references so that infrastructure configuration is human-readable and auditable.
 - As a Cloud Infrastructure Admin, I want to receive a clear error message when I reference a nonexistent resource so that I can correct the reference immediately rather than debugging downstream failures.
 
 ### Tenant Admin

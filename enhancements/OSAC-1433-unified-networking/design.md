@@ -3,7 +3,7 @@ title: unified-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-06-03
-last-updated: 2026-12-15
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1433
   - https://redhat.atlassian.net/browse/OSAC-6121
@@ -40,7 +40,7 @@ superseded-by:
     - [API operation constraint](#api-operation-constraint)
     - [Status](#status)
     - [Error codes](#error-codes)
-    - [NetworkClass](#networkclass)
+    - [Networking settings](#networking-settings)
     - [VirtualNetwork](#virtualnetwork)
     - [Subnet](#subnet)
       - [Compute eligibility](#compute-eligibility)
@@ -74,7 +74,6 @@ superseded-by:
   - [Hub CR tracking and restarts](#hub-cr-tracking-and-restarts)
   - [SecurityGroup rule update races](#securitygroup-rule-update-races)
   - [Automatic external access races](#automatic-external-access-races)
-  - [Installation settings](#installation-settings)
 - [Alternatives (Not Implemented)](#alternatives-not-implemented)
 - [Test Plan](#test-plan)
   - [Unit Tests](#unit-tests)
@@ -127,7 +126,7 @@ The fulfillment service stores every networking resource and serves it over gRPC
 Starting state: OSAC is installed on the hub, and the execution environment image holds the provider's Fabric Manager collection ([Infrastructure Needed](#infrastructure-needed)).
 
 1. The Cloud Provider Admin sets, at installation, `global.networking.provisioningEnabled` (fixed afterwards), `global.networking.excludedIpv4Cidrs`, and the enabled services ([OSAC-3046](/enhancements/OSAC-3046-per-service-enablement/design.md)) in Helm or the Enclave Wizard.
-2. The Cloud Infrastructure Admin sets the managers, tenant defaults, and optional [Subnet address plan](#subnet-address-plan) in Helm (`global.networking.fabricManager`, `global.networking.k8sManager`, `global.networking.secondaryK8sManager`, `global.networking.networkClass`); the installer creates the [NetworkClass](#networkclass). The secondary Kubernetes Manager is optional: with it, the deployment offers VirtualNetworks for VMs' secondary interfaces.
+2. The Cloud Infrastructure Admin sets the managers, tenant defaults, and optional [Subnet address plan](#subnet-address-plan) in Helm (`global.networking.fabricManager`, `global.networking.k8sManager`, `global.networking.secondaryK8sManager`, `global.networking.networkClass`): the [networking settings](#networking-settings). The secondary Kubernetes Manager is optional: with it, the deployment offers VirtualNetworks for VMs' secondary interfaces.
 3. The Cloud Infrastructure Admin creates the provider's Fabric Manager registration ConfigMap (kubectl; the installer creates the registration of an OSAC-shipped one, Netris; [contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)) and the ExternalIPPools (private gRPC API).
 4. The Cloud Provider Admin creates a Tenant; Default Networking creates its default resources.
 5. A Tenant Admin creates VirtualNetworks, Subnets, SecurityGroups, and NATGateways (public gRPC API or CLI). Each create returns at once as PENDING. A VirtualNetwork is created with an interface role, `primary` unless the request says `secondary` ([VirtualNetwork](#virtualnetwork)).
@@ -181,7 +180,7 @@ sequenceDiagram
 
 ### API Extensions
 
-- **fulfillment-service.** Private gRPC services (List, Get, Create, Update, Delete, Signal) for NetworkClass, ExternalIPPool, VirtualNetwork, Subnet, SecurityGroup, ExternalIP, ExternalIPAttachment, NATGateway, and FabricDomain; public services as the [API operation constraint](#api-operation-constraint) lists them. The Capabilities response gains the networking capability `secondary_interfaces` ([NetworkClass](#networkclass)).
+- **fulfillment-service.** Private gRPC services (List, Get, Create, Update, Delete, Signal) for ExternalIPPool, VirtualNetwork, Subnet, SecurityGroup, ExternalIP, ExternalIPAttachment, NATGateway, and FabricDomain; public services as the [API operation constraint](#api-operation-constraint) lists them. The Capabilities response reports the networking capabilities of the deployment ([Networking settings](#networking-settings)).
 - **osac-operator.** One CRD per resource above, plus `NetworkAttachment`. A CR with manager tasks holds a finalizer; [contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership) defines when OSAC removes it.
 - **Workload APIs.** ComputeInstance, BareMetalInstance, and Cluster get a network attachment field and an automatic external access field, defined by their workload service designs. The ComputeInstance field takes up to 8 network attachments ([defaulting](#network-attachment-field-presence-and-defaulting)).
 - **Controllers down.** Without the fulfillment controllers, creates are stored but no CR appears. Without the OSAC operator, no task runs: resources stay PENDING or DELETING, and workloads wait for their NetworkAttachments.
@@ -211,9 +210,8 @@ The UI uses the same calls and gates: [UI design addendum](ui-design.md), [OSAC-
 
 | Resource | Owner | Parent | Meaning |
 |---|---|---|---|
-| NetworkClass | Cloud Infrastructure Admin | none | Manager selection (one Kubernetes Manager per interface role), tenant defaults, Subnet address plan. Exactly one per deployment. |
-| ExternalIPPool | Cloud Infrastructure Admin | NetworkClass | One IPv4 range outside tenant VirtualNetworks, shared by all tenants. |
-| VirtualNetwork | Tenant | NetworkClass | An isolated IPv4 routing domain with one interface role, `primary` or `secondary`. |
+| ExternalIPPool | Cloud Infrastructure Admin | none | One IPv4 range outside tenant VirtualNetworks, shared by all tenants. |
+| VirtualNetwork | Tenant | none | An isolated IPv4 routing domain with one interface role, `primary` or `secondary`. |
 | Subnet | Tenant | VirtualNetwork | One IPv4 range and one L2 segment. |
 | SecurityGroup | Tenant | VirtualNetwork | A set of stateful traffic rules. |
 | NATGateway | Tenant | VirtualNetwork | Outbound SNAT for the VirtualNetwork through one ExternalIP. Primary-role VirtualNetworks only. |
@@ -224,19 +222,19 @@ The UI uses the same calls and gates: [UI design addendum](ui-design.md), [OSAC-
 
 Each network attachment references one Subnet and one or more SecurityGroups of the same VirtualNetwork. A ComputeInstance has exactly one network attachment on a primary-role VirtualNetwork (its primary interface) and up to seven on secondary-role VirtualNetworks (its secondary interfaces), each in a different VirtualNetwork; a BareMetalInstance and a Cluster have one, on a primary-role VirtualNetwork ([defaulting](#network-attachment-field-presence-and-defaulting)). An ExternalIP has at most one consumer: an ExternalIPAttachment or a NATGateway.
 
-Each CR records its managers (and, under a VirtualNetwork, the network type) at create, and every task uses them: [contract §4.1](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#41-manager-types). A VirtualNetwork takes the Fabric Manager and the Kubernetes Manager of its interface role, and its children copy them. So under any VirtualNetwork `status.networkManagers.kubernetes` is that network's Kubernetes Manager, whichever backend it is, and a later change of a role's backend ([Replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass)) never reaches a network that already exists.
+Each CR records its managers (and, under a VirtualNetwork, the network type) at create, and every task uses them: [contract §4.1](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#41-manager-types). A VirtualNetwork takes the Fabric Manager and the Kubernetes Manager of its interface role from the [networking settings](#networking-settings), and its children copy them. So under any VirtualNetwork `status.networkManagers.kubernetes` is that network's Kubernetes Manager, whichever backend it is, and a later change of a role's backend ([Changing the networking setup](/enhancements/OSAC-1433-default-networking/design.md#changing-the-networking-setup)) never reaches a network that already exists.
 
 #### API operation constraint
 
-- The public API has List, Get, Create, and Delete for tenant resources, plus `SecurityGroups.Update` (below); public ExternalIPPool has only List and Get, and NetworkClass has no public service. Every other public Update reports `UNIMPLEMENTED`. The private Update lets OSAC controllers write `status` only; a `spec` change fails with `INVALID_ARGUMENT` (exceptions below). Create rejects a request that sets `status`.
-- `spec` and `metadata.labels` are immutable; to change a resource, delete and recreate it. A VirtualNetwork's interface role is part of its `spec`, so it never changes. A workload's network attachments are fixed at creation: no interface is added to or removed from an existing VM. The one exception is SecurityGroup rules (below); the NetworkClass spec, `spec.address_plan` included, is immutable too.
+- The public API has List, Get, Create, and Delete for tenant resources, plus `SecurityGroups.Update` (below); public ExternalIPPool has only List and Get. Every other public Update reports `UNIMPLEMENTED`. The private Update lets OSAC controllers write `status` only; a `spec` change fails with `INVALID_ARGUMENT` (exceptions below). Create rejects a request that sets `status`.
+- `spec` and `metadata.labels` are immutable; to change a resource, delete and recreate it. A VirtualNetwork's interface role is part of its `spec`, so it never changes. A workload's network attachments are fixed at creation: no interface is added to or removed from an existing VM. The one exception is SecurityGroup rules (below).
 - **Not supported in this release:** changing FabricDomain `spec.servers`; to change the servers, delete and recreate the FabricDomain. A private-API Update that changes it fails with `INVALID_ARGUMENT`, message "FabricDomain servers cannot change in this release; delete and recreate the FabricDomain", and the FabricDomain CRD rejects the change with the CEL rule `self.servers == oldSelf.servers`.
 - **SecurityGroup rule update** ([OSAC-5679](https://redhat.atlassian.net/browse/OSAC-5679)). `SecurityGroups.Update` replaces the complete `spec.ingress` and `spec.egress` lists of an existing SecurityGroup, also the tenant's default SecurityGroup. The server fixes the update mask to those two fields, so the ID, name, parent VirtualNetwork, metadata, and status stay unchanged. The rules are validated as at create ([SecurityGroup](#securitygroup)). An Update without the object, its ID, or its spec fails with `INVALID_ARGUMENT`; an Update of an automatic SecurityGroup (`auto-sg-`), of a SecurityGroup being deleted, or of one that is PENDING or updating ([Rule updates](#securitygroup)) fails with `FAILED_PRECONDITION`. OSAC replaces the rules of the group's backend policy objects, and every interface bound to the group follows them ([rule updates](#securitygroup)); concurrent Updates: [Concurrent requests](#concurrent-requests). Broader selective updates are future scope ([OSAC-5281](https://redhat.atlassian.net/browse/OSAC-5281)).
 - Every CIDR and address is canonical IPv4 ([contract §4.5](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#45-task-input)); anything else, including IPv6, fails with `INVALID_ARGUMENT` before it is stored.
 
 #### Status
 
-Every resource status has `state`, optional `message`, and private `hub` (the ID of the control-object hub holding the CR, set as [Hub CRs](#hub-crs) states; it is never the tenant's VM-hosting cluster, so with one control-object hub all values are equal). States: `<KIND>_STATE_` `UNSPECIFIED` = 0, `PENDING` = 1, `READY` = 2 (ExternalIP: `ALLOCATED`), `FAILED` = 3, `DELETING` = 4; 5 reserved. NetworkClass has no `DELETING`.
+Every resource status has `state`, optional `message`, and private `hub` (the ID of the control-object hub holding the CR, set as [Hub CRs](#hub-crs) states; it is never the tenant's VM-hosting cluster, so with one control-object hub all values are equal). States: `<KIND>_STATE_` `UNSPECIFIED` = 0, `PENDING` = 1, `READY` = 2 (ExternalIP: `ALLOCATED`), `FAILED` = 3, `DELETING` = 4; 5 reserved.
 
 Each hub CR:
 - stores its task input in `status.taskInput` once, before its first job; only a SecurityGroup rule update replaces it, and the NetworkAttachment of a VM interface whose address the Kubernetes Manager assigns (the primary interface, and a secondary interface on a DHCP Subnet) adds that address once, before its Fabric apply; on a static Subnet there is neither ([NetworkAttachment](#networkattachment), [contract §4.5](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#45-task-input));
@@ -282,87 +280,62 @@ The tenant-facing message is selected from the stable reason and is not copied f
 - A NATGateway or FabricDomain create on a secondary-role VirtualNetwork, or a BareMetalInstance or Cluster network attachment on one of its Subnets.
 - A Subnet's static addressing breaks a [Subnet](#subnet) rule.
 - A required tenant default is missing.
-- A FabricDomain create when the NetworkClass does not set `supports_east_west_ethernet`.
+- A FabricDomain create when the setting `eastWestCapabilities.supportsEastWestEthernet` is false ([Networking settings](#networking-settings)).
 - A request changes `spec` beyond what the [API operation constraint](#api-operation-constraint) allows, or sets `status`; a SecurityGroup Update lacks the object, its ID, or its spec.
 - A creator other than `system` uses a reserved name prefix (`auto-eip-`, `auto-eipa-`, or `auto-sg-`).
 - A create sets the label `osac.openshift.io/default`; only the fulfillment service sets it ([Default Networking](/enhancements/OSAC-1433-default-networking/design.md#inspecting-default-resources)).
 
 Each error message names the field, the unmet state, or the number of blocking resources and the first blocking ID. An error reason, when a design defines one, is the `reason` of a `google.rpc.ErrorInfo` detail in the gRPC status; clients read it there, never from the message.
 
-#### NetworkClass
+#### Networking settings
 
-```protobuf
-message NetworkClass {
-  string id = 1;
-  Metadata metadata = 2;
-  string title = 3;
-  string description = 4;
-  reserved 5, 6, 7, 9;
-  NetworkClassStatus status = 8;
-  string fabric_manager = 10;       // required: registered Fabric Manager name
-  optional string k8s_manager = 11; // OSAC Kubernetes Manager for primary-role VirtualNetworks; required to run VMs
-  NetworkClassSpec spec = 12;
-  optional string secondary_k8s_manager = 13; // OSAC Kubernetes Manager for secondary-role VirtualNetworks; needs k8s_manager
-}
-message NetworkClassSpec {
-  NetworkDefaults defaults = 1;         // required
-  reserved 2, 3, 4;
-  NetworkClassEastWestCapabilities east_west_capabilities = 5;
-  AddressPlan address_plan = 6;         // set by the installer at creation; immutable
-  optional string hub = 7;              // control-object hub name; immutable; unset = infer one Hub
-}
-message AddressPlan {                   // shares of every Subnet, sum 1
-  double overlay = 1;
-  double fabric = 2;
-  double lb_vip = 3;
-}
-message NetworkDefaults {
-  string virtual_network_ipv4_cidr = 1;    // required
-  string subnet_ipv4_cidr = 2;             // required; inside virtual_network_ipv4_cidr
-  repeated SecurityRule ingress_rules = 3; // default SecurityGroup
-  repeated SecurityRule egress_rules = 4;  // default SecurityGroup
-  reserved 5, 6, 7;
-}
-message NetworkClassEastWestCapabilities { bool supports_east_west_ethernet = 1; }
-message NetworkClassStatus {
-  NetworkClassState state = 1;          // PENDING, READY, FAILED
-  optional string message = 2;
-  string hub = 3;                       // private
-  reserved 4, 5;
-  NetworkManagers network_managers = 6; // private: resolved managers
-  string network_type = 7;              // private: resolved network type of k8s_manager; empty without it
-  optional bool security_group_icmp = 8; // private: true only if every resolved manager declares security_group_icmp
-  optional bool security_group_physical_noop = 9; // private: derived from the selected Fabric Manager
-}
-message NetworkManagers {
-  NetworkManager fabric = 1;
-  optional NetworkManager kubernetes = 2;            // for primary-role VirtualNetworks
-  optional NetworkManager secondary_kubernetes = 3; // for secondary-role VirtualNetworks
-}
-message NetworkManager { string name = 1; string ansible_role = 2; }
-```
+The networking settings of a deployment are Helm values under `global.networking`. OSAC has no API resource for them: the fulfillment service and the OSAC operator read them when they start, and clients read what they need from the Capabilities API (below). A deployment has one set of networking settings.
 
-- Helm values: `global.networking.fabricManager` holds the registration `name` of the provider's Fabric Manager; `global.networking.k8sManager` (may be empty) selects the OSAC Kubernetes Manager for primary-role VirtualNetworks (this release: `cudn_evpn`); `global.networking.secondaryK8sManager` (may be empty) selects the OSAC Kubernetes Manager for secondary-role VirtualNetworks (this release: `openperouter_evpn`, [its design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md)); `global.networking.networkClass` holds `defaults` (`virtualNetworkIPv4CIDR`, `subnetIPv4CIDR`, `ingressRules`, `egressRules`; each rule is a [SecurityGroup rule](#securitygroup) in camelCase, for example `{protocol: PROTOCOL_TCP, ipv4Cidr: 0.0.0.0/0, portFrom: 22, portTo: 22}`), `eastWestCapabilities.supportsEastWestEthernet`, and the optional `addressPlan` (`overlay`, `fabric`, `lbVip`; [Subnet address plan](#subnet-address-plan)).
-- **One Kubernetes Manager per interface role.** `secondaryK8sManager` accepts only `openperouter_evpn` or empty in this release (an enum in Helm `values.schema.json`). It needs `k8sManager` set and VMaaS enabled; the installer rejects it otherwise, in `values.schema.json` and in its NetworkClass step, with a message that names the value. With `provisioningEnabled: false`, a non-empty value fails the rollout with the message "secondaryK8sManager needs provider networking enabled". When the hub hosts VMs and the value is set, `evpn.secondaryInterfaces.enabled` must be true on the hub ([OpenPERouter design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md)). The two values select two different backends of one network type in this release (both `evpn`); the same registration may be selected for both roles if it declares both ([contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)). `secondary_k8s_manager` is immutable like every other NetworkClass value: adding, changing, or removing it on an existing deployment follows [Replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass).
-- `spec.hub` (optional) names the control-object hub ([Networking hub support boundary](#networking-hub-support-boundary)). Like the other spec fields it is immutable, and the installer sets it to the hub it registers for the main cluster; when unset, the resolver requires exactly one active `Hub` and fails with `ErrMultipleNetworkingHubs` for several ([OSAC-7305 design §4.1.7](/enhancements/OSAC-7305-remote-vm-cluster-networking/design.md#417-the-control-object-hub)). Because `spec` is immutable and the private Update writes status only, a NetworkClass created before this field existed keeps it unset across an upgrade: the installer treats unset as equal to the hub it registered, which is the hub the field resolves to, and writes no spec change; it fails only when a stored value names another hub. A deployment that later registers a second `Hub` replaces the NetworkClass with `spec.hub` set ([Replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass)).
-- The installer's NetworkClass step creates the NetworkClass through the private API when none exists. When one exists, it compares `fabric_manager`, `k8s_manager`, `secondary_k8s_manager`, `spec.hub` (unset equals the hub it registered; any other stored value must match), `spec.defaults`, `spec.east_west_capabilities`, and `spec.address_plan` (the plan in force, [set or derived](#subnet-address-plan)) with the Helm values; on any difference the step fails, and with it the rollout, with the message "NetworkClass <field>[, <field>] cannot change after installation; see Replacing the NetworkClass" ([Replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass)).
-- Default CIDRs are canonical, and the default `subnet_ipv4_cidr` meets the plan's [prefix limit](#subnet-address-layout); the default `virtual_network_ipv4_cidr` does not overlap `global.networking.excludedIpv4Cidrs` (else `INVALID_ARGUMENT`). Default rules follow [SecurityGroup](#securitygroup); [Default Networking](/enhancements/OSAC-1433-default-networking/design.md) defines their use.
-- NetworkClass has no manager task. The OSAC operator resolves it per [contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities): success writes `status.network_managers` (with `secondary_kubernetes` exactly when `secondary_k8s_manager` is set), `status.network_type`, `status.security_group_icmp`, and `status.security_group_physical_noop` (derived from the registrations; there is no Helm value or `spec` field for them) and makes it READY; failure makes it FAILED with the reason in `message`. On the hub CR every entry of `status.networkManagers` (`fabric`, `kubernetes`, `secondaryKubernetes`) is `{name, ansibleRole}`, like the private API `NetworkManager` message; a VirtualNetwork copies the Kubernetes Manager entry of its interface role as its own `status.networkManagers.kubernetes`, with that manager's network type, and its children copy it.
-- **Secondary-role VirtualNetworks are available** exactly when `secondary_k8s_manager` is set and provider networking is enabled. A create of one checks availability first (`INVALID_ARGUMENT`, [VirtualNetwork](#virtualnetwork)), then the NetworkClass READY gate (`FAILED_PRECONDITION`, [creation readiness gates](#creation-readiness-gates)). There is no status field for it: a selected secondary Kubernetes Manager that cannot work (for example its registration does not declare the `secondary` interface role) makes the NetworkClass FAILED ([contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)), never READY with secondary-role VirtualNetworks unavailable.
-- **Client discovery.** The Capabilities response ([OSAC-3046](/enhancements/OSAC-3046-per-service-enablement/design.md#capabilities-proto-extension)) has a networking part with one boolean, on the public and private APIs. It is true exactly when secondary-role VirtualNetworks are available and the NetworkClass is READY. `osac get capabilities` prints it as `Secondary interfaces: true|false` under a `Networking` heading, and the UI uses it to show or hide the interface-role control on the VirtualNetwork create form and the secondary-interface rows on the VM create form ([UI design](ui-design.md)). It tells a client nothing else about the NetworkClass, which stays private.
+- `fabricManager` holds the registration `name` of the provider's Fabric Manager. `k8sManager` (may be empty) selects the OSAC Kubernetes Manager for primary-role VirtualNetworks (this release: `cudn_evpn`). `secondaryK8sManager` (may be empty) selects the OSAC Kubernetes Manager for secondary-role VirtualNetworks (this release: `openperouter_evpn`, [its design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md)).
+- `networkClass` holds `defaults` (`virtualNetworkIPv4CIDR`, `subnetIPv4CIDR`, `ingressRules`, `egressRules`; each rule is a [SecurityGroup rule](#securitygroup) in camelCase, for example `{protocol: PROTOCOL_TCP, ipv4Cidr: 0.0.0.0/0, portFrom: 22, portTo: 22}`), `eastWestCapabilities.supportsEastWestEthernet`, and the optional `addressPlan` (`overlay`, `fabric`, `lbVip`; [Subnet address plan](#subnet-address-plan)).
+- `securityGroupICMP` says whether SecurityGroup rules can use protocol ICMP. The chart derives it: false with any Kubernetes Manager, because none declares the capability, and true with a Fabric Manager that OSAC ships and no Kubernetes Manager. For another Fabric Manager it is false until the Cloud Infrastructure Admin sets it to true, which is right only when its registration declares `security_group_icmp` ([contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)). The chart rejects true with a Kubernetes Manager.
+- `provisioningEnabled`: [Provider networking control](#provider-networking-control). `excludedIpv4Cidrs`: [VirtualNetwork](#virtualnetwork).
+
+Rules:
+
+- **One Kubernetes Manager per interface role.** `secondaryK8sManager` accepts only `openperouter_evpn` or empty in this release (an enum in Helm `values.schema.json`). It needs `k8sManager` set and VMaaS enabled; the chart rejects it otherwise, with a message that names the value. With `provisioningEnabled: false`, a non-empty value fails the rollout with the message "secondaryK8sManager needs provider networking enabled". When the hub hosts VMs and the value is set, `evpn.secondaryInterfaces.enabled` must be true on the hub ([OpenPERouter design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md)). The two values select two different backends of one network type in this release (both `evpn`); the same registration may be selected for both roles if it declares both ([contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)).
+- **Validation.** The chart checks the settings at render time, so a wrong value fails the rollout before anything is applied, with a message that names the field. Default CIDRs are canonical, the default Subnet is inside the default VirtualNetwork and meets the plan's [prefix limit](#subnet-address-layout), and the default VirtualNetwork does not overlap `excludedIpv4Cidrs`. Default rules follow [SecurityGroup](#securitygroup); [Default Networking](/enhancements/OSAC-1433-default-networking/design.md) defines their use. The fulfillment service checks the values it reads again at start and refuses to start on an invalid one.
+- **Manager resolution.** The OSAC operator finds the registrations of the selected managers per [contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities) and keeps the result in memory. Until that succeeds, networking resources are accepted and stay PENDING, with `Ready=False`, reason `Progressing`, and the CR message "waiting for network managers: <reason>"; no task runs. They continue on their own once the registration is fixed.
+- **Changes.** The OSAC operator refuses to start when an existing VirtualNetwork or ExternalIPPool records another manager than the settings select for it, with the message "global.networking.<setting> cannot change while networking resources exist: <Kind> <name> records <old>", so the rollout fails. A VirtualNetwork is compared with the Kubernetes Manager of its interface role. So `secondaryK8sManager` can be added to a running deployment, and it can be changed or removed once no secondary-role VirtualNetwork exists. OSAC does not detect a change of `defaults`, `addressPlan`, `eastWestCapabilities`, or `securityGroupICMP`: existing resources keep the values they were created with. To change the managers, the defaults, the plan, or east-west support, follow [Changing the networking setup](/enhancements/OSAC-1433-default-networking/design.md#changing-the-networking-setup).
+- **Secondary-role VirtualNetworks are available** exactly when `secondaryK8sManager` is set and provider networking is enabled. A create of one in any other deployment fails with `INVALID_ARGUMENT` ([VirtualNetwork](#virtualnetwork)). A selected secondary Kubernetes Manager that cannot work (for example its registration does not declare the `secondary` interface role) fails the resolution of all managers, so networking resources wait as above.
+- **Client discovery.** The Capabilities response ([OSAC-3046](/enhancements/OSAC-3046-per-service-enablement/design.md#capabilities-proto-extension)) is how the UI, the CLI, and other clients learn what the deployment supports. Its public networking part has three booleans and can be read without login, so it says nothing else about the provider's setup. The private API adds the settings themselves, for provider administrators. All values come from the networking settings and change only with a rollout; they do not report whether the managers are resolved, and each networking resource reports its own problem. `osac get capabilities` prints the booleans under a `Networking` heading, for example `Secondary interfaces: true|false`. The UI uses them to show or hide controls ([UI design](ui-design.md)).
 
   ```protobuf
   message CapabilitiesGetResponse {
     AuthnCapabilities authn = 1;
-    repeated string enabled_services = 2;   // OSAC-3046, unchanged
-    NetworkingCapabilities networking = 3;
+    repeated ServiceTier enabled_services = 2;  // OSAC-3046, unchanged
+    bool networking_provisioning_enabled = 3;   // private: global.networking.provisioningEnabled
+    NetworkingCapabilities networking = 4;
   }
   message NetworkingCapabilities {
-    bool secondary_interfaces = 1; // secondary-role VirtualNetworks are available and the NetworkClass is READY
+    bool secondary_interfaces = 1; // secondary-role VirtualNetworks are available
+    bool security_group_icmp = 2;  // SecurityGroup rules can use protocol icmp
+    bool east_west_ethernet = 3;   // FabricDomains of type Ethernet east-west can be created
+    NetworkingInstallation installation = 4;    // private
+  }
+  message NetworkingInstallation {               // private
+    string fabric_manager = 1;                  // empty in a Kubernetes-only installation
+    string k8s_manager = 2;                     // empty when VMs are disabled
+    string default_virtual_network_ipv4_cidr = 3;
+    string default_subnet_ipv4_cidr = 4;
+    repeated SecurityRule default_ingress_rules = 5;
+    repeated SecurityRule default_egress_rules = 6;
+    AddressPlan address_plan = 7;
+    string secondary_k8s_manager = 8;           // empty when secondary interfaces are not offered
+  }
+  message AddressPlan {                          // private: shares of every Subnet, sum 1
+    double overlay = 1;
+    double fabric = 2;
+    double lb_vip = 3;
   }
   ```
 
-**Standalone VMaaS profile exception (OSAC-7436).** The paired-manager rules in this design remain the default. For new VMaaS-only hub installations, NetworkClass may omit `fabric_manager` when its selected OSAC Kubernetes Manager registration sets `fabric_manager_required: false`; Fulfillment validates the structural request and the operator validates the registration. The profile registers and prepares the management hub as its only VM-hosting cluster, so each Kubernetes task's common `cluster.id` targets that hub; it has no separate cluster target, paired `network_type`, segment, VNI, or Fabric VM-address bind/readiness step. The Kubernetes Manager owns the hub networking and ExternalIP/NATGateway tasks; inbound ExternalIP access follows the immutable installation-wide protocol/port list. The separate `egress_guard_required` property opts this profile into the no-NAT guard. The profile has no secondary Kubernetes Manager (a NetworkClass without `fabric_manager` that sets `secondary_k8s_manager` is FAILED), so it has no secondary-role VirtualNetworks and each VM has one interface. See the [OSAC-7436 design](/enhancements/OSAC-7436-kubernetes-only-k8s-manager-networking/design.md) and [contract §4.14](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#414-standalone-kubernetes-manager-profile) for the exception details.
+**Standalone VMaaS profile exception (OSAC-7436).** The paired-manager rules in this design remain the default. For new VMaaS-only hub installations, `fabricManager` may be empty when the registration of the selected OSAC Kubernetes Manager sets `fabric_manager_required: false`; the chart validates the combination of values and the operator validates the registration. The profile registers and prepares the management hub as its only VM-hosting cluster, so each Kubernetes task's common `cluster.id` targets that hub; it has no separate cluster target, paired `network_type`, segment, VNI, or Fabric VM-address bind/readiness step. The Kubernetes Manager owns the hub networking and ExternalIP/NATGateway tasks; inbound ExternalIP access follows the installation-wide protocol/port list, fixed at installation. The separate `egress_guard_required` property opts this profile into the no-NAT guard. The profile has no secondary Kubernetes Manager (`secondaryK8sManager` needs a Fabric Manager), so it has no secondary-role VirtualNetworks and each VM has one interface. See the [OSAC-7436 design](/enhancements/OSAC-7436-kubernetes-only-k8s-manager-networking/design.md) and [contract §4.14](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#414-standalone-kubernetes-manager-profile) for the exception details.
 
 #### VirtualNetwork
 
@@ -380,15 +353,15 @@ enum VirtualNetworkInterfaceRole {
 ```
 
 - The VirtualNetwork routes between its Subnets at L3; each Subnet stays its own L2 domain. SecurityGroups filter all of this traffic.
-- **Interface role.** `interface_role` says which VM interfaces the VirtualNetwork's Subnets serve. The hub CR has `spec.interfaceRole: primary | secondary` (immutable, default `primary`). At create, the VirtualNetwork takes the Fabric Manager and the Kubernetes Manager of its role: `k8s_manager` for `primary`, `secondary_k8s_manager` for `secondary` ([Resource hierarchy](#resource-hierarchy)).
+- **Interface role.** `interface_role` says which VM interfaces the VirtualNetwork's Subnets serve. The hub CR has `spec.interfaceRole: primary | secondary` (immutable, default `primary`). At create, the VirtualNetwork takes the Fabric Manager and the Kubernetes Manager of its role: `k8sManager` for `primary`, `secondaryK8sManager` for `secondary` ([Resource hierarchy](#resource-hierarchy)).
   - A **primary-role** VirtualNetwork behaves as every VirtualNetwork did before the field existed. The tenant's default VirtualNetwork is always primary-role ([Default Networking](/enhancements/OSAC-1433-default-networking/design.md)).
   - A **secondary-role** VirtualNetwork serves only VMs' secondary interfaces. Such an interface gets an address of its Subnet and the on-link route, or on a static Subnet the address the tenant sets inside the guest: no default route, no ExternalIP, and no NAT. A VM reaches the other VMs on the Subnet, as their SecurityGroups allow. The VirtualNetwork routes between its Subnets as any VirtualNetwork does; OSAC gives a guest no route beyond the Subnet, so the tenant adds one inside the guest, through the Subnet's `gateway_ipv4`. The gateway routes only within the VirtualNetwork's routing domain: a destination outside it is reachable only when the provider connects that routing domain to the destination's network on its fabric, outside OSAC (for example a management network that reaches the routing domains of several tenants).
-  - A create with `secondary` fails with `INVALID_ARGUMENT`, message "this deployment does not support VirtualNetworks with interface role secondary", when secondary-role VirtualNetworks are not [available](#networkclass): the NetworkClass has no `secondary_k8s_manager` (the OSAC-7436 standalone profile never has one), or provider networking is disabled.
+  - A create with `secondary` fails with `INVALID_ARGUMENT`, message "this deployment does not support VirtualNetworks with interface role secondary", when secondary-role VirtualNetworks are not [available](#networking-settings): `secondaryK8sManager` is empty (the OSAC-7436 standalone profile never has one), or provider networking is disabled.
   - On a secondary-role VirtualNetwork, Subnets and SecurityGroups are created, validated, updated, and deleted as on any VirtualNetwork, and it may have several Subnets. A NATGateway create fails with `INVALID_ARGUMENT`, message "a NATGateway needs a VirtualNetwork with interface role primary"; a FabricDomain create with `INVALID_ARGUMENT`, message "a FabricDomain needs a VirtualNetwork with interface role primary"; and a BareMetalInstance or Cluster network attachment on one of its Subnets with `INVALID_ARGUMENT`, message "Subnet <ID> belongs to a VirtualNetwork with interface role secondary; only ComputeInstance secondary interfaces can use it".
-  - CLI: `osac create virtualnetwork --name oob --ipv4-cidr 10.200.5.0/24 --interface-role secondary` (default `primary`); list and describe show `INTERFACE-ROLE`. `osac get capabilities` prints `Secondary interfaces: true|false` under a `Networking` heading ([NetworkClass](#networkclass)).
+  - CLI: `osac create virtualnetwork --name oob --ipv4-cidr 10.200.5.0/24 --interface-role secondary` (default `primary`); list and describe show `INTERFACE-ROLE`. `osac get capabilities` prints `Secondary interfaces: true|false` under a `Networking` heading ([Networking settings](#networking-settings)).
 - With a Kubernetes Manager, of either role, the VirtualNetwork CR records the L3 VNI that Fabric `create_virtual_network` returns in `status.l3Vni`, and OSAC passes it to its Subnet and NetworkAttachment tasks in the stored `virtual_network` snapshot ([contract §4.9](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#49-network-types-and-the-network-segment)). It is hub CR status only: no tenant request field, operation, or API field.
 - Separate VirtualNetworks, even of one tenant and of either role, may have identical or overlapping CIDRs; managers keep them isolated ([contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)). The prefix length is at most the plan's [prefix limit](#subnet-address-layout), so it holds at least one Subnet.
-- `global.networking.excludedIpv4Cidrs` is an installation setting: canonical IPv4 CIDRs (default empty) that the provider's infrastructure uses, such as management, provisioning, and node networks. A VirtualNetwork CIDR that overlaps one, or any ExternalIPPool CIDR, is rejected (`INVALID_ARGUMENT`). The fulfillment service refuses to start when the setting overlaps the NetworkClass default `virtual_network_ipv4_cidr`, an existing VirtualNetwork, or an ExternalIPPool, with the message "excludedIpv4Cidrs range <CIDR> overlaps <kind> <ID or CIDR>" for the first overlap, so Helm values adding such a range fail the rollout.
+- `global.networking.excludedIpv4Cidrs` is an installation setting: canonical IPv4 CIDRs (default empty) that the provider's infrastructure uses, such as management, provisioning, and node networks. A VirtualNetwork CIDR that overlaps one, or any ExternalIPPool CIDR, is rejected (`INVALID_ARGUMENT`). A range that overlaps the default VirtualNetwork CIDR fails the Helm render, with the message "global.networking.excludedIpv4Cidrs[<index>] overlaps global.networking.networkClass.defaults.virtualNetworkIPv4CIDR". A range that overlaps an existing VirtualNetwork or ExternalIPPool makes the fulfillment service refuse to start, with the message "excludedIpv4Cidrs range <CIDR> overlaps <kind> <ID>" for the first overlap, so the rollout fails.
 - Without a NATGateway, OSAC promises no outbound path outside the VirtualNetwork. A secondary-role VirtualNetwork never has one.
 
 #### Subnet
@@ -440,7 +413,7 @@ After a Kubernetes attachment apply fails finally, VMaaS uses explicitly false r
 
 #### Subnet address plan
 
-The address plan splits each Subnet into three ranges; each share is a fraction of the Subnet's addresses. The Cloud Infrastructure Admin sets the plan in the Helm value `global.networking.networkClass.addressPlan`; the installer stores it in the NetworkClass `spec.address_plan`. [Contract §4.8](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#48-addressing) places the ranges and defines the `ipam` keys.
+The address plan splits each Subnet into three ranges; each share is a fraction of the Subnet's addresses. The Cloud Infrastructure Admin sets the plan in the Helm value `global.networking.networkClass.addressPlan`; the fulfillment service reads the plan in force when it starts. [Contract §4.8](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#48-addressing) places the ranges and defines the `ipam` keys.
 
 | Share | `ipam` range | Used for |
 |---|---|---|
@@ -459,22 +432,22 @@ The address plan splits each Subnet into three ranges; each share is a fraction 
 | BMaaS | 0.5 / 0.5 / 0 | 0 / 1 / 0 |
 | None of them | 0.75 / 0.25 / 0 | 0 / 1 / 0 |
 
-**Validation.** The installer validates the plan in force, set or derived, in Helm `values.schema.json` and in its NetworkClass step. A failure fails the rollout with a message that names the field.
+**Validation.** The installer validates the plan in force, set or derived, in Helm `values.schema.json` and when the chart renders. A failure fails the rollout with a message that names the field.
 - Each share is a multiple of 0.0625 from 0 to 1. These values are exact as floats, so the sum check is exact. A negative value, NaN, any other value, or a plan that sets only some shares is rejected.
 - The shares sum to exactly 1.
 - `overlay` > 0 exactly when `k8sManager` is set, because only VMs use the overlay range. `secondaryK8sManager` adds no share and no rule: the plan is the same with and without it, and its DHCP Subnets use the plan's shares as primary-role Subnets do ([layout](#subnet-address-layout)). VMaaS enabled needs `k8sManager`. BMaaS or CaaS enabled needs `fabric` > 0. CaaS enabled needs `lbVip` > 0. CaaS enabled needs BMaaS enabled (workers are BareMetalInstances).
-- The NetworkClass default `subnetIPv4CIDR` meets the plan's [prefix limit](#subnet-address-layout).
+- The default `subnetIPv4CIDR` meets the plan's [prefix limit](#subnet-address-layout).
 
 So every Subnet has the ranges of the services enabled when it was created, and no workload needs a range check: `k8sManager` is fixed at installation, and enabling BMaaS or CaaS later is not supported (below).
 
-**Plan changes.** The plan is fixed when the installer creates the NetworkClass, like every other NetworkClass value. A rollout whose plan in force (set or derived) differs from the stored plan fails with "NetworkClass spec.address_plan cannot change after installation; see Replacing the NetworkClass" ([Replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass)). Enabling a service that needs a different plan (for example CaaS, which needs `lbVip` > 0) therefore replaces the NetworkClass; the fulfillment service also refuses a newly enabled BMaaS or CaaS once networking resources exist (Service changes, below). The private NetworkClass Update accepts status only.
-- One plan both validates and lays out every Subnet: the fulfillment controller copies the stored plan to the Subnet CR's immutable `spec.addressPlan` (`overlay`, `fabric`, `lbVip`). The OSAC operator computes the layout from it and the Subnet's VM services once and records it in `status.ipam` ([Subnet address layout](#subnet-address-layout), [contract §4.8](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#48-addressing)).
+**Plan changes.** Do not change the plan after installation. OSAC does not detect a rollout whose plan in force (set or derived) differs from the earlier one: existing Subnets keep the plan they recorded, and new Subnets get the new one. Without `addressPlan` the plan follows the enabled services, so before disabling one the Cloud Infrastructure Admin sets `addressPlan` to the plan in force. To use another plan, for example to enable CaaS, which needs `lbVip` > 0, follow [Changing the networking setup](/enhancements/OSAC-1433-default-networking/design.md#changing-the-networking-setup); the fulfillment service also refuses a newly enabled BMaaS or CaaS once networking resources exist (Service changes, below).
+- One plan both validates and lays out every Subnet: the fulfillment controller copies the plan in force to the Subnet CR's immutable `spec.addressPlan` (`overlay`, `fabric`, `lbVip`). The OSAC operator computes the layout from it and the Subnet's VM services once and records it in `status.ipam` ([Subnet address layout](#subnet-address-layout), [contract §4.8](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#48-addressing)).
 
 **Service changes.**
 - `fabric` 0: no Fabric DHCP and no provider device on the Subnet beyond the gateway ([contract §4.8](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#48-addressing)). A static Subnet always is ([layout](#subnet-address-layout)).
-- Disabling a service never changes the plan.
-- VMaaS needs `k8sManager` set from installation, and secondary interfaces need `secondaryK8sManager` set from installation; adding either later replaces the NetworkClass ([Replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass)).
-- **Not supported in this release:** enabling BMaaS or CaaS on a deployment that already has networking resources, because existing Subnets and SecurityGroups may lack the Fabric state bare metal needs, for example a no-op DHCP scope or SecurityGroup ([contract §4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#410-task-reference) Enabled services). The fulfillment service stores the enabled services at its first start, as it does `provisioningEnabled` ([Provider networking control](#provider-networking-control)). When a later start finds BMaaS or CaaS newly enabled while any VirtualNetwork record exists, it refuses to start with the message "Enabling BMaaS or CaaS after networking resources exist is not supported in this release; delete every VirtualNetwork or reinstall", so the rollout fails. Otherwise it stores the current set. This also refuses re-enabling BMaaS or CaaS after it was disabled while networking resources existed.
+- Disabling a service changes a derived plan, so set `addressPlan` first (Plan changes, above).
+- VMaaS needs `k8sManager` set from installation; adding it later follows [Changing the networking setup](/enhancements/OSAC-1433-default-networking/design.md#changing-the-networking-setup). Secondary interfaces need `secondaryK8sManager`, which can be added later with a rollout ([Networking settings](#networking-settings)).
+- **Not supported in this release:** enabling BMaaS or CaaS on a deployment that already has networking resources, because existing Subnets and SecurityGroups may lack the Fabric state bare metal needs, for example a no-op DHCP scope or SecurityGroup ([contract §4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#410-task-reference) Enabled services). The fulfillment service stores the enabled services at its first start. When a later start finds BMaaS or CaaS newly enabled while any VirtualNetwork record exists, it refuses to start with the message "Enabling BMaaS or CaaS after networking resources exist is not supported in this release; delete every VirtualNetwork or reinstall", so the rollout fails. Otherwise it stores the current set. This also refuses re-enabling BMaaS or CaaS after it was disabled while networking resources existed.
 
 #### Subnet address layout
 
@@ -540,7 +513,7 @@ enum Protocol {
 - For a peer outside OSAC workload policy, only the attached workload's rule for that direction applies.
 - Rules filter IPv4 only. DHCP from the manager that serves the interface and ARP are always allowed.
 - A rule with ports on ICMP or ALL, a TCP or UDP rule without ports, or `PROTOCOL_UNSPECIFIED` fails with `INVALID_ARGUMENT`.
-- **ICMP depends on the managers.** A SecurityGroup create and a rule update with a `PROTOCOL_ICMP` rule fail with `INVALID_ARGUMENT` and the message "<ingress|egress> rule at index <n>: protocol icmp is not supported by this deployment's network managers; use protocol all, which includes ICMP" unless the singleton NetworkClass has `status.security_group_icmp` true ([contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)), or the value is unset and provisioning is disabled (rules are only stored). The value covers every resolved manager, the secondary Kubernetes Manager included, so the gate is the same for the SecurityGroups of every VirtualNetwork, whatever its interface role. An unset value with provisioning enabled fails closed. `PROTOCOL_ALL` is never gated and includes ICMP. The check runs only when a rule is ICMP, and it applies to the whole candidate rule list, so an update that keeps an ICMP rule is rejected as well; a group that already has one stays readable and deletable, and replacing the rule with `all` recovers a FAILED group. The CLI and UI do not offer ICMP; the CLI still parses `icmp`, so the API gives the real error. The operator also fails a NetworkClass whose `spec.defaults` use ICMP without the capability, and the installer fails the rollout for `cudn_evpn` with such defaults, because the default SecurityGroup of every tenant would be rejected.
+- **ICMP depends on the managers.** A SecurityGroup create and a rule update with a `PROTOCOL_ICMP` rule fail with `INVALID_ARGUMENT` and the message "<ingress|egress> rule at index <n>: protocol icmp is not supported by this deployment's network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic" when the setting `global.networking.securityGroupICMP` is false ([Networking settings](#networking-settings)) and provider networking is enabled. With provider networking disabled, rules are only stored, so every protocol is accepted. The setting covers every selected manager, the secondary Kubernetes Manager included, so the check is the same for the SecurityGroups of every VirtualNetwork, whatever its interface role. `PROTOCOL_ALL` is never rejected and includes ICMP. The check applies to the whole candidate rule list, so an update that keeps an ICMP rule is rejected as well; a group that already has one stays readable and deletable, and replacing the rule with `all` recovers a FAILED group. Clients read `networking.security_group_icmp` from Capabilities: the UI offers ICMP only when it is true, and the CLI parses `icmp` always, so the API gives the real error. The OSAC operator checks the setting against the registrations: it logs a difference, and a SecurityGroup whose ICMP rule its managers cannot apply becomes FAILED without a job. Default rules that use ICMP without support fail the Helm render, because the default SecurityGroup of every tenant would be rejected; when only the registrations lack the capability, networking resources wait ([contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities)).
 
 **Rule updates.** A [rule update](#api-operation-constraint) stores the new rules and, in the same transaction, updates the record's status ([Status](#status)), so the tenant sees the update at once: a READY group stays READY with the message `Updating`, and a FAILED group becomes PENDING.
 1. The fulfillment controller copies the rules to the SecurityGroup CR.
@@ -572,7 +545,7 @@ message ExternalIPPoolStatus {
 ```
 
 - Tenants see `id`, `metadata`, `spec.ip_family`, and `status.available`.
-- The CIDR holds no address the provider's infrastructure uses. A CIDR that overlaps another pool, a range in `global.networking.excludedIpv4Cidrs`, the NetworkClass default `virtual_network_ipv4_cidr`, any VirtualNetwork CIDR, or any existing Cluster's pod or service CIDR is rejected (`INVALID_ARGUMENT`).
+- The CIDR holds no address the provider's infrastructure uses. A CIDR that overlaps another pool, a range in `global.networking.excludedIpv4Cidrs`, the default VirtualNetwork CIDR (`virtualNetworkIPv4CIDR`), any VirtualNetwork CIDR, or any existing Cluster's pod or service CIDR is rejected (`INVALID_ARGUMENT`).
 - `total` is 2^(32 − prefix) − 2 up to /30, 2 for a /31, and 1 for a /32 (eligibility: `create_external_ip_pool` in [contract §4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#410-task-reference)).
 - `allocated` counts every ExternalIP of the pool, in any state, from the transaction that creates it until its record is removed.
 
@@ -765,10 +738,9 @@ The fulfillment service checks these gates before storing a create; a failure re
 
 | Created resource | Gate |
 |---|---|
-| NetworkClass | No other NetworkClass record or CR exists. |
-| VirtualNetwork, ExternalIPPool | The NetworkClass is READY. A VirtualNetwork with interface role `secondary` first needs secondary-role VirtualNetworks [available](#networkclass), checked before this gate, else `INVALID_ARGUMENT` ([VirtualNetwork](#virtualnetwork)). |
+| VirtualNetwork | With interface role `secondary`: secondary-role VirtualNetworks are [available](#networking-settings), else `INVALID_ARGUMENT` ([VirtualNetwork](#virtualnetwork)). Unresolved managers are no gate: the VirtualNetwork, like an ExternalIPPool, is stored and stays PENDING until they are resolved. |
 | Subnet, SecurityGroup | The parent VirtualNetwork is READY. In a tenant's default VirtualNetwork, any other Subnet also needs the default Subnet READY (message "the default Subnet of this VirtualNetwork is not READY yet"), so the default Subnet owns `cudn_evpn`'s hub network ([contract §4.10](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#osac-kubernetes-manager-tasks-osac-internal)). |
-| FabricDomain | The parent VirtualNetwork is READY and primary-role (a secondary-role one: `INVALID_ARGUMENT`, [VirtualNetwork](#virtualnetwork)), and BMaaS is enabled (the FabricDomain's servers are bare-metal hosts). The NetworkClass sets `supports_east_west_ethernet`, else `INVALID_ARGUMENT`. Every `spec.servers` entry is the host name of a BareMetalInstance of the same tenant that is not being deleted, else `INVALID_ARGUMENT`, message "FabricDomain server <name> is not a bare-metal host of this tenant". If the BMI has `osac.openshift.io/cluster-api-id`, reject it with `INVALID_ARGUMENT`, message "FabricDomain server <name> is a Cluster worker". |
+| FabricDomain | The parent VirtualNetwork is READY and primary-role (a secondary-role one: `INVALID_ARGUMENT`, [VirtualNetwork](#virtualnetwork)), and BMaaS is enabled (the FabricDomain's servers are bare-metal hosts). The setting `eastWestCapabilities.supportsEastWestEthernet` is true, else `INVALID_ARGUMENT`. Every `spec.servers` entry is the host name of a BareMetalInstance of the same tenant that is not being deleted, else `INVALID_ARGUMENT`, message "FabricDomain server <name> is not a bare-metal host of this tenant". If the BMI has `osac.openshift.io/cluster-api-id`, reject it with `INVALID_ARGUMENT`, message "FabricDomain server <name> is a Cluster worker". |
 | ExternalIP | The pool is READY and `available` > 0. |
 | ExternalIPAttachment | The ExternalIP is ALLOCATED and is not a tenant default (label `osac.openshift.io/default`). It is not automatic, except for the system's own create of `auto-eipa-<ExternalIP API ID>`; this check runs before the consumer check. It has no consumer (else `FAILED_PRECONDITION`). The target endpoint is ready, per its workload service design; for a ComputeInstance that is its primary interface, and its secondary interfaces play no part. A worker BMI marked with `osac.openshift.io/cluster-api-id` is not a valid public target (`INVALID_ARGUMENT`); Cluster external access uses target `cluster`. |
 | NATGateway | The VirtualNetwork is primary-role (else `INVALID_ARGUMENT`, [VirtualNetwork](#virtualnetwork)), is READY, and has no NATGateway (else `ALREADY_EXISTS`); on a tenant's default VirtualNetwork only the fulfillment service creates it. The ExternalIP is ALLOCATED, not automatic, not a tenant default unless the create is the tenant's default NATGateway, and has no consumer. |
@@ -782,7 +754,6 @@ The fulfillment service rejects a delete with `FAILED_PRECONDITION` while a depe
 
 | Deleted resource | Rejected while |
 |---|---|
-| NetworkClass | Any VirtualNetwork or ExternalIPPool exists. |
 | ExternalIPPool | Any ExternalIP of the pool exists. |
 | VirtualNetwork | Any of its Subnets, SecurityGroups, NATGateways, or FabricDomains exists. |
 | Subnet, SecurityGroup | Any workload whose stored network attachment references it exists (any network attachment of the field, primary or secondary). |
@@ -831,9 +802,9 @@ Delete: only the fulfillment service deletes automatic resources: first the Exte
 
 #### Provider networking control
 
-`global.networking.provisioningEnabled` (Helm, default `true`, also in the Enclave Wizard) is set at installation and never changes. It does not change the enabled services. The fulfillment service stores the value at its first start. When a later rollout sets a different value, the fulfillment service refuses to start, with the message "global.networking.provisioningEnabled cannot change after installation; reinstall to change it", so the rollout fails. Changing the value is not supported; it needs a reinstall ([Upgrade and Downgrade Strategy](#upgrade-and-downgrade-strategy)). The OSAC operator and the workload controllers read the value from the deployment's Helm values.
+`global.networking.provisioningEnabled` (Helm, default `true`, also in the Enclave Wizard) is set at installation and never changes. It does not change the enabled services. Changing the value is not supported; it needs a reinstall ([Upgrade and Downgrade Strategy](#upgrade-and-downgrade-strategy)). OSAC does not store it and does not refuse a rollout with another value. The fulfillment service, the OSAC operator, and the workload controllers read the value from the deployment's Helm values.
 
-**Who checks fixed settings.** Installer steps check the settings the installer writes (NetworkClass values, `addressPlan`, CaaS DNS settings) and fail the rollout. The fulfillment service refuses to start on a change to a value it reads (`provisioningEnabled`, the enabled services, `excludedIpv4Cidrs` overlaps, the OSAC release). The API rejects spec or shape problems with `INVALID_ARGUMENT` and state problems with `FAILED_PRECONDITION`.
+**Who checks fixed settings.** The chart checks the values against each other (managers, tenant defaults, `addressPlan`, ICMP, `excludedIpv4Cidrs`, CaaS DNS settings) and fails the rollout. The OSAC operator refuses to start on a manager name that differs from the one existing resources record. The fulfillment service refuses to start on newly enabled BMaaS or CaaS while a VirtualNetwork exists, on an `excludedIpv4Cidrs` range that overlaps an existing VirtualNetwork or ExternalIPPool, and on another minor OSAC release while networking or workload records exist. Other changes are not detected ([Networking settings](#networking-settings)). The API rejects spec or shape problems with `INVALID_ARGUMENT` and state problems with `FAILED_PRECONDITION`.
 
 With provider networking enabled, OSAC runs the manager tasks as this design and the [contract](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md) define.
 
@@ -841,10 +812,10 @@ With provider networking disabled, OSAC keeps the same authorization, isolation,
 - OSAC runs no networking job: no manager task, real or no-op, for any networking resource, and no guest-ingress allocation/configuration or DNS job. With provider networking enabled, fulfillment owns the CaaS guest-ingress allocation.
 - VirtualNetwork, Subnet, SecurityGroup, ExternalIPPool, and FabricDomain become READY once their gates pass: `Ready=True`, reason `ProvisioningDisabled`, with a message naming the skipped operation. This claims no connectivity, policy, or routing. A SecurityGroup Update stores the rules and reports the same way.
 - An ExternalIP create fails with `FAILED_PRECONDITION`, message `provider networking is disabled`, and nothing is stored, so no ExternalIPAttachment or NATGateway can be created either: their gates need an ALLOCATED ExternalIP.
-- Secondary interfaces are not offered: a VirtualNetwork create with interface role `secondary` fails with `INVALID_ARGUMENT` ([VirtualNetwork](#virtualnetwork)), so no secondary-role Subnet exists for a ComputeInstance network attachment, and the Capabilities response reports `secondary_interfaces` false. A non-empty `secondaryK8sManager` with provider networking disabled fails the rollout ([NetworkClass](#networkclass)). A VM has the one interface of its fallback.
+- Secondary interfaces are not offered: a VirtualNetwork create with interface role `secondary` fails with `INVALID_ARGUMENT` ([VirtualNetwork](#virtualnetwork)), so no secondary-role Subnet exists for a ComputeInstance network attachment, and the Capabilities response reports `secondary_interfaces` false. A non-empty `secondaryK8sManager` with provider networking disabled fails the rollout ([Networking settings](#networking-settings)). A VM has the one interface of its fallback.
 - Workloads still run, with the fallback their workload service design defines for provider networking disabled; workload controllers choose it from the deployment setting. A workload condition for skipped network work is `True`, reason `ProvisioningDisabled`, never `Unknown`. Such a workload is never a ready endpoint: an ExternalIPAttachment create for it fails with `FAILED_PRECONDITION`. Workload services create no NetworkAttachment.
 - Deletes follow the guards and the automatic cleanup order and remove the finalizer without a task. No job ever ran, so no provider state is left.
-- The deployment still needs `fabricManager` set; OSAC reads no registration, and the NetworkClass is READY. No VM-hosting cluster prerequisite of the Kubernetes Manager is needed, and no provider image, settings, or secrets, because no networking job runs.
+- The deployment still needs `fabricManager` set; OSAC reads no registration. No VM-hosting cluster prerequisite of the Kubernetes Manager is needed, and no provider image, settings, or secrets, because no networking job runs.
 
 #### Workload service design checklist
 
@@ -866,7 +837,7 @@ OSAC networking supports connected deployments only, not air-gapped or disconnec
 
 OSAC networking supports exactly one control-object hub per deployment: the management cluster where the OSAC operator, OSAC CRs, and AAP run. A deployment may register one or more VM-hosting clusters, including the management cluster. The Cloud Provider Admin assigns one registered, prepared VM-hosting cluster to each tenant at creation; all of that tenant's VMs, and the tenant networking realized for them, run on that cluster: every interface of a VM, primary and secondary, is on that one cluster. A Subnet can still host those VMs together with bare-metal servers on the fabric.
 
-The control-object hub is `NetworkClass.spec.hub` when that optional field is set, and otherwise the only active `Hub`. The field is immutable after create, and the installer sets it to the hub it registers for the main cluster, so a deployment that never registers a second hub is unaffected. Every networking resource's `hub` is that hub, never the tenant's VM-hosting cluster. Without `spec.hub`, registering a second `Hub` makes the resolver fail with `ErrMultipleNetworkingHubs` (`fulfillment-service/internal/controllers/networking_hub_resolver.go`), so the NetworkClass is unresolvable and every networking create waits. Unsupported: a second control-object hub, one tenant's networking across VM-hosting clusters, moving or duplicating a tenant's networking between clusters, and changing a tenant's assigned cluster after creation. A CaaS guest cluster is never a VM-hosting cluster. Cluster registration and the tenant assignment come from the placement foundation (OSAC-977); preparing a cluster for tenant networking and reporting its readiness (`TenantNetworkingReady`) are the remote-cluster contract's ([OSAC-7305 design](/enhancements/OSAC-7305-remote-vm-cluster-networking/design.md)). When the deployment selects a secondary Kubernetes Manager, that manager's per-cluster prerequisites ([its design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md)) are part of preparing each VM-hosting cluster and of that readiness.
+The control-object hub is the one registered `Hub`, which the installer registers for the main cluster. Every networking resource's `hub` is that hub, never the tenant's VM-hosting cluster. OSAC has no setting that selects a hub for networking, so registering a second `Hub` is not supported. Unsupported: a second control-object hub, one tenant's networking across VM-hosting clusters, moving or duplicating a tenant's networking between clusters, and changing a tenant's assigned cluster after creation. A CaaS guest cluster is never a VM-hosting cluster. Cluster registration and the tenant assignment come from the placement foundation (OSAC-977); preparing a cluster for tenant networking and reporting its readiness (`TenantNetworkingReady`) are the remote-cluster contract's ([OSAC-7305 design](/enhancements/OSAC-7305-remote-vm-cluster-networking/design.md)). When the deployment selects a secondary Kubernetes Manager, that manager's per-cluster prerequisites ([its design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md)) are part of preparing each VM-hosting cluster and of that readiness.
 
 #### Requirement traceability
 
@@ -877,14 +848,14 @@ The control-object hub is `NetworkClass.spec.hub` when that optional field is se
 | FR-3 Same resources for every service | [Resource hierarchy](#resource-hierarchy), [ExternalIPPool](#externalippool) |
 | FR-4 ExternalIP is external | [ExternalIP](#externalip) |
 | FR-5 Inbound and outbound separation | [ExternalIPAttachment](#externalipattachment), [NATGateway](#natgateway) |
-| FR-6 Modular backends | [NetworkClass](#networkclass), [the contract](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md) |
+| FR-6 Modular backends | [Networking settings](#networking-settings), [the contract](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md) |
 | FR-7 One primary network attachment | [Network attachment field](#network-attachment-field-presence-and-defaulting), [NetworkAttachment](#networkattachment) |
 | FR-8 Create/read/delete | [API operation constraint](#api-operation-constraint), [RBAC / Tenancy](#rbac--tenancy) |
 | FR-9 Lifecycle enforcement | [Creation readiness gates](#creation-readiness-gates), [Deletion dependency guards](#deletion-dependency-guards), [Concurrent requests](#concurrent-requests), [Failure Handling](#failure-handling-and-recovery) |
 | FR-10 Provider networking control | [Provider networking control](#provider-networking-control) |
 | FR-11 UI and documentation | [UX Alignment](#ux-alignment), [Graduation Criteria](#graduation-criteria) |
 | FR-12 Secondary interfaces for VMs | [VirtualNetwork](#virtualnetwork), [Subnet](#subnet), [Subnet address layout](#subnet-address-layout), [Network attachment field](#network-attachment-field-presence-and-defaulting), [NetworkAttachment](#networkattachment), [SecurityGroup](#securitygroup) |
-| FR-13 Provider choice of secondary interfaces | [NetworkClass](#networkclass), [VirtualNetwork](#virtualnetwork), [Provider networking control](#provider-networking-control) |
+| FR-13 Provider choice of secondary interfaces | [Networking settings](#networking-settings), [VirtualNetwork](#virtualnetwork), [Provider networking control](#provider-networking-control) |
 | Default Networking automatic external access | [Automatic external access](#automatic-external-access) |
 
 ### Security Considerations
@@ -904,14 +875,15 @@ Retries follow [contract §4.6](/enhancements/OSAC-1433-network-manager-integrat
 |---|---|---|
 | Gate, guard, or validation fails | Nothing stored; gRPC error with the field or blocking IDs. | Fix the request or dependency. |
 | Retryable failure, including a job timeout (contract §4.6) | PENDING with the fixed message for its reason; the diagnostic and retry time remain in administrator-visible hub status and events. | Automatic, or the owner deletes the resource. |
-| Final failure or rejected result | FAILED with the fixed message for its reason; the diagnostic remains administrator-visible; no more retries. | The owner (tenant; Cloud Infrastructure Admin for NetworkClass and ExternalIPPool) deletes the resource; a SecurityGroup can also be fixed by an Update ([SecurityGroup](#securitygroup)). |
+| Final failure or rejected result | FAILED with the fixed message for its reason; the diagnostic remains administrator-visible; no more retries. | The owner (tenant; Cloud Infrastructure Admin for ExternalIPPool) deletes the resource; a SecurityGroup can also be fixed by an Update ([SecurityGroup](#securitygroup)). |
 | Delete task fails | DELETING with the fixed cleanup message; the finalizer stays and the administrator-visible job entry retains the error and retry time. | The provider repairs the backend. |
 | Delete during a running job | DELETING; the job is cancelled ([contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)). | Automatic. |
-| NetworkClass resolution fails, also when only the secondary Kubernetes Manager cannot work | NetworkClass FAILED; VirtualNetwork and pool creates fail their gate. | Fix the registration; resolution reruns. For a network-type mismatch, recreate the Fabric registration with the type, or change the selected managers by [replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass). |
+| Manager resolution fails, also when only the secondary Kubernetes Manager cannot work | New networking resources stay PENDING; their CR message is "waiting for network managers: <reason>". No job runs. | Fix the registration; resolution reruns and the resources continue. For a network-type mismatch, recreate the Fabric registration with the type, or select other managers ([Changing the networking setup](/enhancements/OSAC-1433-default-networking/design.md#changing-the-networking-setup)). |
+| A rollout selects other managers than existing resources record | The OSAC operator refuses to start and names the setting and the resource; the rollout fails. | Restore the earlier value, or follow [Changing the networking setup](/enhancements/OSAC-1433-default-networking/design.md#changing-the-networking-setup). |
 | Pool exhausted | ExternalIP and automatic-access creates fail. | Add a pool or delete ExternalIPs. |
 | A VM's NetworkAttachment fails finally before the VM exists (any Kubernetes apply) | The ComputeInstance fails with its `NetworkReady` reason; no VM is created ([VMaaS design](/enhancements/OSAC-1435-vmaas-networking/design.md#failure-handling-and-recovery)). | The tenant deletes the ComputeInstance and creates it again on working networks. |
 | A secondary interface on a DHCP Subnet gets no address from the Kubernetes Manager, or its Fabric apply fails | The VM is not Ready and gets no automatic external access; that interface's address in status stays empty, or a final Fabric apply failure fails the ComputeInstance ([VMaaS design](/enhancements/OSAC-1435-vmaas-networking/design.md#network-status-and-address-discovery)). | The provider repairs the manager; after a final failure, the tenant recreates the ComputeInstance. |
-| Secondary-role VirtualNetwork create in a deployment that does not offer it | `INVALID_ARGUMENT`, nothing stored. | The Cloud Infrastructure Admin selects a secondary Kubernetes Manager by [replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass). |
+| Secondary-role VirtualNetwork create in a deployment that does not offer it | `INVALID_ARGUMENT`, nothing stored. | The Cloud Infrastructure Admin sets `global.networking.secondaryK8sManager` and rolls out ([Networking settings](#networking-settings)). |
 | Hub CR deleted or lost outside OSAC | A delete, edit, or finalizer removal is rejected by admission; a loss is not supported ([Non-Goals](#non-goals)). | None by OSAC. |
 
 Hub CR labels, feedback finalizers, and delete completion: [Hub CRs](#hub-crs). Restarts and lost signals: [Edge cases that need handling](#edge-cases-that-need-handling).
@@ -921,7 +893,7 @@ Hub CR labels, feedback finalizers, and delete completion: [Hub CRs](#hub-crs). 
 No RBAC changes.
 - Tenant resources store the tenant in `metadata.tenant`; the fulfillment service authorization (OPA) limits List, Get, Create, Delete, and SecurityGroup Update to it. A reference to another tenant's resource fails like a missing one. CaaS worker BareMetalInstances use their Cluster's tenant and project; worker ownership and authorized network references are checked as described in [CaaS worker network authorization](/enhancements/OSAC-1436-caas-networking/design.md#caas-worker-network-authorization).
 - Hub CRs carry the annotation `osac.openshift.io/tenant: <tenant>`. A resource OSAC creates for another (for example an automatic ExternalIP) also carries `osac.openshift.io/owner-reference: <owner API ID>`.
-- The Cloud Infrastructure Admin manages NetworkClass and ExternalIPPool through the private API. Tenants see only the public ExternalIPPool fields, and never the NetworkClass or a NetworkAttachment. A VirtualNetwork's interface role is a tenant-visible field; which Kubernetes Manager builds a role is not, and tenants learn whether secondary interfaces are offered from the Capabilities response.
+- The Cloud Infrastructure Admin manages ExternalIPPool through the private API and the networking settings through Helm. Tenants see only the public ExternalIPPool fields, and never a NetworkAttachment or the private part of Capabilities. A VirtualNetwork's interface role is a tenant-visible field; which Kubernetes Manager builds a role is not, and tenants learn what the deployment supports from the public Capabilities response, which names no manager and no CIDR.
 - Registration ConfigMaps and job permissions follow [contract §4.12](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#412-security-rbac-and-tenancy).
 
 ### Observability and Monitoring
@@ -941,7 +913,7 @@ No new metrics or alerts. The fulfillment service logs `AutoProvisionedExternalI
 | A tenant expects a secondary interface to give a default route, outbound NAT, or an ExternalIP. | The API rejects a NATGateway on a secondary-role VirtualNetwork with a message that names the role, an ExternalIPAttachment always targets the primary interface, and the CLI and UI show each VirtualNetwork's interface role. |
 | A guest runs no DHCP on a secondary interface. | OSAC writes no network configuration into guests; the image or the tenant turns on DHCP ([VMaaS design](/enhancements/OSAC-1435-vmaas-networking/design.md#guest-network-configuration)). The status shows the address KubeVirt reports for the interface, the one the Kubernetes Manager assigned, and stays empty until KubeVirt reports one; OSAC cannot confirm that the guest uses it. User documentation states this. |
 | Two VMs on a static Subnet use one address, or a VM has none. | The tenant sets these addresses inside the guest and plans them; OSAC shows none and detects no duplicate. User documentation states this. A DHCP Subnet avoids it. |
-| The selected secondary Kubernetes Manager cannot work with the fabric or the Fabric Manager. | Resolution fails the NetworkClass before any VirtualNetwork exists ([NetworkClass](#networkclass)); a READY NetworkClass with `secondary_k8s_manager` always offers secondary interfaces. |
+| The selected secondary Kubernetes Manager cannot work with the fabric or the Fabric Manager. | Resolution covers every selected manager, so no networking job runs until the secondary one can work too, and the message names the reason ([Networking settings](#networking-settings)). |
 | The secondary-role backend is not verified in a lab yet. | Its design lists the lab gates that precede its release ([manager design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md)); primary-role VirtualNetworks do not depend on it, and a deployment without `secondary_k8s_manager` is unaffected. |
 | A persistent provider failure blocks the delete of a workload with automatic external access. | Finalizers and delete retries with no limit keep ownership and the pool slot until the provider is repaired ([Automatic external access](#automatic-external-access)). |
 
@@ -964,9 +936,9 @@ How the fulfillment service keeps the [Concurrent requests](#concurrent-requests
 
 | Case | Why it matters | Proposed handling |
 |---|---|---|
-| A create races the delete of a record it depends on. | Both could succeed and leave an orphan. | Lock before checking. A delete locks its record, then checks its guards. A create locks every record its gates and defaulting read (parent, pool, ExternalIP, target workload, Subnet, SecurityGroups, NATGateway, Tenant, NetworkClass), then checks them. |
+| A create races the delete of a record it depends on. | Both could succeed and leave an orphan. | Lock before checking. A delete locks its record, then checks its guards. A create locks every record its gates and defaulting read (parent, pool, ExternalIP, target workload, Subnet, SecurityGroups, NATGateway, Tenant), then checks them. |
 | Two sibling creates race (Subnet CIDR overlap, a second NATGateway). | Each check reads the other's absence. | Run the sibling check under the parent VirtualNetwork's row lock. |
-| An ExternalIPPool create races a VirtualNetwork or Cluster create. | The pool could overlap a new VirtualNetwork CIDR or Cluster pod or service CIDR. | Run the overlap check under the NetworkClass lock: exclusive for a pool create, shared for a VirtualNetwork or Cluster create. |
+| An ExternalIPPool create races a VirtualNetwork or Cluster create. | The pool could overlap a new VirtualNetwork CIDR or Cluster pod or service CIDR. | Run the overlap check under one deployment-wide lock: exclusive for a pool create, shared for a VirtualNetwork or Cluster create. |
 | Two SecurityGroup Updates, or an Update and the delete, race. | Rules could apply out of order or after the delete. | An Update locks its record, then checks it. |
 | Two transactions take locks in opposite order. | Deadlock. | One lock order: parents before children; for CaaS guest-ingress allocation, the Subnet before the owning Cluster; the target workload, then the ExternalIP, then the ExternalIPAttachment; records of one kind by API ID. A deadlock the database still detects fails the request with `ABORTED`. |
 | An ExternalIPAttachment's READY status write races its own or its target's delete. | A deleted workload could show external access. | The fulfillment service rejects that status change while either is being deleted. |
@@ -997,24 +969,19 @@ How the fulfillment service keeps the [Concurrent requests](#concurrent-requests
 | An ExternalIP or workload event is lost before the automatic ExternalIPAttachment is created. | The workload never gets its external access. | The 30-second recheck of [Automatic external access](#automatic-external-access) (Create, step 3) creates it without the event. |
 | A workload CR delete arrives in the hub before its automatic CRs are gone (out of order). | The automatic CRs lose their owner. | The cleanup finalizer of [Automatic external access](#automatic-external-access) (Delete) holds the CR until they are gone. |
 
-### Installation settings
-
-| Case | Why it matters | Proposed handling |
-|---|---|---|
-| A rollout that changes `provisioningEnabled` starts the OSAC operator or BMF with the new value before the fulfillment service refuses to start. | The component could run or skip jobs against the stored value. | At start, the OSAC operator and BMF read the value the fulfillment service stored and refuse to start when their own value differs. |
-
 ## Alternatives (Not Implemented)
 
 | Alternative | Why rejected |
 |---|---|
 | A networking model per workload service. | Duplicates tenant concepts, validation, and provider integration. |
-| Tenant-selected NetworkClass, or several NetworkClasses. | Exposes provider choices to tenants; complicates manager recording and replacement. |
+| An API resource (NetworkClass) that holds the managers, tenant defaults, and address plan, created by the installer. | A deployment has one set of settings, fixed at installation, so the resource only copied Helm values. It added a second source of truth, a readiness gate for every networking resource, and an installer step. Clients read what they need from Capabilities. A future multi-site design can add an API resource when there is more than one set. |
+| Tenant-selected network settings, or several sets of them. | Exposes provider choices to tenants; complicates manager recording and replacement. |
 | One enforcement point per interface (the Fabric Manager for every interface, or the Kubernetes Manager alone for VMs). | Traffic between VMs on the hub may never cross the fabric, and other VM-to-VM traffic crosses the physical switches; traffic must pass every enforcement point it crosses. |
 | Complete rules in each `apply_network_attachment`, with no SecurityGroup tasks. | A rule update would re-apply every attachment that uses the group and show on every workload; one policy object per group and manager, bound by the attachment, updates once. |
 | Workload-specific VirtualNetwork or Subnet kinds. | Couple tenant intent to placement and block mixed workloads on one Subnet. |
 | Lazy Subnet provisioning at workload placement. | Makes Subnet readiness and manager choice unclear. |
 | A `primary` flag on each network attachment, with VirtualNetworks that have no role. | A network built for a VM's primary interface cannot also be attached as a secondary one on the cluster side, so the choice must be made when the network is created, not when a VM attaches. |
-| Admin-defined network profiles on the NetworkClass (like storage classes), with a manager per profile. | More machinery than one backend per interface role needs; the interface role can gain a profile next to it later. |
+| Admin-defined network profiles (like storage classes), with a manager per profile. | More machinery than one backend per interface role needs; the interface role can gain a profile next to it later. |
 | A new network type (for example `vlan`) for secondary interfaces. | The wire handoff to the fabric is still EVPN; a second type would make every Fabric Manager manage VLANs. |
 | An OVN-Kubernetes overlay network of role Secondary (Layer2) for secondary interfaces. | It stays inside the cluster: OVN-Kubernetes' own EVPN covers only primary networks, not networks of its Secondary role, so nothing on the fabric reaches the VMs over it ([OpenPERouter design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#alternatives-not-implemented)). |
 | An OSAC-managed management network attached to every VM automatically. | A management network is a purpose, not a platform concept; a provider builds it from a secondary-role VirtualNetwork. |
@@ -1032,8 +999,9 @@ Ginkgo, in fulfillment-service and osac-operator:
 - Layout of a static Subnet, for every plan shape: `overlay_ipv4_cidrs` the whole Subnet, the other two empty; a DHCP Subnet of either interface role keeps the plan's layout.
 - Static Subnets: an unset `ipv4_address_assignment` is stored as `DHCP`; a change is rejected; `STATIC` on a primary-role VirtualNetwork is rejected; `status.vmServices` is `{dhcp: none, defaultRoute: false}` on a static Subnet, `{dhcp: kubernetes, defaultRoute: false}` on a DHCP Subnet of a secondary-role VirtualNetwork, and `{dhcp: kubernetes, defaultRoute: true}` on a Subnet of a primary-role one.
 - Prefix limit for each plan shape (/24, /26, /27, /28) on Subnet and VirtualNetwork creates; the message names the limit.
-- Second NetworkClass rejected; re-resolution of a PENDING or FAILED NetworkClass on each [contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities) trigger; installer NetworkClass step fails on a changed `fabric_manager`, `k8s_manager`, `secondary_k8s_manager`, `defaults`, `east_west_capabilities`, or `address_plan` and names the field; `secondaryK8sManager` without `k8sManager`, or with VMaaS disabled, fails the rollout and names the value; a value other than `openperouter_evpn` or empty is rejected by the schema; with `provisioningEnabled: false` a non-empty value fails the rollout with "secondaryK8sManager needs provider networking enabled".
-- VirtualNetwork interface role: an unset role is stored as `primary`; a role change is rejected; a create with `secondary` succeeds only when secondary-role VirtualNetworks are available, and fails with `INVALID_ARGUMENT` and the exact message without `secondary_k8s_manager` and with provider networking disabled, whatever the NetworkClass state; with `secondary_k8s_manager` set, provider networking enabled, and the NetworkClass not READY it fails with `FAILED_PRECONDITION`; the tenant default VirtualNetwork is primary-role. The Capabilities response reports `secondary_interfaces` true exactly in the available case with the NetworkClass READY.
+- Manager resolution runs again on each [contract §4.2](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#42-registration-and-capabilities) trigger until it succeeds; a networking resource created before that stays PENDING with the "waiting for network managers" message and continues without a restart. The operator refuses to start when a VirtualNetwork or ExternalIPPool records another manager than the settings select, and names the setting and the resource; it starts when `secondaryK8sManager` is added while only primary-role VirtualNetworks exist. `secondaryK8sManager` without `k8sManager`, or with VMaaS disabled, fails the rollout and names the value; a value other than `openperouter_evpn` or empty is rejected by the schema; with `provisioningEnabled: false` a non-empty value fails the rollout with "secondaryK8sManager needs provider networking enabled".
+- VirtualNetwork interface role: an unset role is stored as `primary`; a role change is rejected; a create with `secondary` succeeds only when secondary-role VirtualNetworks are available, and fails with `INVALID_ARGUMENT` and the exact message without `secondaryK8sManager` and with provider networking disabled; the tenant default VirtualNetwork is primary-role. The Capabilities response reports `secondary_interfaces` true exactly in the available case.
+- Capabilities: the public response has the three networking booleans and no manager name, CIDR, or address plan; the private response has the settings the service was started with.
 - On a secondary-role VirtualNetwork: Subnet and SecurityGroup creates, a SecurityGroup rule update, and deletes work as on a primary-role one, with several Subnets; a NATGateway create, a FabricDomain create, and a BareMetalInstance or Cluster network attachment on one of its Subnets each fail with `INVALID_ARGUMENT` and the exact message.
 - Every gate and guard with its gRPC code. A second Delete of a DELETING ComputeInstance or Subnet returns OK and keeps the first deletion time.
 - Specific gates and guards: Tenant delete with workloads or non-default networking resources; a Subnet in the default VirtualNetwork before the default Subnet is READY; second NATGateway; second ExternalIP consumer; tenant use of an automatic ExternalIP (automatic check first) or automatic SecurityGroup; reserved `auto-eip-`, `auto-eipa-`, and `auto-sg-` prefixes; ordinary BMI dependency guard reporting the blocking resource ID; guard counting a dependent in a project the caller cannot see; tenant NATGateway on the default VirtualNetwork and tenant use of `default-nat`; FabricDomain create with BMaaS disabled. Verify valid marked CaaS worker Delete is accepted.
@@ -1059,14 +1027,14 @@ kind cluster with the fulfillment service, the OSAC operator, and the reference 
 - A ComputeInstance with the default primary interface and one secondary interface: two NetworkAttachments with the names and `spec.interface` of [NetworkAttachment](#networkattachment); the primary interface's Kubernetes apply runs first; the secondary interface's Kubernetes apply gets `vm_namespace` before the VM exists; `status.vmAttachment.network` is recorded, and a result without it, or naming a network that does not exist, is rejected; on a DHCP Subnet the secondary interface's Fabric apply runs only after VMaaS has discovered its address, with that address in its input; on a static Subnet no Fabric apply runs and the NetworkAttachment is Ready before the VM exists; the primary NetworkAttachment has no interface name; a delete removes both NetworkAttachments after the VM, Fabric then Kubernetes for each, and the record only then.
 - A SecurityGroup bound to a secondary interface: a rule update re-runs `create_security_group` on that VirtualNetwork's recorded managers and no NetworkAttachment job; the group's delete is rejected while the VM exists.
 - SecurityGroup [rule updates](#securitygroup): `create_security_group` re-runs on each manager with the new rules as the next attempt and no NetworkAttachment job; the record shows `Updating` from the Update's own transaction, then `Succeeded` after every manager's run with the new rules; a final failure makes the group FAILED, and a later Update of it is PENDING until it succeeds.
-- ICMP rules: the gate of [SecurityGroup](#securitygroup) against the NetworkClass `status.security_group_icmp` set to true, false, and unset, with provisioning enabled and disabled; protocol `all` is never gated ([contract TC-CAP-03](/enhancements/OSAC-1433-network-manager-integration-contract-networking/testplan.md#tc-cap-03-reject-icmp-rules-at-the-securitygroup-api)).
+- ICMP rules: the gate of [SecurityGroup](#securitygroup) against the setting `securityGroupICMP` true and false, with provider networking enabled and disabled; protocol `all` is never rejected ([contract TC-CAP-03](/enhancements/OSAC-1433-network-manager-integration-contract-networking/testplan.md#tc-cap-03-reject-icmp-rules-at-the-securitygroup-api)).
 - Plan change: a rollout whose plan in force differs from the stored plan fails and names `spec.address_plan`, with or without VirtualNetworks; a private Update of `spec.address_plan` fails with `INVALID_ARGUMENT`.
 - [Hub CRs](#hub-crs): the CR carries its API ID label and `hub` is set after the create; a normal delete of every kind removes the record once the CR is gone.
 - Automatic access: one-transaction create; ExternalIPAttachment after allocation and endpoint readiness; delete order.
 - Provider networking disabled: no networking job, ClusterOrder guest-ingress allocation/configuration, or DNS job; resources READY with reason `ProvisioningDisabled` (also FabricDomain); an ExternalIP create is rejected with `FAILED_PRECONDITION`; a SecurityGroup Update stores the rules and starts no job; ExternalIPAttachment creates for a workload rejected; deletes remove the finalizer without a task; a VirtualNetwork create with interface role `secondary` is rejected with `INVALID_ARGUMENT`, and the Capabilities response reports `secondary_interfaces` false.
 - Fixed setting: a rollout that changes `provisioningEnabled` after installation fails, because the fulfillment service refuses to start and names the setting; the stored value stays.
 - Service enablement: a rollout that enables BMaaS or CaaS while a VirtualNetwork exists fails, because the fulfillment service refuses to start with the message of [Service changes](#subnet-address-plan); with no VirtualNetwork it succeeds.
-- Excluded ranges: a rollout that adds an `excludedIpv4Cidrs` range overlapping the NetworkClass default `virtual_network_ipv4_cidr` fails, because the fulfillment service refuses to start.
+- Excluded ranges: an `excludedIpv4Cidrs` range that overlaps the default VirtualNetwork CIDR fails the Helm render; one that overlaps an existing VirtualNetwork or ExternalIPPool fails the rollout, because the fulfillment service refuses to start.
 - Release: a rollout to another minor release while a networking record exists fails, because the fulfillment service refuses to start; a patch release succeeds.
 - Admission: from a non-OSAC identity, a delete of a Subnet CR, a finalizer removal from a NetworkAttachment, and a delete of a ComputeInstance CR are rejected; an annotation change on a ClusterOrder is allowed.
 - `status.jobs`: one entry per task and manager; finalizer before the first entry; a delete cancels a running create and records it `Cancelled`.
@@ -1079,8 +1047,8 @@ kind cluster with the fulfillment service, the OSAC operator, and the reference 
 - Two Subnets of one VirtualNetwork route to each other; two VirtualNetworks with the same CIDR stay isolated.
 - DHCP gives each primary or physical interface a unique address, prefix, and gateway, even when SecurityGroups deny application traffic.
 - An ExternalIPAttachment makes a workload reachable on its ExternalIP; a NATGateway makes outbound traffic use its ExternalIP.
-- Static Subnets, in a lab whose NetworkClass selects `openperouter_evpn`: a VM with a secondary interface on a static Subnet is Ready with no address for it in status; with an address and a route set inside the guest it reaches a VM on the Subnet and a host behind the route through that interface, while its default route stays on the primary interface.
-- Secondary interfaces, in a lab whose NetworkClass selects `openperouter_evpn` (the contract's `vm_secondary` profile covers the manager behavior, [contract §4.11](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#411-conformance-tests)): a VM created with only a network attachment for a secondary interface gets the tenant default primary interface and one secondary interface; the secondary interface gets an address of its Subnet's overlay range, shown in the VM's status, and no default route (the test's user data turns on DHCP on it); two VMs reach each other over their secondary interfaces only when the SecurityGroups of that VirtualNetwork allow it, whatever the primary interfaces' SecurityGroups allow; an ExternalIPAttachment and a NATGateway still work through the primary interface; two secondary-role VirtualNetworks with the same CIDR stay isolated; both interfaces keep their addresses and connectivity across a live migration.
+- Static Subnets, in a lab whose networking settings select `openperouter_evpn`: a VM with a secondary interface on a static Subnet is Ready with no address for it in status; with an address and a route set inside the guest it reaches a VM on the Subnet and a host behind the route through that interface, while its default route stays on the primary interface.
+- Secondary interfaces, in a lab whose networking settings select `openperouter_evpn` (the contract's `vm_secondary` profile covers the manager behavior, [contract §4.11](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#411-conformance-tests)): a VM created with only a network attachment for a secondary interface gets the tenant default primary interface and one secondary interface; the secondary interface gets an address of its Subnet's overlay range, shown in the VM's status, and no default route (the test's user data turns on DHCP on it); two VMs reach each other over their secondary interfaces only when the SecurityGroups of that VirtualNetwork allow it, whatever the primary interfaces' SecurityGroups allow; an ExternalIPAttachment and a NATGateway still work through the primary interface; two secondary-role VirtualNetworks with the same CIDR stay isolated; both interfaces keep their addresses and connectivity across a live migration.
 
 ### Edge-case tests (later)
 
@@ -1089,13 +1057,12 @@ Once the [edge-case handling](#edge-cases-that-need-handling) is accepted:
 - Hub CR adoption after a fulfillment controller restart between the CR create and the `hub` write; delete completion after the feedback controller restarts between its finalizer removal and its signal.
 - SecurityGroup update races: the record shows `Succeeded` only once the CR holds the new rules.
 - Automatic access: the 30-second recheck runs only while the ExternalIPAttachment is missing and stops when the automatic ExternalIP or the workload is FAILED; hub finalizers hold the workload CR until the automatic CRs are gone.
-- Installation settings: an OSAC operator or BMF started with a changed `provisioningEnabled` refuses to start.
 
 ## Graduation Criteria
 
 Ready for OSAC 0.2 when:
 - The fulfillment API enforces the validation, gates, guards, immutability, and tenancy defined here.
-- NetworkClass resolution rejects unknown managers, manager-type, network-type, and interface-role mismatches, and unsupported capabilities before any job.
+- Manager resolution rejects unknown managers, manager-type, network-type, and interface-role mismatches, and unsupported capabilities before any job.
 - A deployment without a secondary Kubernetes Manager rejects secondary-role VirtualNetworks and reports the capability false; one with it passes the secondary-interface tests.
 - Unit, integration, and E2E tests pass.
 - Readiness with provider networking disabled never implies connectivity.
@@ -1104,20 +1071,20 @@ Ready for OSAC 0.2 when:
 
 ## Upgrade and Downgrade Strategy
 
-Upgrade and downgrade between minor releases are not supported in place: the provider deletes all workloads and networking resources, or the whole installation, and reinstalls the target release. The fulfillment service stores its OSAC release at its first start. When a later start runs a release whose major or minor version (x.y) differs while any VirtualNetwork, ExternalIPPool, or workload record exists (the NetworkClass alone does not count), it refuses to start with the message "in-place upgrade or downgrade between minor releases is not supported; delete all workloads and networking resources or reinstall", so the rollout fails. A patch release (x.y.z) of the same minor release starts normally and stores its release.
+Upgrade and downgrade between minor releases are not supported in place: the provider deletes all workloads and networking resources, or the whole installation, and reinstalls the target release. The fulfillment service stores its OSAC release at its first start. When a later start runs a release whose major or minor version (x.y) differs while any VirtualNetwork, ExternalIPPool, or workload record exists, it refuses to start with the message "in-place upgrade or downgrade between minor releases is not supported; delete all workloads and networking resources or reinstall", so the rollout fails. A patch release (x.y.z) of the same minor release starts normally and stores its release.
 
 Removed and changed fields:
 - VirtualNetwork `spec.region` (3) is removed; OSAC networking has no regions.
-- VirtualNetwork `spec.network_class` (4) is removed; fulfillment accepts one NetworkClass.
-- NetworkClass gains `spec.address_plan`; the Subnet CR gains `spec.addressPlan`.
+- VirtualNetwork `spec.network_class` (4) is removed.
+- The NetworkClass API, its private service, database table, and hub CRD are removed. Its values stay where the Cloud Infrastructure Admin sets them, under `global.networking`, with the same Helm keys. An upgrade keeps the old CRD and its object on the hub; the installation guide says how to delete them.
+- The private `InstallationSettings` API is removed, with the stored `provisioningEnabled` value.
+- The Subnet CR gains `spec.addressPlan`.
 - VirtualNetwork gains `spec.interface_role` (5); a stored VirtualNetwork without it is primary-role, so existing VirtualNetworks keep their behavior. The hub CR gains `spec.interfaceRole`, default `primary`.
-- NetworkClass gains `secondary_k8s_manager` (13) and `status.network_managers.secondary_kubernetes`; a NetworkClass created before the field has it unset, which equals an empty `global.networking.secondaryK8sManager`. Setting it on an existing deployment replaces the NetworkClass.
 - ComputeInstance `network_attachments` takes up to 8 entries: the ComputeInstance CRD's `spec.networkAttachments` has `maxItems: 8` instead of the one-entry rule, and stays immutable. A stored ComputeInstance with one network attachment is unchanged: that one is its primary interface.
 - NetworkAttachment gains `spec.interface.name` on a VM's secondary interface, `status.vmAttachment.network`, and `status.vmServices`.
 - Subnet gains `spec.ipv4_address_assignment` (4); a stored Subnet without it is a DHCP Subnet. The hub CR gains `spec.ipv4AddressAssignment` and `status.vmServices`.
-- The Capabilities response gains `networking.secondary_interfaces`.
-- NetworkClass `constraints` (6), `capabilities` (7), `spec.disable_capabilities` (2), `spec.east_west_config` (4), `spec.vip_prefix_length` (3), `status.manager_state` (4), and `status.manager_message` (5) are removed. Resolution results move to `status.state`, `status.message`, and the new `status.network_managers` and `status.network_type`.
-- `NetworkDefaults`: the IPv6 fields (5, 6) and `enable_nat_gateway` (7) are removed; Default Networking always creates the NATGateway with provider networking enabled.
+- The Capabilities response gains `networking`.
+- The tenant defaults have no IPv6 values and no NATGateway switch; Default Networking always creates the NATGateway with provider networking enabled.
 - All IPv6 fields are removed (VirtualNetwork, Subnet, and SecurityRule `ipv6_cidr`); their `ipv4_cidr` fields are no longer `optional`.
 - ExternalIPPool `implementation_strategy` (4) is removed; managers are recorded in `status.networkManagers`.
 - The `DELETE_FAILED` state (5) is removed; a failing delete stays DELETING. VirtualNetwork gains `DELETING`.
@@ -1131,8 +1098,10 @@ The contract has no version field and changes only with an OSAC release. The ful
 
 ## Support Procedures
 
-- **Detect.** Check the resource and NetworkClass `state` and `message`, the CR `Ready` condition and `status.jobs`, and the AAP job by ID. A cancelled job after a delete request is expected.
-- **Secondary interfaces not offered.** `osac get capabilities` shows `Secondary interfaces: true|false` under `Networking`. When it is false, check provider networking, the NetworkClass `state` and `message`, and whether `secondary_k8s_manager` is set; selecting one on an existing deployment replaces the NetworkClass ([NetworkClass](#networkclass)).
+- **Detect.** Check the resource `state` and `message`, the CR `Ready` condition and `status.jobs`, and the AAP job by ID. A cancelled job after a delete request is expected.
+- **Every new networking resource stays PENDING.** Read the CR `Ready` message. "waiting for network managers: <reason>" names the manager registration to fix; the OSAC operator then continues without a restart.
+- **The OSAC operator does not start after a rollout.** Its log names the changed setting and the resource that records the old value. Restore the value, or follow [Changing the networking setup](/enhancements/OSAC-1433-default-networking/design.md#changing-the-networking-setup).
+- **Secondary interfaces not offered.** `osac get capabilities` shows `Secondary interfaces: true|false` under `Networking`. When it is false, check that provider networking is enabled and `global.networking.secondaryK8sManager` is set; it can be set with a rollout ([Networking settings](#networking-settings)).
 - **Provider networking disabled.** Set `global.networking.provisioningEnabled=false` at installation; it cannot change later ([Provider networking control](#provider-networking-control)).
 - **Recover.** After a final failure, the tenant deletes the resource. A stuck delete retries until the provider repairs the backend; admission rejects removing finalizers by hand ([Non-Goals](#non-goals)). Provider leftovers need the manager's repair procedure. Workload-specific symptoms are in the workload service designs.
 

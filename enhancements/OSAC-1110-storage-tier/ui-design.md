@@ -3,7 +3,7 @@ title: storage-tier-ui
 authors:
   - eaharoni
 creation-date: 2026-08-02
-last-updated: 2026-08-04
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1110
   - https://redhat.atlassian.net/browse/OSAC-1111
@@ -345,7 +345,7 @@ The tenant-reference-blocks-delete scenario cannot be exercised as a true e2e te
 
 ## Documentation
 
-Admin-facing documentation should cover credential handling expectations for the Backends tab (the "leave blank to keep unchanged" convention on edit is not self-evident) — otherwise this remains a narrow, largely self-explanatory pair of CRUD screens, consistent with how other simple admin catalog resources (`NetworkClass`) have no dedicated user guide in the OSAC docs repo today. Revisit scope if user feedback indicates the QoS fields or backend-state semantics need additional written guidance.
+Admin-facing documentation should cover credential handling expectations for the Backends tab (the "leave blank to keep unchanged" convention on edit is not self-evident) — otherwise this remains a narrow, largely self-explanatory pair of CRUD screens, consistent with how other simple admin catalog resources have no dedicated user guide in the OSAC docs repo today. Revisit scope if user feedback indicates the QoS fields or backend-state semantics need additional written guidance.
 
 ## Graduation Criteria
 

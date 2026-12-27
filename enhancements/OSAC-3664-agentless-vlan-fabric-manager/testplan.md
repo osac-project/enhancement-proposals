@@ -59,8 +59,8 @@ certify shared-contract policy conformance, or adopt future policy proposals
 
 1. Render and apply the installer Helm configuration with
    `global.networking.fabricManager: agentless_net`.
-2. Inspect the generated fabric-manager ConfigMap and the NetworkClass
-   selected-manager and network-type state.
+2. Inspect the generated fabric-manager ConfigMap and the manager name in the
+   rendered operator environment.
 
 ##### Expected Results
 
@@ -69,7 +69,7 @@ certify shared-contract policy conformance, or adopt future policy proposals
   `ansible_role: osac.templates.agentless_net`, and
   `capabilities: security_group_icmp,security_group_physical_noop`.
 - No `role` or per-task version keys are rendered.
-- The NetworkClass exposes agentless_net as the selected fabric manager.
+- The operator gets `OSAC_NETWORKING_FABRIC_MANAGER=agentless_net`.
 - No network type is advertised. The role metadata is IPv4-only; that metadata
   is not proof that every unsupported API request is rejected (see TC-NFR1-01).
 
@@ -108,7 +108,7 @@ certify shared-contract policy conformance, or adopt future policy proposals
 ##### Preconditions
 
 - **Tier / owner:** E2E / [QE].
-- agentless_net is Ready in NetworkClass.
+- agentless_net is the configured Fabric Manager and its registration exists.
 - The test tenant has the required authorization and tenant metadata.
 - A Cloud Infrastructure Admin fixture can create the provider-scoped
   ExternalIPPool; the tenant fixture cannot create or update that pool.
@@ -310,8 +310,8 @@ certify shared-contract policy conformance, or adopt future policy proposals
 ##### Preconditions
 
 - **Tier / owner:** E2E / [QE].
-- A ComputeInstance uses a NetworkClass with agentless fabric and the required
-  k8sManager/OVN path.
+- The deployment selects the agentless Fabric Manager and the required
+  k8sManager/OVN path, and a ComputeInstance uses it.
 
 ##### Steps
 
@@ -1015,7 +1015,7 @@ certify shared-contract policy conformance, or adopt future policy proposals
 ##### Preconditions
 
 - **Tier / owner:** Unit / [DEV].
-- NetworkClass advertises only the agentless_net ipv4 capability.
+- agentless_net is the only configured manager; its role metadata is IPv4-only.
 
 ##### Steps
 

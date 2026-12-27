@@ -3,7 +3,7 @@ title: agentless-vlan-fabric-manager
 authors:
   - yonibettan@gmail.com
 creation-date: 2026-09-08
-last-updated: 2026-11-11
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-3664
   - https://redhat.atlassian.net/browse/OSAC-4307
@@ -80,7 +80,7 @@ source test coverage from unexecuted acceptance scenarios.
 
 This design registers 'agentless_net' as a pluggable physical fabric manager and
 implements the existing OSAC Networking API on managed-switch infrastructure.
-The implementation reuses the NetworkClass/dispatcher lifecycle, maps each
+The implementation reuses the manager selection and task lifecycle, maps each
 VirtualNetwork to an isolated Linux routing namespace, maps each Subnet to a
 unique VLAN, and provisions DHCP, permit-all forwarding, provider-managed
 external route distribution, local FRR routes for ExternalIPAttachment,
@@ -123,7 +123,7 @@ bare-metal-fulfillment-operator/internal/controller/baremetalinstance_ip_discove
 
 ### Goals
 
-- Reuse NetworkClass discovery, dispatcher selection, controller finalizers, and
+- Reuse manager discovery and selection, controller finalizers, and
   provisioning job tracking instead of adding an agentless-specific controller
   architecture. [Codebase: osac-operator/pkg/networkmanager]
 - Implement all fabric-manager operations required by the existing Networking API
@@ -160,7 +160,7 @@ bare-metal-fulfillment-operator/internal/controller/baremetalinstance_ip_discove
 ## Proposal
 
 The reviewed implementation places AgentlessNet behind the existing
-NetworkClass and generic network-task lifecycle. The installer registers
+manager selection and generic network-task lifecycle. The installer registers
 `osac.templates.agentless_net`; the operator supplies API-ID-owned snapshots,
 orders tasks, validates typed results, and records observed status.
 AgentlessNet owns its SQLite provider allocations and the physical data plane:
@@ -176,11 +176,11 @@ implementation strategy and starts generic AAP jobs; the agentless template
 performs the switch and net-node work; status returns through job results and
 existing resource feedback. It does not introduce a second controller path.
 
-The osac-operator dispatcher is the routing layer between a Networking CR and the selected implementation. It reads the NetworkClass fabric_manager and k8s_manager values, resolves the corresponding labeled manager ConfigMaps, stamps the implementation strategy used by the generic AAP playbook, and lets the existing provisioning lifecycle track retries, finalizers, job history, and status. It does not implement VLAN, DHCP, or NAT behavior itself.
+The osac-operator dispatcher is the routing layer between a Networking CR and the selected implementation. It reads the `global.networking.fabricManager` and `k8sManager` settings at start, resolves the corresponding labeled manager ConfigMaps in memory, stamps the implementation strategy used by the generic AAP playbook, and lets the existing provisioning lifecycle track retries, finalizers, job history, and status. It does not implement VLAN, DHCP, or NAT behavior itself.
 ~~~mermaid
 flowchart LR
-    Admin[Cloud Infrastructure Admin] --> Helm[Helm values and manager registration]
-    Helm --> NC[NetworkClass fabricManager agentless_net]
+    Admin[Cloud Infrastructure Admin] --> Helm[Helm values: fabricManager agentless_net, and manager registration]
+    Helm --> OP
     Tenant[Tenant Admin or User] --> API[Existing Networking API]
     API --> FS[fulfillment-service]
     FS --> CR[Networking CRs and tenant metadata]
@@ -209,7 +209,7 @@ resources. Pool CIDRs arrive as API/controller snapshots and are persisted in
 provider pool state; they are not independently selected by inventory.
 
 1. The unified Networking API selects the backend through
-   NetworkClass.fabric_manager and the osac-operator dispatcher. It does not
+   `global.networking.fabricManager` and the osac-operator dispatcher. It does not
    use NETWORK_STEPS_COLLECTION. That variable selects the AAP collection used
    by embedded CaaS workflows such as cluster_infra and external_access; the
    CaaS follow-up may set it to agentless_net.steps, but this BMaaS-focused
@@ -222,16 +222,14 @@ provider pool state; they are not independently selected by inventory.
    version keys.
 3. The installer creates a ConfigMap labeled
    'osac.openshift.io/network-fabric-manager' with 'data.name=agentless_net'.
-   The operator discovers it and includes the manager in NetworkClass
-   manager reconciliation. All networking CR projections use the configured
+   The operator discovers it when it resolves the configured managers. All networking CR projections use the configured
    `OSAC_NETWORKING_NAMESPACE` hub namespace; tenant IDs remain annotations,
    not namespaces. [Codebase: osac-installer/charts/osac/templates/networking/agentless-net-registration.yaml]
-4. The post-install NetworkClass hook selects 'fabric_manager=agentless_net'.
+4. The operator reads the manager name `agentless_net` at start.
    The Cloud Infrastructure Admin chooses the physical backend through
-   deployment configuration, not through a new UI selector. Existing UI/API
-   flows can list and select the resulting NetworkClass by name when creating
-   a VirtualNetwork; they do not need to edit the deployment-only
-   fabric_manager routing key. No new UI is delivered in this milestone.
+   deployment configuration, not through a new UI selector. A VirtualNetwork
+   create names no manager; the operator records the configured one on the CR.
+   No new UI is delivered in this milestone.
    [Locked: D6, D7] [Codebase: osac-ux/libs/ui-components/src/api/v1/networking.ts]
 5. The provider supplies the existing agentless inventory and credentials
    configuration. The inventory describes the Cumulus switches, network nodes,
@@ -244,9 +242,10 @@ provider pool state; they are not independently selected by inventory.
    file is managed on the network node. These are not tenant or Enclave Wizard
    controls in this milestone. [Codebase: osac-aap/group_vars/all/agentless_net.yaml]
 
-A missing manager registration or a NetworkClass that names an undiscovered
-manager prevents dispatch and leaves the affected resource in a diagnostic
-failure condition; it does not silently fall back to Netris.
+A missing manager registration, or a setting that names an undiscovered
+manager, prevents dispatch. The affected resource stays pending with the message
+"waiting for network managers: <reason>" and continues once the registration
+exists; it does not silently fall back to Netris.
 
 #### Networking resource lifecycle
 
@@ -264,7 +263,7 @@ Users consume these resources through their workload workflows. [User]
    references, CIDR containment, and sibling CIDR overlap. It writes the
    owner-reference annotation on Subnets and materializes the corresponding CR
    with tenant metadata. [Codebase: fulfillment-service/internal/servers/private_subnets_server.go]
-3. The osac-operator controller adds its finalizer, resolves the NetworkClass,
+3. The osac-operator controller adds its finalizer, resolves the managers,
    and dispatches resources with fabric side effects through the generic AAP
    playbook. The implementation strategy selects
    `osac.templates.agentless_net`.
@@ -618,7 +617,7 @@ The implementation changes the following existing surfaces:
 
 | ID | Existing surface | Change | Requirements |
 |---|---|---|---|
-| IC-1 | Installer values, manager ConfigMap, NetworkClass selection | Register and select 'agentless_net' as a fabric manager with IPv4 capability | FR-1, NFR-1 |
+| IC-1 | Installer values, manager ConfigMap, manager selection | Register and select 'agentless_net' as a fabric manager with IPv4 capability | FR-1, NFR-1 |
 | IC-2 | VirtualNetwork and Subnet API/CR lifecycle | Route existing fabric resources through the agentless dispatcher and realize VLAN, namespace, forwarding baseline, and cleanup state | FR-2, FR-3, FR-10, NFR-2, NFR-3 |
 | IC-3 | Fabric network-attachment and DHCP feedback path | Attach and detach BM/CaaS/VM targets through a backend-neutral stable binding contract, restore the provider provisioning network on offboarding, and surface fabric-assigned IPs for BM/CaaS | FR-4, FR-8 |
 | IC-4 | ExternalIPPool, ExternalIP, and ExternalIPAttachment lifecycle | Persist an ExternalIP-UID reservation in fulfillment-service, allocate provider-side addresses through the locked AAP state file, transport and validate the provider result, install whole-address DNAT, and install/withdraw the saved local FRR `/32` route for ExternalIPAttachment without requiring upstream BGP convergence | FR-5, FR-7, FR-10, NFR-2, NFR-3 |
@@ -630,7 +629,7 @@ The implementation changes the following existing surfaces:
 - Tenant-scoped resources retain 'osac.openshift.io/tenant' and
   'osac.openshift.io/owner-reference' annotations. No backend-created
   tenant object may omit them. [Codebase: fulfillment-service/internal/servers/private_subnets_server.go]
-- NetworkClass, ExternalIPPool, and manager registration remain
+- ExternalIPPool, the networking settings, and manager registration remain
   provider-scoped according to the existing API and OPA policy.
 - No API-level field is added for VLAN ID, Linux namespace, DHCP server, switch
   platform, or AAP job ID. Those are implementation state and status metadata,
@@ -697,11 +696,10 @@ users submit the `spec` and do not write `status`. All networking CRs are
 materialized in the single configured hub/networking namespace,
 `$OSAC_NETWORKING_NAMESPACE`; the tenant annotations identify the logical
 owner because Kubernetes namespace boundaries do not separate tenants here.
-The examples use `tenant-a` only as an annotation value. `NetworkClass` is a
-fulfillment-service API object rather than an operator CR, so its
-`fabric_manager: agentless_net` selection is represented by the
-`VirtualNetwork.spec.networkClass` field and the manager-registration section
-above.
+The examples use `tenant-a` only as an annotation value. The
+`agentless_net` selection is the Helm value `global.networking.fabricManager`,
+so no example carries it in `spec`; the manager-registration section above
+describes it.
 
 ##### VirtualNetwork
 
@@ -717,7 +715,6 @@ metadata:
 spec:
   region: region-a
   ipv4Cidr: 10.20.0.0/16
-  networkClass: agentless-vlan
 status:
   phase: Ready
   backendNetworkId: <agentless-virtual-network-id>
@@ -726,9 +723,8 @@ status:
     status: "True"
 ~~~
 
-`spec.region` identifies the deployment region, `spec.ipv4Cidr` is the
-VirtualNetwork supernet, and `spec.networkClass` selects the existing
-NetworkClass whose fabric manager is `agentless_net`. `status.phase` and
+`spec.region` identifies the deployment region and `spec.ipv4Cidr` is the
+VirtualNetwork supernet. `status.phase` and
 `status.conditions` expose reconciliation and failure state; the
 provider-specific `status.backendNetworkId` identifies the realized network
 without exposing a Linux namespace name.
@@ -982,7 +978,6 @@ tenant API fields, so the agentless backend must preserve the existing mappings:
 
 | UI field | Proto field | Notes / deviation |
 |---|---|---|
-| 'VirtualNetwork.spec.networkClass' | 'VirtualNetwork.spec.network_class' | Existing direct mapping; backend selection remains provider-side |
 | 'VirtualNetwork.spec.ipv4Cidr' | 'VirtualNetwork.spec.ipv4_cidr' | Existing direct mapping |
 | 'Subnet.spec.virtualNetwork' | 'Subnet.spec.virtual_network' | Existing parent reference |
 | 'Subnet.spec.ipv4Cidr' | 'Subnet.spec.ipv4_cidr' | Existing CIDR field |
@@ -1005,7 +1000,7 @@ fields `name`, `ansible_role`, and
 `osac.templates.agentless_net` with `tasks_from: osac_job_vars.task`. An
 undiscovered manager must not silently fall back to Netris. [IC-1, IC-2]
 
-#### NetworkClass capability boundary
+#### Registration capability boundary
 
 AgentlessNet's `meta/osac.yaml` describes `supports_ipv4: true`,
 `supports_ipv6: false`, and `supports_dual_stack: false`. Those informational
@@ -1539,7 +1534,7 @@ UUIDs for attribution; co-location is not treated as tenant isolation.
 
 The implementation must preserve 'osac.openshift.io/tenant' and
 'osac.openshift.io/owner-reference' on tenant-scoped resources. Provider-scoped
-NetworkClass and ExternalIPPool operations remain restricted to provider
+ExternalIPPool operations remain restricted to provider
 personas. The fabric role must reject a tenant's identifier when it does not
 match the resource's server-side attribution; it must not rely on user-supplied
 display names for isolation. [Codebase: fulfillment-service/internal/servers/private_subnets_server.go]
@@ -1574,9 +1569,9 @@ default-deny readiness gate or claim an in-use SecurityGroup deletion protocol.
 
 | Failure | Recovery | Observable result |
 |---|---|---|
-| Manager ConfigMap missing or capability mismatch | Stop before AAP side effects; requeue after manager discovery changes | Resource condition identifies missing manager/capability |
+| Manager ConfigMap missing or capability mismatch | Stop before AAP side effects; requeue after manager discovery changes | Resource stays pending; its condition identifies the missing manager/capability |
 | Networking CR lookup uses a tenant namespace, name-only selector, or mismatched tenant/owner attribution | Stop before mutation; reselect `$OSAC_NETWORKING_NAMESPACE` and retry by stable UUID with server-set attribution | Resource condition identifies namespace/attribution mismatch |
-| Invalid NetworkClass, unsupported IPv6 request, or Subnet prefix `/31`/`/32` | API/controller validation rejects before provisioning | Invalid argument or failed condition names the unsupported address family or prefix; no AAP job or fabric state is created |
+| Unsupported IPv6 request, or Subnet prefix `/31`/`/32` | API/controller validation rejects before provisioning | Invalid argument or failed condition names the unsupported address family or prefix; no AAP job or fabric state is created |
 | VLAN state sidecar lock unavailable | Retry with backoff; preserve existing allocation and do not use the data-file inode as a lock | Provisioning remains pending with lock diagnostic |
 | SQLite schema is corrupt, noncanonical, has an unknown table layout, or an unexpected `user_version` | Fail closed; do not allocate, release, change routes, or report a successful AAP result. Keep schema version 1 and require operator-led repair of the database | Resource condition identifies `StateCorrupt`; only the two documented earlier v1 layouts receive additive table migration, and no unknown layout is overwritten |
 | Net node is unreachable or state/dnsmasq validation fails | Block fabric mutations, provider commits, cleanup releases, and finalizer removal; requeue after local health recovers | `NetNodeUnavailable` condition is visible; existing resources remain degraded |
@@ -1647,7 +1642,7 @@ state or failed restore keeps mutations blocked and surfaces `StateCorrupt` or
 
 No new RBAC or authentication policy is required. Existing OPA and attribution
 logic controls who can create or modify tenant resources; provider personas
-control NetworkClass, manager registration, and ExternalIPPool configuration.
+control the networking settings, manager registration, and ExternalIPPool configuration.
 
 Tenant-scoped Kubernetes resources retain both
 'osac.openshift.io/tenant' and 'osac.openshift.io/owner-reference'. The
@@ -1798,7 +1793,7 @@ platform-support breadth than a generic NetworkRunner claim and may require
 manual operational recovery if a net node loses state.
 
 Those costs are accepted because the PRD's value is an API-equivalent physical
-fabric path without Netris. The dispatcher and NetworkClass abstractions keep
+fabric path without Netris. The dispatcher and manager registration keep
 the backend-specific complexity behind an existing contract.
 
 ### Alternatives (Not Implemented)
@@ -1947,7 +1942,7 @@ not a substitute for that testplan.
 
 ### Integration Tests
 
-- Render manager ConfigMap and NetworkClass selection with Helm values.
+- Render the manager ConfigMap and the operator's manager selection with Helm values.
 - Reconcile VirtualNetwork and multiple Subnets through envtest/fake AAP
   providers; verify provider-side ExternalIP allocation
   annotations populate status only after a committed reservation event,
@@ -2035,8 +2030,8 @@ validation and support criteria.
 ## Upgrade / Downgrade Strategy
 
 This enhancement adds a backend implementation but no public API fields or CRD
-versions. Existing Netris deployments remain selected by their existing
-NetworkClass and are not migrated automatically.
+versions. Existing Netris deployments keep their `fabricManager` value and are
+not migrated automatically.
 
 AgentlessNet provider state remains SQLite schema v1
 (`PRAGMA user_version=1`). The reviewed application requires the exact table
@@ -2057,8 +2052,11 @@ remain unavailable for release until an inspect action establishes
 `COMMITTED` or `NOT_COMMITTED`. Existing Attachment/NATGateway references are
 backfilled as consumer reservations under the ExternalIP UUID lock.
 
-To disable the backend, the provider selects another NetworkClass only after
-agentless-managed resources are drained or intentionally retained. Disabling a
+To disable the backend, the provider sets another Fabric Manager only after
+agentless-managed resources are drained
+([Changing the networking setup](/enhancements/OSAC-1433-default-networking/design.md#changing-the-networking-setup)).
+The operator refuses to start while a VirtualNetwork or ExternalIPPool still
+records `agentless_net`. Disabling a
 manager does not delete tenant resources or silently release its allocations.
 There is no in-application SQLite downgrade path. Reverting code requires the
 operator to stop reconciliation and restore a backup whose table shape matches
@@ -2075,8 +2073,8 @@ that code version; the application never silently drops or rewrites tables.
 For this AgentlessNet implementation, verify alignment on:
 
 - immutable Fabric Manager registration with `name: agentless_net` and
-  `ansible_role: osac.templates.agentless_net`, selected through the
-  NetworkClass; there is no `ipv4` registration capability key;
+  `ansible_role: osac.templates.agentless_net`, selected through
+  `global.networking.fabricManager`; there is no `ipv4` registration capability key;
 - `playbook_osac_network_task.yml` dispatching the recorded manager role's
   task file with `osac_job_vars`, rather than provider-specific playbooks or
   extra launch variables;
@@ -2127,7 +2125,7 @@ Support personnel diagnose failures in this order:
    the AAP job; keep Kubernetes UID/generation context distinct from provider
    ownership. Check the physical workload's handoff condition when DHCP query
    has not started; a successful apply alone does not establish a DHCP lease.
-2. Confirm the NetworkClass selects the discovered immutable Fabric Manager
+2. Confirm `global.networking.fabricManager` selects the discovered immutable Fabric Manager
    ConfigMap with `name: agentless_net` and
    `ansible_role: osac.templates.agentless_net`. Check that the execution
    environment contains the requested role/task file and that the saved input
@@ -2169,7 +2167,7 @@ Support personnel diagnose failures in this order:
    Do not rewrite tables or use the historical migration sketch as a repair
    procedure; stop reconciliation before any operator-led backup restoration.
 
-To disable new use, remove or change the NetworkClass selection after draining
+To disable new use, change `global.networking.fabricManager` after draining
 resources; do not delete the manager ConfigMap while resources still need
 reconciliation. Existing workloads retain their applied fabric state until
 explicit cleanup. Before re-enabling the manager, verify the exact API-ID

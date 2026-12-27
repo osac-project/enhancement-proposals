@@ -3,7 +3,7 @@ title: caas-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-07-08
-last-updated: 2026-11-11
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1436
 see-also:
@@ -169,7 +169,7 @@ Cluster provisioning has no networking configuration. Tenants cannot choose the 
 
 #### Stateful Attachment Policy
 
-- **FR-14:** CaaS includes the selected SecurityGroups and the Cluster's automatic SecurityGroup (FR-15) on each worker attachment. The Fabric Manager enforces their stateful policy on worker ports when it implements that behavior. A Fabric Manager may declare `security_group_physical_noop` as a supported provider limitation; worker-port traffic is unfiltered, provisioning still succeeds, and OSAC does not claim that policy was applied. CaaS exposes the limitation as the tenant-visible `WORKER_SECURITY_GROUPS_UNFILTERED` Cluster condition without affecting readiness. The `cluster` conformance profile derives the no-op from the NetworkClass status, skips only the blocked-port subcheck, and runs every other required check, including the allowed cross-Subnet probe. This is a supported provider configuration; CaaS does not require that provider to later add enforcement.
+- **FR-14:** CaaS includes the selected SecurityGroups and the Cluster's automatic SecurityGroup (FR-15) on each worker attachment. The Fabric Manager enforces their stateful policy on worker ports when it implements that behavior. A Fabric Manager may declare `security_group_physical_noop` as a supported provider limitation; worker-port traffic is unfiltered, provisioning still succeeds, and OSAC does not claim that policy was applied. CaaS exposes the limitation as the tenant-visible `WORKER_SECURITY_GROUPS_UNFILTERED` Cluster condition without affecting readiness. The `cluster` conformance profile derives the no-op from the Fabric Manager's registration, skips only the blocked-port subcheck, and runs every other required check, including the allowed cross-Subnet probe. This is a supported provider configuration; CaaS does not require that provider to later add enforcement.
 
 #### Automatic Cluster SecurityGroup
 
@@ -209,7 +209,7 @@ Cluster provisioning has no networking configuration. Tenants cannot choose the 
 ## 6. Assumptions
 
 - The tenant has default networking resources (VirtualNetwork, Subnet, SecurityGroup, and, with provider networking enabled, NATGateway). Without them, creating a cluster without network configuration fails with a clear error.
-- The NetworkClass selects a registered Fabric Manager with a conformant report from the conformance suite whose `cluster` profile passed.
+- The deployment selects a registered Fabric Manager with a conformant report from the conformance suite whose `cluster` profile passed.
 - Every Subnet has the address range the service needs, because the provider's address plan covers every enabled service ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#subnet-address-plan)).
 - Each offered bare-metal server type exposes a suitable tenant-facing interface.
 

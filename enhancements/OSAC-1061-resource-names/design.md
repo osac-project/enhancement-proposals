@@ -3,7 +3,7 @@ title: enforce-mandatory-unique-immutable-resource-names
 authors:
   - CrystalChun
 creation-date: 2026-07-23
-last-updated: 2026-07-23
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1061
 prd:
@@ -261,7 +261,6 @@ var tableToKind = map[string]string{
     "external_ips":                      "external IP",
     "external_ip_pools":                 "external IP pool",
     "external_ip_attachments":           "external IP attachment",
-    "network_classes":                   "network class",
     "nat_gateways":                      "NAT gateway",
     "bare_metal_instances":              "bare metal instance",
     "bare_metal_instance_templates":     "bare metal instance template",
@@ -449,7 +448,7 @@ E2E tests via `osac-test-infra` pytest framework against the fulfillment-service
 - Create two VirtualNetworks with the same name in the same tenant/project → second returns `AlreadyExists` with resource type in message
 - Create a VirtualNetwork, delete it, create another with the same name before archival → `AlreadyExists`
 - Networking resources do not expose Update; changing a VirtualNetwork name requires delete and recreate
-- Create a platform-scoped NetworkClass with a duplicate name → `AlreadyExists`
+- Create a platform-scoped ExternalIPPool with a duplicate name → `AlreadyExists`
 
 ## Graduation Criteria
 

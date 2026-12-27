@@ -3,7 +3,7 @@ title: multi-fabric-east-west-networking
 authors:
   - vromanso@redhat.com
 creation-date: 2026-07-14
-last-updated: 2026-09-28
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1382
 prd:
@@ -32,9 +32,10 @@ requires both:
 
 **Phase 1** delivers Ethernet east-west via **Netris Server Clusters**. Each
 FabricDomain **requires exactly one VirtualNetwork** so the Server Cluster is
-created in that VN's Netris VPC and nodes remain reachable on N-S. Backend
-config (`template_id`, …) lives on **NetworkClass**. No new VPC resource is
-introduced.
+created in that VN's Netris VPC and nodes remain reachable on N-S. The
+deployment's **Fabric Manager** implements the domain, and the hardware
+profile (for Netris, the Server Cluster template ID) comes from the servers'
+**BareMetalInstanceType**. No new VPC resource is introduced.
 
 The AAP path for Server Cluster create/delete is already implemented
 (osac-aap PR #447). VPC → Server Cluster in existing VPC → OSAC Subnet
@@ -90,7 +91,8 @@ without redesign.
 
 - First-class **FabricDomain** for east-west isolation with its own lifecycle.
 - Keep **VirtualNetwork** as the N-S / IP boundary; do not redefine it in this EP.
-- Backend-specific configuration on **NetworkClass**, not on every domain object.
+- Backend-specific configuration in the installation's networking settings and
+  on **BareMetalInstanceType**, not on every domain object.
 - Phase 1: Ethernet east-west via Netris Server Clusters; reuse existing AAP roles.
 - Clear extension path to InfiniBand (UFM) and NVLink (NMX-C / NICo).
 - Phase 1: required 1:1 association with VirtualNetwork (Netris VPC binding + N-S).
@@ -118,17 +120,16 @@ FabricDomain
   servers: [hostname, …]
   virtual_networks: [vn]         # Phase 1: exactly one (required)
   status: conditions, backend_id, vpc_id
-  # NetworkClass inherited from the associated VirtualNetwork
+  # Fabric Manager inherited from the associated VirtualNetwork
 
-NetworkClass
-  capabilities:
-    supports_east_west_ethernet: true/false
-    supports_east_west_infiniband: true/false   # Phase 2
-    supports_nvlink: true/false                 # Phase 3
-  east_west_config:
-    ethernet_ew: { template_id, … }
-    infiniband_ew: { … }                        # Phase 2
-    nvlink: { … }                               # Phase 3
+Networking settings (Helm, global.networking)
+  fabricManager: <registration name>            # declares eastWestEthernet
+  networkClass.eastWestCapabilities:
+    supportsEastWestEthernet: true/false
+
+BareMetalInstanceType   # existing — hardware bindings (private API)
+  fabric_bindings:
+    ethernet_ew: { <fabric manager>: <profile> }  # Netris: template ID
 
 VirtualNetwork   # existing — N-S / IP isolation boundary
   └── Subnet     # existing — IP segments
@@ -144,7 +145,8 @@ VirtualNetwork   # existing — N-S / IP isolation boundary
    VirtualNetwork association so:
    - the Netris Server Cluster is created in that VN's VPC;
    - N-S remains in place for reachability.
-4. NetworkClass selects the implementation and holds backend-specific config.
+4. The networking settings select the Fabric Manager and turn east-west Ethernet
+   on. BareMetalInstanceType holds the manager-specific hardware profile.
 5. Subnets remain the IP/address-plane API. They do not represent PKeys or
    NVLink partitions.
 6. **No new VPC resource** in this design. Today's VirtualNetwork is the
@@ -172,7 +174,7 @@ message FabricDomainSpec {
   FabricDomainType type = 1;             // immutable after creation
   repeated string servers = 2;           // hostnames (mutable — resize)
   repeated string virtual_networks = 3;  // Phase 1: exactly one; immutable after creation
-  // NetworkClass is inherited from the associated VirtualNetwork
+  // The Fabric Manager is inherited from the associated VirtualNetwork
 }
 
 message FabricDomainStatus {
@@ -197,35 +199,21 @@ service FabricDomains {
   rpc DeleteFabricDomain(DeleteFabricDomainRequest) returns (FabricDomain);
   rpc SignalFabricDomain(SignalFabricDomainRequest) returns (FabricDomain);
 }
-
-// NetworkClass extensions (existing resource, new fields)
-message NetworkClassCapabilities {
-  // Existing networking capability: IPv4 only.
-  bool supports_east_west_ethernet = 5;
-  bool supports_east_west_infiniband = 6;
-  bool supports_nvlink = 7;
-}
-
-message EastWestConfig {
-  EthernetEastWestConfig ethernet_ew = 1;
-  InfiniBandEastWestConfig infiniband_ew = 2;  // Phase 2
-  NVLinkEastWestConfig nvlink = 3;             // Phase 3
-}
-
-message EthernetEastWestConfig {
-  string template_id = 1;  // Netris Server Cluster Template ID (Phase 1)
-}
-
-message InfiniBandEastWestConfig {
-  string mode = 1;         // "netris" | "direct_ufm"
-  string pkey_policy = 2;  // "auto" | …
-}
-
-message NVLinkEastWestConfig {
-  string backend = 1;      // "netris" | "nmx-c" | "nico"
-  string endpoint = 2;     // optional for direct backends
-}
 ```
+
+**East-west setting.** `ETHERNET_EW` needs the Helm value
+`global.networking.networkClass.eastWestCapabilities.supportsEastWestEthernet`
+set to true and a Fabric Manager whose registration declares the
+`eastWestEthernet` capability ([networking settings](/enhancements/OSAC-1433-unified-networking/design.md#networking-settings)).
+With the setting on and a Fabric Manager that does not declare the capability,
+networking resources wait for the network managers. Clients read the setting
+from Capabilities, `networking.east_west_ethernet`.
+
+**Hardware profile.** The operator maps each server's host name to its
+BareMetalInstanceType and reads the profile of the deployment's Fabric Manager
+from `fabric_bindings.ethernet_ew`; for Netris it is the Server Cluster template
+ID ([Netris design](/enhancements/OSAC-2434-netris-fabric-manager-networking/design.md#ethernet-east-west-domains)).
+All servers of one domain must resolve to the same profile.
 
 **Immutability:** `type` and `virtual_networks` are immutable after creation.
 Changing them requires delete + re-create. `servers` is mutable (resize).
@@ -234,11 +222,11 @@ Changing them requires delete + re-create. `servers` is mutable (resize).
 
 | Rule | Check | gRPC error |
 |------|-------|------------|
-| FD-VAL-01 | `type` must be a valid `FabricDomainType` enum value and match a capability on the VN's NetworkClass | `INVALID_ARGUMENT`: "type does not match NetworkClass capability" |
+| FD-VAL-01 | `type` must be a valid `FabricDomainType` enum value, and `ETHERNET_EW` needs the east-west setting on | `INVALID_ARGUMENT`: "east-west Ethernet is not enabled: set global.networking.networkClass.eastWestCapabilities.supportsEastWestEthernet" |
 | FD-VAL-02 | `servers` non-empty | `INVALID_ARGUMENT`: "servers list must not be empty" |
 | FD-VAL-03 | `virtual_networks` length == 1 | `INVALID_ARGUMENT`: "exactly one VirtualNetwork required in Phase 1" |
 | FD-VAL-04 | Referenced VN must exist and be same-tenant | `NOT_FOUND` / `PERMISSION_DENIED` |
-| FD-VAL-05 | VN's NetworkClass must have `east_west_config.ethernet_ew.template_id` for `ETHERNET_EW` | `FAILED_PRECONDITION`: "NetworkClass missing template_id for ethernet_ew" |
+| FD-VAL-05 | For `ETHERNET_EW`, every server must resolve to one hardware profile through its BareMetalInstanceType | None: the operator checks it and blocks the domain before any task runs; the condition names the server or the conflict |
 | FD-VAL-06 | Type `INFINIBAND_EW` / `NVLINK` rejected until Phase 2/3 | `UNIMPLEMENTED`: "type not yet supported" |
 
 ### Why Phase 1 requires VirtualNetwork (1:1)
@@ -261,7 +249,7 @@ association on FabricDomain (sharing) is deferred past Phase 1.
 
 | Fabric | What FabricDomain lists | What selects interfaces |
 |--------|-------------------------|-------------------------|
-| Ethernet | Server **hostnames** | **Server Cluster Template** (from NetworkClass): `serverNics` per V-Net (EW, storage, NS, OOB) |
+| Ethernet | Server **hostnames** | **Server Cluster Template** (from the servers' BareMetalInstanceType): `serverNics` per V-Net (EW, storage, NS, OOB) |
 | InfiniBand | Server hostnames | Backend policy (typically HCAs on host / GUID policy) |
 | NVLink | Server hostnames | GPUs on those servers; partition membership via NMX-C/NICo |
 
@@ -283,7 +271,7 @@ segments. This was validated on zeus12: four V-Nets (2 template + 1 OSAC Subnet
 | Goal | How |
 |------|-----|
 | Separate GPU vs storage on **Ethernet** | **One** FabricDomain (`ethernet_ew`) + template with multiple V-Nets (EW-GPU L3VPN, storage V-Net). OSAC Subnets attach to IP-addressable segments. |
-| Separate GPU vs storage on **InfiniBand** | Same domain + multi-PKey layout in NetworkClass/backend, **or** two `infiniband_ew` FabricDomains if independent lifecycle is required. PKeys are not OSAC Subnets. |
+| Separate GPU vs storage on **InfiniBand** | Same domain + multi-PKey layout in the backend, **or** two `infiniband_ew` FabricDomains if independent lifecycle is required. PKeys are not OSAC Subnets. |
 | GPU collectives vs storage with **NVLink** | **Different** FabricDomains: `nvlink` for GPU–GPU; `ethernet_ew` or `infiniband_ew` for storage. Storage does not run on NVLink. |
 
 ### Spectrum-X / RoCE example (N-S and E-W both Ethernet)
@@ -292,22 +280,23 @@ When north-south and east-west are both Ethernet (Spectrum-X / RoCE), they are
 different **roles**, not different object models:
 
 ```yaml
-# Infra-owned: how Ethernet EW is implemented
-apiVersion: networking.osac.io/v1
-kind: NetworkClass
-metadata:
-  name: spectrum-x-ai
-spec:
-  capabilities:
-    supports_ipv4: true
-    supports_east_west_ethernet: true
-  east_west_config:
-    ethernet_ew:
-      template_id: "spectrum-x-gpu-template"
-      # Template defines V-Nets + NIC map, e.g.:
-      #   - East-West (L3VPN / RoCE) → eth1..eth8
-      #   - North-South + storage    → eth9, eth10
-      #   - OOB                      → eth11
+# Infra-owned: Helm values that select the manager and turn Ethernet EW on
+global:
+  networking:
+    fabricManager: netris
+    networkClass:
+      eastWestCapabilities:
+        supportsEastWestEthernet: true
+---
+# Infra-owned: hardware binding on the servers' BareMetalInstanceType
+# (private API, spec fragment)
+fabric_bindings:
+  ethernet_ew:
+    netris: "42"   # Server Cluster template ID
+    # Template defines V-Nets + NIC map, e.g.:
+    #   - East-West (L3VPN / RoCE) → eth1..eth8
+    #   - North-South + storage    → eth9, eth10
+    #   - OOB                      → eth11
 ---
 # Tenant IP / north-south plane (VirtualNetwork ≈ VPC for Netris)
 apiVersion: networking.osac.io/v1
@@ -315,7 +304,7 @@ kind: VirtualNetwork
 metadata:
   name: tenant-a-vn
 spec:
-  network_class: spectrum-x-ai
+  ipv4_cidr: 10.10.0.0/16
 ---
 # Optional explicit IP segments
 apiVersion: networking.osac.io/v1
@@ -361,8 +350,9 @@ via the same Server Cluster's EW V-Net. FabricDomain does not remove N-S.
 
 **Setup (Phase 1 / Netris Ethernet)**
 
-1. Infra provides NetworkClass `spectrum-x-ai` with an EW-capable Server Cluster
-   Template (EW L3VPN + NS/storage V-Nets + NIC map).
+1. Infra turns east-west Ethernet on in the networking settings and binds the
+   servers' BareMetalInstanceType to an EW-capable Server Cluster Template
+   (EW L3VPN + NS/storage V-Nets + NIC map).
 2. **Tenant A**
    - VirtualNetwork `tenant-a-vn` → Netris VPC-A (N-S / IP)
    - Subnet(s) under `tenant-a-vn` for node addressing
@@ -391,12 +381,13 @@ via the same Server Cluster's EW V-Net. FabricDomain does not remove N-S.
 - FabricDomain → Server Cluster in that VPC (EW isolation + template NS/EW NIC plumbing).
 - Nodes remain reachable on N-S via VN/Subnet; GPU traffic is isolated on E-W per tenant.
 
-### Multiple FabricDomains, few NetworkClasses
+### Many FabricDomains, one Fabric Manager
 
-NetworkClass is a catalog entry ("how we implement EW on this backend").
-FabricDomain is an instance ("these servers, this fabric type"). Many domains
-may reference one NetworkClass. Multiple NetworkClasses only when backends or
-templates differ (e.g. GPU vs storage template, Netris vs NICo).
+The networking settings and hardware bindings say how EW is implemented in this
+deployment. FabricDomain is an instance ("these servers, this fabric type").
+Every domain uses the deployment's one Fabric Manager. Domains whose servers
+have different BareMetalInstanceTypes can use different templates (e.g. GPU vs
+storage servers).
 
 ### Who manages InfiniBand / NVLink?
 
@@ -406,21 +397,22 @@ templates differ (e.g. GPU vs storage template, Netris vs NICo).
 | **Direct UFM** | (other) | OSAC → UFM | — |
 | **NICo-centric** | (other / Netris) | — | OSAC → NICo → NMX-C |
 
-Phase 1 OSAC talks to **Netris**. Direct UFM and NICo are additional NetworkClass
+Phase 1 OSAC talks to **Netris**. Direct UFM and NICo are additional
 backends later.
 
 ### Phase 1 behavior (Ethernet / Netris)
 
-1. **Cloud Infrastructure Admin** configures NetworkClass with
-   `supports_east_west_ethernet` and `east_west_config.ethernet_ew.template_id`.
+1. **Cloud Infrastructure Admin** turns east-west Ethernet on in the networking
+   settings and sets `fabric_bindings.ethernet_ew.netris` on the servers'
+   BareMetalInstanceType.
 2. **Tenant Admin** (or Cloud Infrastructure Admin) has VirtualNetwork (N-S).
 3. **Cloud Infrastructure Admin** creates FabricDomain (`type=ETHERNET_EW`,
    `servers`, `virtual_networks: [that VN]`). The fulfillment-service
    validates that the referenced VirtualNetwork is in Ready state; the
    create request is rejected with a `FailedPrecondition` error if the VN
    is not Ready (see [Unified Networking — Creation Readiness Gates](/enhancements/OSAC-1433-unified-networking/design.md#creation-readiness-gates)).
-4. Operator resolves NetworkClass from VN; resolves template from NC;
-   resolves VN → Netris VPC id.
+4. Operator takes the Fabric Manager that the VN records; resolves the template
+   from the servers' BareMetalInstanceType; resolves VN → Netris VPC id.
 5. Create Netris Server Cluster **in that VPC**.
 6. Netris applies template (EW L3VPN, NS, OOB V-Nets, port mapping).
 7. Condition `Ready=True` + `backend_id` = Server Cluster ID.
@@ -457,8 +449,8 @@ Server Cluster Template example (Netris, infra-owned):
 ]
 ```
 
-FabricDomain does not repeat this. Changing NIC layout = change template on
-NetworkClass, not the domain object.
+FabricDomain does not repeat this. Changing NIC layout = change the template or
+the BareMetalInstanceType's binding, not the domain object.
 
 ---
 
@@ -473,8 +465,9 @@ sequenceDiagram
   participant Netris
 
   Admin->>FS: Create FabricDomain (ethernet_ew, servers, VN)
-  FS->>FS: Validate capability + template_id + exactly one VN
+  FS->>FS: Validate east-west setting + servers + exactly one VN
   FS->>Op: FabricDomain CR
+  Op->>Op: Resolve one template from the servers' BareMetalInstanceType
   Op->>AAP: osac-create-server-cluster (template, VPC from VN)
   AAP->>Netris: POST server-cluster in VPC
   Netris-->>AAP: Active (EW/NS/OOB VNets)
@@ -514,27 +507,28 @@ CREATE INDEX idx_fabric_domains_tenant ON fabric_domains(tenant_id);
 ```
 
 The join table `fabric_domain_virtual_networks` supports the Phase 1 exactly-one
-constraint via application-level validation (FD-VAL-05) while keeping the schema
+constraint via application-level validation (FD-VAL-03) while keeping the schema
 ready for Phase 2+ multi-VN association.
 
-NetworkClass gains `east_west_config` (JSONB) alongside existing columns — no
-migration of existing rows required (nullable column, additive).
+The east-west setting is a Helm value and the template binding is part of
+BareMetalInstanceType, so no other table changes.
 
 ### Affected components
 
-- **fulfillment-service:** FabricDomain CRUD + validation; NetworkClass
-  `east_west_config` + capabilities.
+- **fulfillment-service:** FabricDomain CRUD + validation; the east-west
+  setting, reported in Capabilities.
 - **osac-operator:** FabricDomain reconciler; map type → AAP job; resolve
-  template from NC; VN → VPC id.
+  template from BareMetalInstanceType; VN → VPC id.
 - **osac-aap:** Existing create/delete server_cluster tasks (PR #447);
   capability `supports_east_west_ethernet`.
-- **osac-installer:** New FabricDomain CRD registration; NetworkClass Helm
-  values extended with `east_west_config`; RBAC rules for the new resource.
+- **osac-installer:** New FabricDomain CRD registration; Helm values for
+  the east-west setting and the server inventory (`fabricDomainInventory`); RBAC
+  rules for the new resource.
 - **Scoping:** Follow existing OSAC networking resource conventions
   (cluster/tenant scoped as established for VirtualNetwork); examples in this
   doc are illustrative.
 - **Documentation:** API reference auto-generated from proto. Admin guide for
-  NetworkClass EW configuration deferred to Tech Preview.
+  the east-west configuration deferred to Tech Preview.
 - **UI:** FabricDomain is managed via CLI/API only in Phase 1. Admin views
   deferred to a future UI enhancement.
 
@@ -566,7 +560,7 @@ FabricDomain inherits the existing OSAC multi-tenant security model:
   trusts the Cloud Infrastructure Admin for server eligibility. Server inventory
   validation is deferred to Phase 2.
 - **Backend credentials:** Netris API credentials are configured on the AAP
-  execution environment, not on the FabricDomain or NetworkClass. No secrets
+  execution environment, not on the FabricDomain or BareMetalInstanceType. No secrets
   are stored on the FabricDomain resource.
 - **No new authentication/authorization surface:** FabricDomain uses the same
   gRPC interceptor chain and OPA policy engine as existing networking resources.
@@ -577,7 +571,8 @@ FabricDomain inherits the existing OSAC multi-tenant security model:
 |--------------|--------------|----------|---------------|
 | **Netris API unreachable** | AAP job fails to POST server-cluster | AAP retries per job template retry policy; operator re-queues reconciliation | Condition `Ready=False`, Reason=`ProvisioningFailed`, message includes AAP error |
 | **Netris Server Cluster activation timeout** | Server Cluster stays in "Provisioning" > 5 min | Operator polls status; after configurable timeout sets condition with timeout reason | Condition `Ready=False`, Reason=`ActivationTimeout` |
-| **Invalid template_id on NetworkClass** | Netris rejects the create request (400) | AAP job fails fast; operator surfaces the error | Condition `Ready=False`, Reason=`InvalidTemplate` |
+| **Invalid template ID on BareMetalInstanceType** | Netris rejects the create request (400) | AAP job fails fast; operator surfaces the error | Condition `Ready=False`, Reason=`InvalidTemplate` |
+| **Servers without one common template** | A server has no inventory entry or binding, or the servers resolve to different templates; no AAP job runs | Admin fixes the inventory or the binding, or splits the domain | Condition `Ready=False`, message names the server or the conflict |
 | **VN deleted while FabricDomain references it** | fulfillment-service API rejects VN deletion if active FabricDomains reference it (operator-side finalizer remains as defense in depth) | Admin must delete FabricDomain first, then VN | VN deletion rejected with `FailedPrecondition` error listing the blocking FabricDomain |
 | **Operator restart mid-reconciliation** | Controller re-reads FabricDomain CR on startup | Idempotent: if Server Cluster already exists in Netris (matched by `backend_id`), operator syncs status; if not, re-creates | Temporary condition staleness until re-reconciliation completes |
 | **Duplicate server across FabricDomains** | Phase 1 does not validate server overlap | Netris may reject or accept depending on template; admin is trusted | If Netris rejects: Condition `Ready=False`; if accepted: both domains provision |
@@ -589,11 +584,11 @@ cluster by name before creating.
 
 ### RBAC / Tenancy
 
-| Persona | FabricDomain | NetworkClass EW config |
+| Persona | FabricDomain | East-west setting and hardware bindings |
 |---------|-------------|------------------------|
-| **Cloud Infrastructure Admin** | Create, read, update, delete | Configure `east_west_config` and capabilities |
+| **Cloud Infrastructure Admin** | Create, read, update, delete | Set both |
 | **Cloud Provider Admin** | Read (audit/troubleshoot) | Read |
-| **Tenant Admin** | Read own tenant's FabricDomains | Read (discover available capabilities) |
+| **Tenant Admin** | Read own tenant's FabricDomains | Reads only whether east-west Ethernet is on (Capabilities) |
 | **Tenant User** | No direct access | No direct access |
 
 **Tenant isolation metadata:**
@@ -625,10 +620,10 @@ minutes indicates Netris API or data-plane convergence issues.
 
 | Risk | Impact | Mitigation |
 |------|--------|------------|
-| **Fabric manager API changes** | Netris API breaking changes could block provisioning | Pin `netris.controller` collection version in AAP; abstract via NetworkClass so backend swap does not change the OSAC API |
+| **Fabric manager API changes** | Netris API breaking changes could block provisioning | Pin `netris.controller` collection version in AAP; the Fabric Manager contract keeps a backend swap from changing the OSAC API |
 | **Server Cluster activation latency** | Data plane convergence takes ~3 min after API reports "Active" | Document expected latency; operator treats `Ready=True` as control-plane ready; data-plane readiness is a future health-check enhancement |
 | **Server overlap across domains** | Two FabricDomains with overlapping servers could cause switch port conflicts | Phase 1: admin-trusted (documented limitation). Phase 2: add server overlap validation at the fulfillment-service layer |
-| **Template misconfiguration** | Wrong `template_id` on NetworkClass applies incorrect NIC mapping | Validation ensures template_id is non-empty; Netris rejects invalid IDs. Template correctness is infra admin responsibility |
+| **Template misconfiguration** | Wrong template ID on BareMetalInstanceType applies incorrect NIC mapping | The operator requires one template for all servers; Netris rejects invalid IDs. Template correctness is infra admin responsibility |
 | **`supports_east_west_ethernet` capability rename** | AAP metadata and operator may disagree during rolling upgrade | Additive change: new capability field; old `supports_east_west` retained as deprecated alias during transition. See Version Skew Strategy |
 
 ### Drawbacks
@@ -658,7 +653,8 @@ equivalent to "create a Server Cluster in a VPC" with an additional resource.
   hosts are assigned.
 - No server eligibility validation (admin trusted on hostnames).
 - NIC mapping only via Netris template.
-- `template_id` is Netris-specific (scoped to NetworkClass).
+- The template ID is Netris-specific (the `netris` key of the
+  BareMetalInstanceType binding).
 - Templates pre-created by infra; OSAC does not manage template lifecycle.
 - **Bare-metal only; no SR-IOV/VM EW.** FabricDomain membership is
   host/device-scoped. Virtual machines do not appear as FabricDomain members;
@@ -670,18 +666,18 @@ equivalent to "create a Server Cluster in a VPC" with an additional resource.
 
 ### Unit Tests
 
-- FD-VAL-01: reject FabricDomain when `type` does not match VN's NetworkClass
-  capability → `INVALID_ARGUMENT`.
+- FD-VAL-01: reject `ETHERNET_EW` when the east-west setting is off
+  → `INVALID_ARGUMENT` with the message that names the Helm value.
 - FD-VAL-02: reject FabricDomain with empty `servers` list → `INVALID_ARGUMENT`.
 - FD-VAL-03: reject FabricDomain with zero or >1 `virtual_networks` in Phase 1
   → `INVALID_ARGUMENT`.
 - FD-VAL-04: reject FabricDomain when referenced VN belongs to a different
   tenant → `PERMISSION_DENIED`.
-- FD-VAL-05: reject `ETHERNET_EW` when VN's NetworkClass is missing
-  `template_id` → `FAILED_PRECONDITION`.
+- FD-VAL-05: operator blocks `ETHERNET_EW`, with no AAP job, when a server has
+  no binding or the servers resolve to different templates.
 - FD-VAL-06: reject `INFINIBAND_EW` and `NVLINK` types → `UNIMPLEMENTED`.
-- Template resolution: operator resolves NetworkClass from VN, then
-  `template_id` from `east_west_config.ethernet_ew`.
+- Template resolution: operator maps each server to its BareMetalInstanceType,
+  then reads `fabric_bindings.ethernet_ew` for the VN's recorded Fabric Manager.
 - Condition transitions: `Ready=False` (Reason=Provisioning) → `Ready=True`
   on success; `Ready=False` (Reason=ProvisioningFailed) on failure.
 - Per-member status: all members report `ACTIVE` on success; failed members
@@ -691,7 +687,8 @@ equivalent to "create a Server Cluster in a VPC" with an additional resource.
 
 ### Integration Tests
 
-- Create NetworkClass with `east_west_config` → create FabricDomain CR →
+- With the east-west setting on and a bound BareMetalInstanceType, create
+  FabricDomain CR →
   verify condition transitions to `Ready=True` and `backend_id` is populated.
 - Delete FabricDomain → verify Server Cluster cleanup and condition removal.
 - Re-provision after failure: simulate AAP job failure → verify operator
@@ -701,14 +698,14 @@ equivalent to "create a Server Cluster in a VPC" with an additional resource.
 
 ### E2E Tests
 
-- Full lifecycle on netris-lab: create NetworkClass → create VN → create
+- Full lifecycle on netris-lab: bind BareMetalInstanceType → create VN → create
   FabricDomain → verify Netris Server Cluster exists in VPC → verify EW
   isolation (same-tenant ping succeeds, cross-tenant blocked) → resize
   servers → delete FabricDomain → verify cleanup.
 - VNet coexistence: create VPC → Server Cluster → OSAC Subnet → verify
   distinct VXLAN IDs, no conflicts (already validated on zeus12).
-- Error path: create FabricDomain with invalid `template_id` on NetworkClass →
-  verify `Ready=False` condition with `InvalidTemplate` reason.
+- Error path: create FabricDomain with an invalid template ID on
+  BareMetalInstanceType → verify `Ready=False` condition with `InvalidTemplate` reason.
 
 ---
 
@@ -776,8 +773,8 @@ non-uniform cases. For uniform deployments, a Phase 2/3 `type: multi` (or
 equivalent) achieves single-object atomic resize with the same schema. For
 non-uniform deployments (SuperPOD-style: storage off NVLink, different NVLink
 partition sizes per job), separate FabricDomains per fabric type are the
-natural model. The NetworkClass already has per-fabric config
-(`ethernet_ew`, `infiniband_ew`, `nvlink`), so the operator knows which
+natural model. Hardware bindings are per fabric type
+(`ethernet_ew`, later `infiniband_ew` and `nvlink`), so the operator knows which
 backends to call for each domain type — or for all of them under a `multi`
 type.
 
@@ -815,7 +812,7 @@ multi-fabric clarity; risks leaking `template_id` into every binding.
 
 | Stage | Criteria |
 |-------|----------|
-| **Dev Preview** | FabricDomain CRUD operations pass unit and integration tests. Condition-based lifecycle verified. NetworkClass `east_west_config` validated. |
+| **Dev Preview** | FabricDomain CRUD operations pass unit and integration tests. Condition-based lifecycle verified. East-west setting and template resolution validated. |
 | **Tech Preview** | Full lifecycle E2E on netris-lab: create → isolation verified → resize → delete. VNet coexistence with OSAC Subnets confirmed. Error paths tested (invalid template, missing VN, AAP timeout). No regressions in existing networking tests. |
 | **GA** | Production deployment with ≥2 tenants using FabricDomain for ≥30 days. Support procedures validated. Admin documentation published. No manual fabric-manager intervention required for standard operations. |
 
@@ -824,9 +821,9 @@ multi-fabric clarity; risks leaking `template_id` into every binding.
 FabricDomain is a new resource type with no existing instances to migrate.
 
 - **Upgrade:** Installing the new CRD and controller is additive. Existing
-  VirtualNetwork and Subnet resources are unaffected. NetworkClass gains new
-  optional fields (`east_west_config`, `supports_east_west_ethernet`); existing
-  NetworkClasses without these fields continue to work for N-S networking.
+  VirtualNetwork and Subnet resources are unaffected. The
+  east-west setting is off by default, and deployments that leave it off
+  continue to work for N-S networking.
 - **Downgrade:** Requires deleting all FabricDomain instances before removing
   the CRD. The operator must be scaled down before CRD removal to avoid
   reconciliation errors. VirtualNetwork and Subnet resources are unaffected
@@ -863,7 +860,7 @@ FabricDomain is a new resource type with no existing instances to migrate.
 **Recovery:**
 
 - If a FabricDomain is stuck in `Ready=False`: check the condition message,
-  fix the underlying issue (Netris connectivity, template_id, VN existence),
+  fix the underlying issue (Netris connectivity, template binding, VN existence),
   and the operator will re-reconcile automatically.
 - If the Netris Server Cluster was manually deleted: delete and re-create the
   FabricDomain to re-provision.
@@ -880,12 +877,12 @@ FabricDomain is a new resource type with no existing instances to migrate.
 - **Resource name:** FabricDomain. "Domain" implies isolation boundary
   (broadcast domain, routing domain); "fabric" scopes it to the physical
   interconnect layer. Decided before merge per reviewer recommendation.
-- **Typed `EastWestConfig` messages** (not generic `map<string,string>`). OSAC
-  conventions prefer typed structures over maps in CRDs for validation,
-  documentation, and schema evolution.
-- **`network_class` removed from FabricDomainSpec.** OSAC deployments have one
-  NetworkClass; FabricDomain inherits it from the associated VirtualNetwork.
-  Avoids redundancy and NC mismatch between VN and FD.
+- **Hardware profile on BareMetalInstanceType.** The template depends on the
+  servers' hardware, so it is bound to their type, not to the deployment or the
+  FabricDomain.
+- **No manager field on FabricDomainSpec.** OSAC deployments have one Fabric
+  Manager; FabricDomain inherits it from the associated VirtualNetwork.
+  Avoids redundancy and a mismatch between VN and FD.
 
 ## Infrastructure Needed
 

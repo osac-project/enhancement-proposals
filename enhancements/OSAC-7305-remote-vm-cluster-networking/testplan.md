@@ -17,7 +17,7 @@ Implementation-owned cases are `[DEV]`; deployed cross-component user journeys a
 |----|----------|----|----------|------|-------|
 | TC-R1-01 | Multiple day-2 VM hosts become ready without an operator restart | IC-6 | critical | E2E | [QE] |
 | TC-R1-02 | Removing an unused `WorkloadCluster` stops its readiness probes | IC-6 | high | E2E | [QE] |
-| TC-R1-03 | Adding a VM-hosting cluster needs no `NetworkClass` change | IC-2 | high | E2E | [QE] |
+| TC-R1-03 | Adding a VM-hosting cluster needs no networking settings change or operator restart | IC-2 | high | E2E | [QE] |
 | TC-R1-04 | Resources that must stay on the management cluster never land on a VM-hosting cluster | IC-6 | high | component-integration | [DEV] |
 | TC-R2-01 | A prepared cluster reports `TenantNetworkingReady=True`, and a second tenant needs no new preparation | IC-1 | critical | E2E | [QE] |
 | TC-R2-02 | Each unmet prerequisite reports its own reason and names the object (parameterized) | IC-1 | high | E2E | [QE] |
@@ -85,7 +85,7 @@ Implementation-owned cases are `[DEV]`; deployed cross-component user journeys a
 
 **Expected:** No new networking readiness probes contact `vw2` after removal. The probe schedule still runs for other registered targets. Placement owns refusal to remove an assigned target (TC-R6-01); this case does not assert changes to VM or storage watches.
 
-#### TC-R1-03: Adding a VM-hosting cluster needs no `NetworkClass` change
+#### TC-R1-03: Adding a VM-hosting cluster needs no networking settings change or operator restart
 
 | Interface Change | Priority | Tier | Owner | Automation |
 |-----------------|----------|------|-------|------------|
@@ -93,12 +93,12 @@ Implementation-owned cases are `[DEV]`; deployed cross-component user journeys a
 
 ##### Additional Preconditions
 
-- A fresh installation with one `Hub` (`hub`) and a `NetworkClass` that names no cluster.
+- A fresh installation with one `Hub` (`hub`) and networking settings that name no VM-hosting cluster.
 - `vw1` is prepared for tenant networking before registration.
 
-**Steps:** 1. Record the `NetworkClass` `metadata.generation`, `spec`, and `resourceVersion` → 2. Register `WorkloadCluster` `vw1` and wait for its condition → 3. Create a tenant assigned to `vw1` and a VM → 4. Re-read the `NetworkClass`
+**Steps:** 1. Record the Helm release revision, its `global.networking` values, and the name and restart count of the operator pod → 2. Register `WorkloadCluster` `vw1` and wait for its condition → 3. Create a tenant assigned to `vw1` and a VM → 4. Read the values of step 1 again
 
-**Expected:** The `NetworkClass` is unchanged (same `resourceVersion`); `status.hub` still names `hub` and `status.state` stays `READY`; the tenant's `VirtualNetwork` and `Subnet` are created on `main` and the VM runs on `vw1`.
+**Expected:** The Helm release revision, the `global.networking` values, and the operator pod are the same, with no restart. The tenant's `VirtualNetwork` and `Subnet` are created on `main` and the VM runs on `vw1`.
 
 #### TC-R1-04: Resources that must stay on the management cluster never land on a VM-hosting cluster
 
@@ -144,7 +144,7 @@ Implementation-owned cases are `[DEV]`; deployed cross-component user journeys a
 ##### Additional Preconditions
 
 - `WorkloadCluster` `vw1` registered and reachable; exactly one prerequisite is removed per row.
-- For the last seven rows, the deployment's `NetworkClass` selects the secondary Kubernetes Manager and `vw1` was prepared with its prerequisites.
+- For the last seven rows, the deployment selects the secondary Kubernetes Manager (`global.networking.secondaryK8sManager`) and `vw1` was prepared with its prerequisites.
 
 ##### Steps
 
@@ -222,7 +222,7 @@ failed check.
 |-----------------|----------|------|-------|------------|
 | IC-1 | high | Envtest | [DEV] | automated |
 
-**Steps:** 1. Provide registered and reachable `vw1` whose `cudn_evpn` prerequisites pass and whose secondary manager's prerequisites are absent, with a `NetworkClass` that records no secondary Kubernetes Manager → 2. Run the probe → 3. Use a `NetworkClass` that records `status.networkManagers.secondaryKubernetes` and run the probe → 4. Add the prerequisites to the target fixture one at a time in checklist order (the KubeVirt IPAM extensions API with its controller, the KubeMacPool webhook, the OpenPERouter API with `l3vnis`, `l2vnis`, `underlays` and `routernodeconfigurationstatuses`, an `Underlay` with a healthy `RouterNodeConfigurationStatus` on every VM-capable node, the NMState API, MultiNetworkPolicy), running the probe after each
+**Steps:** 1. Provide registered and reachable `vw1` whose `cudn_evpn` prerequisites pass and whose secondary manager's prerequisites are absent, with operator settings that select no secondary Kubernetes Manager → 2. Run the probe → 3. Start the operator with a secondary Kubernetes Manager selected and run the probe → 4. Add the prerequisites to the target fixture one at a time in checklist order (the KubeVirt IPAM extensions API with its controller, the KubeMacPool webhook, the OpenPERouter API with `l3vnis`, `l2vnis`, `underlays` and `routernodeconfigurationstatuses`, an `Underlay` with a healthy `RouterNodeConfigurationStatus` on every VM-capable node, the NMState API, MultiNetworkPolicy), running the probe after each
 
 **Expected:** Step 2 reports `TenantNetworkingReady=True/PrerequisitesMet` and reads none of the secondary manager's prerequisites. Step 3 reports `False/IPAMClaimsNotAvailable`. In step 4 the reason follows the checklist order (`KubeMacPoolNotAvailable`, `OpenPERouterNotInstalled`, `UnderlayNotReady`, `NMStateNotInstalled`, `MultiNetworkPolicyNotEnabled`), and the condition becomes `True/PrerequisitesMet` only after the last.
 

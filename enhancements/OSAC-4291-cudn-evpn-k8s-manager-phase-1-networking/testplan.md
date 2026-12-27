@@ -20,7 +20,7 @@ Source references below are relative to the `osac-project/osac` checkout, not th
 
 | Lane | Working directory and proposed command/procedure | Prerequisites and dependency boundary |
 |---|---|---|
-| H | `osac-installer/`: `python3 scripts/test-networking-values.py` | Python and Helm; chart render checks only, no cluster. Extend the registration assertions if needed. NetworkClass resolution is checked separately in O. |
+| H | `osac-installer/`: `python3 scripts/test-networking-values.py` | Python and Helm; chart render checks only, no cluster. Extend the registration assertions if needed. Manager resolution is checked separately in O. |
 | O | `osac-operator/`: `make test` | Go and downloadable Envtest assets. Real ephemeral API server/etcd; fake AAP and fulfillment clients. No Kind, manager role, OVN, or Netris data plane. |
 | K | `osac-aap/tests/integration/`: `uv run ansible-playbook targets/cudn_evpn/tasks/baseline.yml -e '@common_vars.yml'` | Run `./setup_test_env.sh` first on disposable Kind and `./teardown_test_env.sh` afterward. Python/uv, Ansible collections, Kind and a container runtime. Real Kubernetes API and role subprocesses; fake CUDN/VTEP CRDs and injected readiness, no AAP/OVN/EVPN. The owner-lookup cases also install the OSAC Subnet CRD from `osac-operator/config/crd/bases/osac.openshift.io_subnets.yaml` and create labeled owner Subnet fixtures; the existing target must be extended for those reads. The target refuses pre-existing CUDN/VTEP CRDs. |
 | N | `osac-aap/tests/integration/`: `uv run ansible-playbook targets/netris_fabric/tasks/baseline.yml -e '@common_vars.yml'` | Python/uv, Ansible collections and generated `common_vars.yml` (the setup script prepares it). Real generic playbook and Netris role; stateful `fixtures/netris/fake_netris.py`, unusable hub kubeconfig, no live Netris or switches. |
@@ -31,7 +31,7 @@ Source references below are relative to the `osac-project/osac` checkout, not th
 
 | Case | Tier / owner | Lane and concrete source/fixture | Coverage status for this revision |
 |---|---|---|---|
-| TC-R1-01 | Unit + Envtest / [DEV] | H registration templates; O `test/integration/networking_networkclass_test.go` is the related Kind suite, while `internal/controller/networkclass_controller_test.go` holds controller fixtures | Proposed render checks; O's unit/Envtest checks only, no claim to run the separate Kind suite. |
+| TC-R1-01 | Unit + Envtest / [DEV] | H registration templates; O `test/integration/networking_managers_test.go` is the related Kind suite, while `internal/controller/networking_managers_test.go` holds controller fixtures | Proposed render checks; O's unit/Envtest checks only, no claim to run the separate Kind suite. |
 | TC-R2-01 | Envtest / [DEV] | O `internal/controller/networking_resources_test.go`, `networking_wire_golden_test.go`; fake AAP job results | Existing runner; verify ordered launch and eligibility/status assertions. |
 | TC-R2-02 | Unit + Envtest / [DEV] | O `internal/networktask/result_test.go`, `vni_test.go`, controller networking fixtures | Existing runner; invalid output and deleting-holder cases require their listed assertions. |
 | TC-R3-01 | Unit + component integration / [DEV] | K `targets/cudn_evpn/tasks/baseline.yml`, `cases_hub_states.yaml`; `osac-aap/tests/unit/test_cudn_evpn_role.py` for planner checks | Existing target; injected readiness proves role handling, not OVN provisioning. |
@@ -54,7 +54,7 @@ Source references below are relative to the `osac-project/osac` checkout, not th
 
 Use this shared setup for TC-R4-01/02, TC-R6-01 and TC-DELETE-01. For TC-DELETE-01, stop setup after the VM in step 3 and leave the sibling empty; do not create the physical hosts in steps 4–5. Substitute deployment-approved IDs/CIDRs; commands are examples to run in the lab, not results of this PR.
 
-1. The Cloud Infrastructure Admin installs Netris and `cudn_evpn` using the [Netris prerequisites](/enhancements/OSAC-2434-netris-fabric-manager-networking/design.md#installation-prerequisites) and OSAC installer's EVPN overlays. Verify `oc get vtep tenant-vtep -o yaml`, `oc get routeadvertisements osac-evpn`, `oc get networkclass -A`, and `oc -n openshift-frr-k8s get frrconfiguration`. The VTEP must be Accepted, the NetworkClass Ready, and underlay BGP established. Use the supported `gateway_ipv4` mode; no `none` or `physical_first` override. Both Subnets must have non-empty physical pools.
+1. The Cloud Infrastructure Admin installs Netris and `cudn_evpn` using the [Netris prerequisites](/enhancements/OSAC-2434-netris-fabric-manager-networking/design.md#installation-prerequisites) and OSAC installer's EVPN overlays. Verify `oc get vtep tenant-vtep -o yaml`, `oc get routeadvertisements osac-evpn`, and `oc -n openshift-frr-k8s get frrconfiguration`. The VTEP must be Accepted and underlay BGP established. The VirtualNetwork created in step 2 must not wait with "waiting for network managers". Use the supported `gateway_ipv4` mode; no `none` or `physical_first` override. Both Subnets must have non-empty physical pools.
 2. Authenticate `osac` as the fixture tenant. Reserve `<vn-cidr>` and two non-overlapping Subnet CIDRs within it, satisfying the address-plan prefix limit and excluded-range plan. Create a dedicated VirtualNetwork and Subnets, waiting for each parent and the owner Subnet to become READY before continuing:
 
    ```bash
@@ -110,7 +110,7 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 
 - **Tier / owner:** Unit + Envtest / [DEV], lanes H and O.
 - Helm-render fixture selects Netris and `cudn_evpn`; no deployed installer is needed
-- Controller fixtures provide the rendered registrations and a new NetworkClass
+- Controller fixtures provide the rendered registrations and operator settings that select both managers
 
 ##### Steps
 
@@ -123,9 +123,9 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 ##### Expected Results
 
 - ConfigMap created with label `osac.openshift.io/network-k8s-manager: "true"`
-- `cudn_evpn` declares no capability, so a NetworkClass with it rejects ICMP rules (contract TC-CAP-03)
-- NetworkClass controller loads cudn_evpn as available k8s manager
-- A NetworkClass with Netris records `status.security_group_physical_noop` true, so CaaS surfaces that physical worker traffic is unfiltered
+- `cudn_evpn` declares no capability, so a deployment with it rejects ICMP rules (contract TC-CAP-03)
+- The operator resolves `cudn_evpn` as the k8s manager
+- With Netris the operator resolves `security_group_physical_noop` as declared, so CaaS surfaces that physical worker traffic is unfiltered
 
 ### R2: Fabric-to-k8s manager data dependency
 
@@ -138,8 +138,8 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 ##### Preconditions
 
 - **Tier / owner:** Envtest / [DEV], lane O.
-- NetworkClass with fabric_manager="netris", k8s_manager="cudn_evpn"
-- VirtualNetwork created with this NetworkClass
+- Operator settings with fabricManager `netris` and k8sManager `cudn_evpn`
+- A VirtualNetwork that records both managers
 - Mocked Netris fabric returning `l3_vni` from `create_virtual_network` and `network_segment: {type: evpn, l2_vni}` from `create_subnet`
 
 ##### Steps
@@ -231,7 +231,7 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 ##### Preconditions
 
 - **Tier / owner:** Component integration / [DEV]. `osac-aap/tests/integration/targets/cudn_evpn`.
-- NetworkClass with k8s_manager="cudn_evpn" and a VirtualNetwork
+- k8sManager `cudn_evpn` and a VirtualNetwork
 - One SecurityGroup in the VirtualNetwork
 - One owner Subnet and one VM ComputeInstance ID
 
@@ -262,7 +262,7 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 
 - **Tier / owner:** Component integration / [DEV]. `osac-aap/tests/integration/targets/cudn_evpn`, `baseline.yml` namespace fixtures.
 - The MultiNetworkPolicy CRD is installed in the fixture cluster.
-- NetworkClass with k8s_manager="cudn_evpn", a VirtualNetwork, one SecurityGroup, and one VM ComputeInstance ID
+- k8sManager `cudn_evpn`, a VirtualNetwork, one SecurityGroup, and one VM ComputeInstance ID
 
 ##### Steps
 
@@ -345,8 +345,8 @@ Use this procedure for TC-R6-01 twice: before any physical attachment and after 
 ##### Preconditions
 
 - **Tier / owner:** Component integration + Envtest / [DEV], lanes K and O.
-- NetworkClass with k8s_manager="cudn_evpn"
-- VirtualNetwork created with this NetworkClass
+- k8sManager `cudn_evpn`
+- A VirtualNetwork that records it
 - One Subnet already exists under this VirtualNetwork and owns the hub network
 - Install the OSAC Subnet CRD and use owner CR fixtures with the API-ID label, tenant and VirtualNetwork identity; the role reads them through the real Kubernetes API
 
@@ -546,7 +546,7 @@ Traces to contract FR-13 and [TC-CAP-03](/enhancements/OSAC-1433-network-manager
 ##### Preconditions
 
 - **Tier / owner:** Component integration / [DEV], lane F; `fulfillment-service/it/it_networking_design_test.go` (`TC-SG-ICMP-01`).
-- The fixture reports a READY NetworkClass with `security_group_icmp: false`, as Netris plus `cudn_evpn` derives. Fulfillment, PostgreSQL and Keycloak are real; readiness/capability is fixture-controlled, no AAP or VM runs.
+- Fulfillment runs with provider networking enabled and ICMP rules unsupported, as the chart derives for Netris plus `cudn_evpn`; the Capabilities response reports `networking.security_group_icmp` false. Fulfillment, PostgreSQL and Keycloak are real; no AAP or VM runs. Lane F disables provider networking, where ICMP rules are only stored, so there the spec checks that they are accepted; the rejection is checked by the unit tests in `fulfillment-service/internal/servers`.
 
 ##### Steps
 
@@ -556,9 +556,9 @@ Traces to contract FR-13 and [TC-CAP-03](/enhancements/OSAC-1433-network-manager
 
 ##### Expected Results
 
-- The API rejects ICMP rules when the resolved capability is false and accepts `all`
+- The API rejects ICMP rules when `networking.security_group_icmp` is false and accepts `all`
 - No manager task is needed to reject the invalid rule
-- This proves API semantics only. ICMP packet delivery with `all` belongs to deployed connectivity tests; a capable NetworkClass reaching READY through real AAP is a separate coverage gap
+- This proves API semantics only. ICMP packet delivery with `all` belongs to deployed connectivity tests; ICMP rules applied by capable managers through real AAP are a separate coverage gap
 
 
 ### Subnet Deletion: Ordered cleanup prevents stale VRFs

@@ -140,7 +140,7 @@ All new resources **must** include tenant isolation metadata:
 `osac.openshift.io/tenant` for tenant scoping, `osac.openshift.io/owner-reference`
 for resource hierarchy. Describe how OPA policies enforce isolation at
 runtime, and note visibility constraints (can a tenant see resources from
-other tenants? platform-defined resources like NetworkClass?). If no RBAC
+other tenants? platform-defined resources like ExternalIPPool?). If no RBAC
 or tenancy changes are needed: "No RBAC or tenancy changes required." with
 brief justification.
 

@@ -3,7 +3,7 @@ title: image-management
 authors:
   - yblum@redhat.com
 creation-date: 2026-05-26
-last-updated: 2026-05-26
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-979
 see-also:
@@ -753,7 +753,7 @@ Leverage the proposed CatalogItems system to present images as catalog entries r
 
 ### Alternative 3: ImageClass + ComputeImage (Two-Resource Model)
 
-Introduce an `ImageClass` resource (like NetworkClass) representing different image backends or registries, with ComputeImage referencing an ImageClass.
+Introduce an `ImageClass` resource representing different image backends or registries, with ComputeImage referencing an ImageClass.
 
 **Deferred**: For the first milestone with a single registry and metadata-only management, ImageClass adds complexity without clear benefit. If OSAC later supports multiple registries with different capabilities (e.g., scanning-enabled vs. basic), ImageClass can be introduced as a backward-compatible addition.
 

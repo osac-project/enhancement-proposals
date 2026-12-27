@@ -3,7 +3,7 @@ title: metadata-display-name
 authors:
   - ushkalim@redhat.com
 creation-date: 2026-08-02
-last-updated: 2026-08-04
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-2921
 prd:
@@ -24,13 +24,13 @@ This design adds optional `display_name` and `description` fields to the
 shared `Metadata` message in fulfillment-service, persists them as first-class
 database columns on every object table, implements List `order` support (today
 hardcoded to `id`), and removes per-resource `title`/`description` fields from
-the twelve object types that currently define them — with a one-shot data
+the eleven object types that currently define them — with a one-shot data
 migration. See [PRD](prd.md) for detailed requirements.
 
 ## Motivation
 
 OSAC objects already expose `metadata.name`, but that field is constrained to
-DNS-label format. Twelve object types worked around this with per-type
+DNS-label format. Eleven object types worked around this with per-type
 `title` and/or `description` fields — some on `spec`, some as flat fields —
 while most types (ComputeInstance, VirtualNetwork, Subnet, PublicIP, and
 others) have no friendly label at all. Naming discussions recur for each new
@@ -64,7 +64,7 @@ changes, not proto-only edits.
   this Update path and retain their create-time-only contract.
 - Implement List `order` plumbing end-to-end so clients can sort by
   `metadata.display_name` (and `metadata.name`, `id`). [Locked: D6]
-- Remove resource-level `title`/`description` from all twelve affected types
+- Remove resource-level `title`/`description` from all eleven affected types
   in one release, migrating existing values into Metadata. [Locked: D1, D4]
 - Update CLI table definitions, List docs, E2E helpers, and generated
   osac-operator API bindings to the new fields. [Locked: D10]
@@ -93,7 +93,7 @@ but currently ignored List `order` parameter so sorting by
 `metadata.display_name` works.
 
 Remove `title`/`description` (or `description` alone for InstanceType) from
-the twelve types listed below, reserve the old proto field numbers and names,
+the eleven types listed below, reserve the old proto field numbers and names,
 and migrate stored values from `data` JSON into the new columns in the same
 release.
 
@@ -172,7 +172,7 @@ resource.
 
 ### API Extensions
 
-No new gRPC services or CRDs. Changes are to shared Metadata and twelve
+No new gRPC services or CRDs. Changes are to shared Metadata and eleven
 existing object messages (public and private).
 
 **Modified shared type:**
@@ -190,7 +190,6 @@ existing object messages (public and private).
 | Role | `spec.title`, `spec.description` |
 | IdentityProvider | `spec.title`, `spec.description` |
 | InstanceType | `spec.description` |
-| NetworkClass | `title`, `description` |
 | HostType | `title`, `description` (not nested interface `description`) |
 | ClusterTemplate | `title`, `description` |
 | ComputeInstanceTemplate | `title`, `description` |
@@ -217,11 +216,10 @@ ships.
 |-------------------------|---------------|--------------|-------|
 | `project.ts` `CreateProjectBody.spec.title` | `spec.title` | `metadata.display_name` | Required in UI create body today → becomes optional Metadata |
 | `project.ts` `CreateProjectBody.spec.description` | `spec.description` | `metadata.description` | |
-| `networking.ts` NetworkClass `title` / `description` | top-level | `metadata.display_name` / `metadata.description` | |
 | `identity-provider.ts` `spec.title` | `spec.title` | `metadata.display_name` | |
 | `storage-tier.ts` `metadata.description` | already on metadata | `metadata.description` | Aligns with this design |
 | `storage-tier.ts` `spec.displayName` | `spec.displayName` | `metadata.display_name` | **Deviation:** UI placed friendly name on spec; backend standard is Metadata — UI should move to `metadata.display_name` |
-| Catalog / template pages (when bound to live API) | flat `title` | `metadata.display_name` | Same consolidation as NetworkClass |
+| Catalog / template pages (when bound to live API) | flat `title` | `metadata.display_name` | Same consolidation |
 | FieldDefinition `display_name` | N/A | unchanged | Different concept (catalog field labels) |
 
 **Justification for StorageTier deviation:** Backend Metadata is the
@@ -351,7 +349,7 @@ This enhancement:
 ### Server and test updates
 
 - Update unit tests that set/assert `.Title` / `.Description` /
-  `spec.title` on the twelve types to use Metadata fields
+  `spec.title` on the eleven types to use Metadata fields
   [Codebase: fulfillment-service/internal/servers/*_test.go].
 - No per-type business logic is required beyond proto regeneration and
   test/fixture updates; GenericDAO handles persistence.
@@ -363,7 +361,7 @@ Update CEL column expressions in
 `this.title`, `this.spec.title`, or `this.spec.description` to
 `this.metadata.display_name` / `this.metadata.description` (including
 public and private Role, Project, IdentityProvider, InstanceType,
-NetworkClass, templates, and catalog items).
+templates, and catalog items).
 
 ### Downstream components
 
@@ -420,7 +418,7 @@ established SecurityGroup flow.
 
 No RBAC or tenancy changes required. `display_name` and `description`
 inherit the parent object's tenant/project visibility and existing OPA
-policies. Platform-defined objects (NetworkClass, HostType, catalog items,
+policies. Platform-defined objects (HostType, catalog items,
 templates) remain visible under current platform rules.
 
 ### Observability and Monitoring
@@ -435,7 +433,7 @@ Migration progress is observed via normal migration runner logs.
 
 | Risk | Mitigation |
 |------|------------|
-| Breaking API for twelve types | One release with reserved fields; coordinate E2E and UI; changelog callout |
+| Breaking API for eleven types | One release with reserved fields; coordinate E2E and UI; changelog callout |
 | Truncation of Project descriptions > 256 | Truncate at migration; emit per-type count warning (no content); document in release notes |
 | Accidental deletion of nested title/description | Path-specific JSON cleanup only; tests assert excluded nested fields remain |
 | Unstable List pages when display_name duplicates | Implicit secondary `id asc` on ordered lists |
@@ -507,7 +505,7 @@ notes and emit migration-time warnings with per-type truncated counts.
 - List order parses `metadata.display_name desc` and rejects unknown fields.
 - List order with `metadata.display_name` appends secondary `id asc` when
   `id` is not already present.
-- Server tests for the twelve types create/update without title fields and
+- Server tests for the eleven types create/update without title fields and
   assert Metadata values, with Update coverage limited to resource APIs that
   support it.
 - Migration unit/integration test: seed rows with flat and spec title/
@@ -524,7 +522,7 @@ notes and emit migration-time warnings with per-type truncated counts.
 
 - Create Project / ComputeInstanceCatalogItem with display_name; List with
   filter and order; Update clear; Get confirms empty string.
-- Create NetworkClass with display_name; List with filter and order; Get
+- Create ExternalIPPool with display_name; List with filter and order; Get
   confirms the value. Changing it requires delete and recreate.
 - List with duplicate `display_name` values and `order=metadata.display_name`
   returns stable pages across offset/limit (no duplicates/skips).

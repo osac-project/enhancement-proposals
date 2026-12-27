@@ -3,7 +3,7 @@ title: osac-mcp-server-for-infrastructure-provisioning
 authors:
   - Tommy Hughes
 creation-date: 2026-10-01
-last-updated: 2026-10-01
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-5731
 prd:
@@ -319,8 +319,8 @@ error details; it never silently replaces a resource. [Locked: D34-D35]
 MCP networking tools expose only the accepted connected IPv4 contract:
 VirtualNetwork, Subnet, and SecurityGroup create/read/delete; ExternalIP and
 ExternalIPAttachment for inbound exposure; and NATGateway for outbound egress.
-NetworkClass and ExternalIPPool remain provider-managed prerequisites, not
-tenant mutation tools. Network and workload-create inputs reject IPv6,
+The networking settings and ExternalIPPool remain provider-managed
+prerequisites, not tenant mutation tools. Network and workload-create inputs reject IPv6,
 dual-stack, extra workload attachments, and in-place networking updates even
 where legacy public fields or validation paths still accept them. Existing
 public APIs retain tenant, owner-reference, readiness, and dependency checks;

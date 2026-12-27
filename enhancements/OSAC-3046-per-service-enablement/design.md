@@ -3,7 +3,7 @@ title: per-service-enablement
 authors:
   - htayrie@redhat.com
 creation-date: 2026-08-26
-last-updated: 2026-12-02
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-3046
 prd:
@@ -132,19 +132,23 @@ The `CapabilitiesGetResponse` message is extended with an `enabled_services` fie
 message CapabilitiesGetResponse {
   AuthnCapabilities authn = 1;
   repeated string enabled_services = 2;
-  NetworkingCapabilities networking = 3;
+  bool networking_provisioning_enabled = 3; // private API only
+  NetworkingCapabilities networking = 4;
 }
 
 message NetworkingCapabilities {
   bool secondary_interfaces = 1;
+  bool security_group_icmp = 2;
+  bool east_west_ethernet = 3;
+  NetworkingInstallation installation = 4; // private API only
 }
 ```
 
 The `enabled_services` field contains the lowercase service names that are currently active (e.g., `["caas", "vmaas"]`). This field is populated from the fulfillment-service's startup configuration and is immutable at runtime — changes require a `helm upgrade` and service restart.
 
-The `networking` field sits next to `enabled_services` on both APIs and carries the networking capability that [Unified Networking](/enhancements/OSAC-1433-unified-networking/design.md#networkclass) defines: `secondary_interfaces` is true exactly when the deployment offers VirtualNetworks for the secondary interfaces of VMs and its NetworkClass is READY. `osac get capabilities` prints it, and the UI uses it to show or hide the controls for secondary interfaces. Unlike `enabled_services`, the networking part can change at runtime: it turns true when the NetworkClass becomes READY. The UI therefore re-reads Capabilities when it opens a networking or VM create page. Unified Networking owns its meaning and when it is true; this design only carries it in the response.
+The `networking` field sits next to `enabled_services` on both APIs and carries the networking capabilities that [Unified Networking](/enhancements/OSAC-1433-unified-networking/design.md#networking-settings) defines: `secondary_interfaces` is true exactly when the deployment offers VirtualNetworks for the secondary interfaces of VMs, `security_group_icmp` when SecurityGroup rules can use protocol ICMP, and `east_west_ethernet` when Ethernet east-west FabricDomains can be created. The private API also returns `installation`: the configured manager names, the tenant defaults, and the Subnet address plan, for provider admins. `osac get capabilities` prints the networking capabilities, and the UI uses them to show or hide the matching controls. Like `enabled_services`, the networking part comes from the startup configuration and does not change at runtime. Unified Networking owns its meaning; this design only carries it in the response.
 
-No new gRPC services are introduced. No existing resources owned by other teams are modified. The only proto changes are the additions of `enabled_services` and `networking` to the existing `CapabilitiesGetResponse` message.
+No new gRPC services are introduced. No existing resources owned by other teams are modified. The only proto changes are the additions of `enabled_services`, `networking_provisioning_enabled` (private), and `networking` to the existing `CapabilitiesGetResponse` message.
 
 ## UX Alignment
 
@@ -455,7 +459,7 @@ The existing `bmf.enabled` Chart.yaml condition gates the entire bare-metal-fulf
 
 #### UI Behavior
 
-The osac-ui web console consumes the Capabilities endpoint's `enabled_services` field to determine which navigation items and pages to render. The specific UX treatment (hidden vs. grayed-out) is pending a UX team decision (see Open Questions §1). The UI fetches capabilities on initial load and keeps `enabled_services` for the session duration; it reads the `networking` part again when a networking or VM create page opens ([UI design](ui-design.md)).
+The osac-ui web console consumes the Capabilities endpoint's `enabled_services` field to determine which navigation items and pages to render. The specific UX treatment (hidden vs. grayed-out) is pending a UX team decision (see Open Questions §1). The UI fetches capabilities on initial load and keeps them for the session duration ([UI design](ui-design.md)).
 
 #### MaaS
 
@@ -605,7 +609,7 @@ Should AAP instance groups be disabled when their corresponding service is disab
 - `UnknownServiceHandler` returns `codes.Unavailable` with the correct service name for calls to known-but-disabled services, and falls through to `codes.Unimplemented` for genuinely unknown services.
 - REST gateway `registerHandlers` returns the expected handler set for each `serviceFlags` combination.
 - Capabilities `Get` returns the correct `enabled_services` list for each configuration.
-- Capabilities `Get` returns `networking.secondary_interfaces` true only with a READY NetworkClass that has `secondary_k8s_manager` and provider networking enabled, and false otherwise, on both APIs.
+- Capabilities `Get` returns `networking.secondary_interfaces` true only with `global.networking.secondaryK8sManager` set and provider networking enabled, and false otherwise, on both APIs; `security_group_icmp` and `east_west_ethernet` follow the networking settings; `networking.installation` and `networking_provisioning_enabled` are in the private response only.
 - HostTypes `List` filters bare-metal host types when BMaaS is disabled, virtual host types when VMaaS is disabled, and returns empty when both are disabled.
 - HostTypes `Get` returns `codes.NotFound` for a host type that belongs to a disabled service.
 

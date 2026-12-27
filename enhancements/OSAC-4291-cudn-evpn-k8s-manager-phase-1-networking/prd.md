@@ -35,7 +35,7 @@ The OVN EVPN spike (OSAC-1717) validated the technical approach: VMs can join th
 - **Fabric-to-k8s manager data dependency** — subnet provisioning must ensure the fabric manager completes and provides network segment identifiers before the k8s manager begins, using a manager-agnostic interface [Clarify: R1.Q3, R2.Q5, D7] [User]
 - **Automatic overlay network provisioning** on hosting clusters that bridges VMs to the physical fabric when a VirtualNetwork/Subnet is created [Clarify: R2.Q1]
 - **VM-to-fabric connectivity** — VMs are discoverable and directly reachable from bare-metal servers on the physical fabric (both L2 same-subnet and L3 cross-subnet scenarios)
-- **Single-subnet-per-VirtualNetwork constraint for this k8s manager** — when a VirtualNetwork uses a NetworkClass with this k8s manager, the system rejects additional subnet creation with a clear error [Clarify: R1.Q4, D4]
+- **Single-subnet-per-VirtualNetwork constraint for this k8s manager** — when the deployment selects this k8s manager, the system rejects additional subnet creation with a clear error [Clarify: R1.Q4, D4]
 - **Non-conflicting IP address assignment** — VMs receive IP addresses that do not conflict with fabric DHCP allocations [Clarify: R1.Q5]
 - **Installation prerequisites documentation** — Cloud Infrastructure Admin must complete documented infrastructure prerequisites to enable physical fabric connectivity before creating the first VirtualNetwork [Clarify: R2.Q2, R2.Q3, D6] [User]
 - **Diagnostic tooling documentation** — documented tools for Cloud Infrastructure Admins to verify network segment state and troubleshoot connectivity issues [Clarify: R3.Q2]
@@ -88,7 +88,7 @@ The following are out of scope for Phase 1:
 
 - OCP workers have network connectivity to the fabric. [Clarify: R2.Q3]
 
-- A NetworkClass exists with both fabric and k8s managers configured, enabling dual-dispatch provisioning.
+- The deployment's networking settings select both a fabric and a k8s manager, enabling dual-dispatch provisioning.
 
 - Fabric-level SecurityGroups (ACL rules) apply to fabric-bridged VM traffic when the Fabric Manager enforces them. The Netris manager does not: its SecurityGroup tasks are documented no-ops, and `cudn_evpn` enforces SecurityGroups on the VM-hosting cluster with NetworkPolicy.
 
@@ -96,8 +96,8 @@ The following are out of scope for Phase 1:
 
 ## Acceptance Criteria
 
-- [ ] A NetworkClass with `fabric_manager: "netris"` and `k8s_manager: "cudn_evpn"` can be created and transitions to READY state
-- [ ] Creating a VirtualNetwork + Subnet with this NetworkClass provisions both Netris VNet and overlay network on OCP
+- [ ] A deployment can be installed with Netris as its fabric manager and `cudn_evpn` as its k8s manager, and networking resources become READY
+- [ ] Creating a VirtualNetwork + Subnet in this deployment provisions both Netris VNet and overlay network on OCP
 - [ ] VMs deployed on the subnet receive IP addresses that do not conflict with Netris DHCP allocations
 - [ ] VMs are discoverable and directly reachable from bare-metal servers on the physical fabric (both L2 same-subnet and L3 different-subnet scenarios)
 - [ ] FRR diagnostic commands show correct VNI state on OCP workers
@@ -110,9 +110,9 @@ The following are out of scope for Phase 1:
 
 - **OSAC-1717 (K8s Manager — OVN-Kubernetes EVPN Spike):** Validates OVN EVPN technical approach. Status: Closed.
 
-- **OSAC-1433 (Unified Networking Architecture):** Provides foundation for NetworkClass, dispatcher, k8s manager registration pattern. This design extends OSAC-1433 with the OVN EVPN k8s manager section. [Clarify: R3.Q4, D10]
+- **OSAC-1433 (Unified Networking Architecture):** Provides foundation for the networking settings, dispatcher, k8s manager registration pattern. This design extends OSAC-1433 with the OVN EVPN k8s manager section. [Clarify: R3.Q4, D10]
 
-- **OSAC-1440 (Dispatcher Core):** Provides dispatcher infrastructure for routing networking operations to fabric and k8s managers based on NetworkClass configuration.
+- **OSAC-1440 (Dispatcher Core):** Provides dispatcher infrastructure for routing networking operations to fabric and k8s managers based on the networking settings.
 
 - **Fabric Manager (Netris):** Must support VPC/VNet provisioning with network segment identifier allocation and API return. Physical infrastructure configuration is manual.
 

@@ -3,7 +3,7 @@ title: vmaas-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-07-08
-last-updated: 2026-12-15
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-1435
   - https://redhat.atlassian.net/browse/OSAC-6121
@@ -104,7 +104,7 @@ OSAC writes no network configuration into the guest; the image or the tenant tur
 
 ### Workflow Description
 
-Actors: the Tenant User (public gRPC API or `osac` CLI) and the [components](#component-responsibilities). Starting state: provider networking is enabled, the NetworkClass is READY, and the [creation readiness gates](/enhancements/OSAC-1433-unified-networking/design.md#creation-readiness-gates) pass (including `DefaultNetworkingReady`); for automatic access, a READY ExternalIPPool has free capacity ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#automatic-external-access)); for a secondary interface, the NetworkClass selects a Kubernetes Manager for secondary-role VirtualNetworks ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#networkclass)), so the tenant has a READY Subnet and SecurityGroup on such a VirtualNetwork.
+Actors: the Tenant User (public gRPC API or `osac` CLI) and the [components](#component-responsibilities). Starting state: provider networking is enabled, and the [creation readiness gates](/enhancements/OSAC-1433-unified-networking/design.md#creation-readiness-gates) pass (including `DefaultNetworkingReady`); for automatic access, a READY ExternalIPPool has free capacity ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#automatic-external-access)); for a secondary interface, the deployment selects a Kubernetes Manager for secondary-role VirtualNetworks ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#networking-settings)), so the tenant has a READY Subnet and SecurityGroup on such a VirtualNetwork.
 
 #### Create
 
@@ -628,8 +628,8 @@ Tenant RBAC: OPA scopes ComputeInstances, ExternalIPs, and ExternalIPAttachments
 | Risk | Mitigation |
 |---|---|
 | A manager returns a namespace whose primary network is not the Subnet's. | OSAC's TC-DESC-01 ([contract test plan](/enhancements/OSAC-1433-network-manager-integration-contract-networking/testplan.md)) and the `vm` conformance profile; `WaitingForIPAddress` and `IPAddressNotFound` show it. |
-| The NetworkClass selects no OSAC Kubernetes Manager. | VMaaS cannot be enabled, so ComputeInstance calls fail with `UNAVAILABLE` ([Network attachment and validation](#network-attachment-and-validation)). |
-| The NetworkClass selects no Kubernetes Manager for secondary-role VirtualNetworks. | No such VirtualNetwork can be created ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#virtualnetwork)), so no request can contain a secondary entry; VMs have their primary interface only. |
+| The deployment selects no OSAC Kubernetes Manager. | VMaaS cannot be enabled, so ComputeInstance calls fail with `UNAVAILABLE` ([Network attachment and validation](#network-attachment-and-validation)). |
+| The deployment selects no Kubernetes Manager for secondary-role VirtualNetworks. | No such VirtualNetwork can be created ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#virtualnetwork)), so no request can contain a secondary entry; VMs have their primary interface only. |
 | A secondary-role manager returns a network that is not the Subnet's, or assigns no address on a DHCP Subnet. | The contract's `vm_secondary` conformance profile ([contract §4.11](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#411-conformance-tests)); the interface gets no address, which `WaitingForIPAddress` and `IPAddressNotFound` show. |
 | The guest does not run DHCP on a secondary interface. | Documented ([Guest network configuration](#guest-network-configuration)). The interface is unreachable until the tenant turns on DHCP, and with a QEMU guest agent the VM is not Ready until then; [Support Procedures](#support-procedures) tell this case apart from a network fault. |
 | Without a network configuration from OSAC, an image runs DHCP on a secondary interface instead of the primary one, and the VM has no default route. | The primary interface is always the first; lab gate 1 ([Graduation Criteria](#graduation-criteria)) checks it on the supported images. |
@@ -683,7 +683,7 @@ These cases are not normative yet: the body describes the normal flow and does n
 | Query the Kubernetes Manager's DHCP for the primary interface's address. | KubeVirt already reports it. |
 | On a DHCP Subnet, the Fabric Manager's DHCP serves secondary interfaces, and OSAC reads each address with a lease query. | Every Fabric Manager would need VM DHCP and a lease query, and the cluster could not enforce the address; the Kubernetes Manager assigns the address instead, as on the primary path, and KubeVirt reports it ([manager design](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#alternatives-not-implemented)). |
 
-Alternatives at the architecture level (network profiles on the NetworkClass, a separate network type for secondary interfaces, telling the Fabric Manager the interface role): [Unified](/enhancements/OSAC-1433-unified-networking/design.md#alternatives-not-implemented) and [contract §6](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#6-alternatives-considered).
+Alternatives at the architecture level (admin-defined network profiles, a separate network type for secondary interfaces, telling the Fabric Manager the interface role): [Unified](/enhancements/OSAC-1433-unified-networking/design.md#alternatives-not-implemented) and [contract §6](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#6-alternatives-considered).
 
 ## Test Plan
 

@@ -3,7 +3,7 @@ title: storage-connectivity-through-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-11-05
-last-updated: 2026-11-17
+last-updated: 2026-12-27
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-5073
 prd:
@@ -72,9 +72,9 @@ hold every piece of a path but never apply them to storage:
   Every conformant Fabric Manager implements it; the only capabilities are `eastWestEthernet` and
   `security_group_icmp`.
 - `global.networking.excludedIpv4Cidrs` holds "canonical IPv4 CIDRs (default empty) that the provider's
-  infrastructure uses". A VirtualNetwork or ExternalIPPool CIDR that overlaps one is rejected, and "The
-  fulfillment service refuses to start when the setting overlaps the NetworkClass default
-  `virtual_network_ipv4_cidr`, an existing VirtualNetwork, or an ExternalIPPool"
+  infrastructure uses". A VirtualNetwork or ExternalIPPool CIDR that overlaps one is rejected. A
+  rollout fails when the setting overlaps the default VirtualNetwork CIDR (the Helm render fails), or an
+  existing VirtualNetwork or ExternalIPPool (the fulfillment service refuses to start)
   ([Unified](/enhancements/OSAC-1433-unified-networking/design.md#virtualnetwork)).
 
 Cluster networks are not checked against excluded ranges. The CaaS design rejects a Cluster whose pod and
@@ -102,7 +102,7 @@ every default Cluster create there ([Known gaps](#known-gaps), [Locked: D10]).
 
 ### Non-Goals
 
-- A new storage CIDR field, NetworkClass field, capability, or manager task. [Locked: D3]
+- A new storage CIDR field, networking setting, capability, or manager task. [Locked: D3]
 - A creation gate for workloads on a VirtualNetwork without a NATGateway. [Locked: D4]
 - Dedicated storage networks or second NICs (OSAC-6121, open EP PRs #393 and #396), and tenant-isolated
   storage networking (a later phase of OSAC-5073). The BMaaS `storage` port role stays reserved "for future
@@ -199,7 +199,7 @@ tenant network; they use the hub node network. The provider may list that networ
 
 | OSAC guarantees | Source |
 |---|---|
-| No VirtualNetwork (so no Subnet), ExternalIPPool, or NetworkClass default overlaps a listed range. VirtualNetwork creates through the UI, CLI, and API, and ExternalIPPool creates through the private API, fail with `INVALID_ARGUMENT` and "overlaps the excluded range <CIDR>". Cluster networks are not checked (see [Default Cluster networks](#default-cluster-networks)). | Unified |
+| No VirtualNetwork (so no Subnet), ExternalIPPool, or default VirtualNetwork CIDR overlaps a listed range. VirtualNetwork creates through the UI, CLI, and API, and ExternalIPPool creates through the private API, fail with `INVALID_ARGUMENT` and "overlaps the excluded range <CIDR>". Cluster networks are not checked (see [Default Cluster networks](#default-cluster-networks)). | Unified |
 | A READY NATGateway translates outbound traffic from the VirtualNetwork's CIDR to its ExternalIP and allows no new inbound connections, with every conformant Fabric Manager. | Contract §4.10 |
 | Every ExternalIPPool address is routed "to the fabric from wherever the provider exposes external addresses". | Contract §4.10 |
 | A tenant's default VirtualNetwork gets a NATGateway when provider networking is enabled. | Default networking |
@@ -250,10 +250,9 @@ workloads.
    per pool or one CIDR that covers every pool. A covering CIDR means a new per-tenant pool carved from it
    needs no rollout.
 2. **Check them against the address ranges already in use.** Storage ranges must not overlap:
-   - the NetworkClass default `virtual_network_ipv4_cidr` (installer default `10.200.0.0/16`). The
-     installer's `create-network-class` step fails with "excludedIpv4Cidrs range <CIDR> overlaps the default
-     VirtualNetwork CIDR <CIDR>", and the fulfillment service refuses to start with "excludedIpv4Cidrs range
-     <CIDR> overlaps the NetworkClass default ...";
+   - the default VirtualNetwork CIDR (installer default `10.200.0.0/16`). The Helm render fails with
+     "global.networking.excludedIpv4Cidrs[<i>] overlaps
+     global.networking.networkClass.defaults.virtualNetworkIPv4CIDR";
    - the [default Cluster networks](#default-cluster-networks): pod `10.132.0.0/14` and service
      `172.31.0.0/16`, and every ClusterTemplate `spec_defaults.network` and catalog item policy in use.
      Nothing rejects a Cluster whose networks cover a storage endpoint; its storage traffic stays inside
@@ -281,8 +280,9 @@ workloads.
    The catalog author picks ClusterTemplate defaults and catalog item policies outside every storage range.
    A tenant who sets pod or service CIDRs follows the tenant guide; nothing rejects an overlap.
 7. **Extend the ranges later.** The admin adds entries in a later rollout. If a new entry overlaps the
-   NetworkClass default, an existing VirtualNetwork, or an ExternalIPPool, the fulfillment service refuses
-   to start with "excludedIpv4Cidrs range <CIDR> overlaps <kind> <ID or CIDR>". The startup check does not
+   default VirtualNetwork CIDR, the Helm render fails; if it overlaps an existing VirtualNetwork or
+   ExternalIPPool, the fulfillment service refuses to start with "excludedIpv4Cidrs range <CIDR> overlaps
+   <kind> <ID>". The startup check does not
    compare Cluster networks (see [Motivation](#motivation)), and this design keeps that.
    A Cluster whose pod or service network overlaps the new entry keeps running but silently loses storage
    at addresses in the overlap. So before the rollout, the admin lists every tenant's Clusters through the
@@ -291,8 +291,8 @@ workloads.
    defaults `10.132.0.0/14` and `172.31.0.0/16`. The installation guide gives this check. Still before
    the rollout, the admin drops the entry from the plan or removes the conflict: VirtualNetwork and ExternalIPPool specs are immutable, so they are
    deleted and recreated with another range. A Cluster's `spec.network` is accepted by Update today, but
-   this design does not claim that a running Cluster re-networks, so recreate the Cluster. The NetworkClass
-   default changes only by the [NetworkClass replacement](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass).
+   this design does not claim that a running Cluster re-networks, so recreate the Cluster. The default
+   VirtualNetwork CIDR changes only by [changing the networking setup](/enhancements/OSAC-1433-default-networking/design.md#changing-the-networking-setup).
    Removing an entry lifts the protection for new resources only.
 
 ### API Extensions
@@ -441,7 +441,7 @@ timeout, so enable TCP keepalives (or protocol keepalives) shorter than the NAT'
 
 | Failure | What happens | Recovery | User observes |
 |---|---|---|---|
-| A new range overlaps the NetworkClass default, a VirtualNetwork, or an ExternalIPPool. | The fulfillment service refuses to start, or the installer's `create-network-class` step fails; the rollout fails. | Remove the entry, or delete and recreate the resource. | The rollout error names the first overlap. |
+| A new range overlaps the default VirtualNetwork CIDR, a VirtualNetwork, or an ExternalIPPool. | The Helm render fails (the default), or the fulfillment service refuses to start; the rollout fails. | Remove the entry, or delete and recreate the resource. | The rollout error names the first overlap. |
 | A new range overlaps an existing Cluster's pod or service network. | Not detected; the rollout completes, and that Cluster's traffic to the overlap stays inside the Cluster. | Recreate the Cluster with networks outside the range, or move the storage endpoints out of the Cluster's networks. Removing the entry does not help: the Cluster keeps its networks and keeps capturing the traffic. The admin check of [workflow step 7](#workflow-description), run before the rollout, prevents it. | Mount timeouts on that Cluster only. |
 | A new Cluster's network covers a storage range. | Not detected; the Cluster is created, and its traffic to the overlap stays inside the Cluster. | Recreate the Cluster with other networks, or fix the ClusterTemplate default or catalog policy. | Mount timeouts on that Cluster only. |
 | The VirtualNetwork has no NATGateway. | No outbound path; storage connections time out. | The Tenant Admin creates a NATGateway. | Mount timeouts; PVCs stay Pending. |
@@ -494,8 +494,7 @@ Manager.
 - **Routing tenant CIDRs to storage without NAT.** Tenant CIDRs overlap across tenants, so return routes
   are ambiguous without per-tenant VRFs on the storage side. Rejected.
 - **A new `storage_cidrs` field** (the earlier version of this design). It duplicates the meaning and checks
-  of `excludedIpv4Cidrs` and adds an immutable NetworkClass field that cannot grow without a NetworkClass
-  replacement. Rejected. [Locked: D3]
+  of `excludedIpv4Cidrs` and adds a second setting for the same ranges. Rejected. [Locked: D3]
 - **A Cluster network check against excluded ranges at create** (an earlier draft of this design). Excluded
   ranges hold more than storage. The installation guide tells Netris users to exclude `10.0.0.0/8`, which
   holds the default pod network `10.132.0.0/14`, so every default Cluster create there would fail.

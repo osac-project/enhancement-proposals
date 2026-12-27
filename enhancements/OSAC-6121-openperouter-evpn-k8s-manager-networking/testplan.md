@@ -40,15 +40,15 @@ Source references below are relative to the `osac-project/osac` checkout, not th
 | O | `osac-operator/`: `make test` | Go and downloadable Envtest assets. Real ephemeral API server/etcd; fake AAP and fulfillment clients. No Kind, manager role, OVN-Kubernetes, OpenPERouter or fabric. |
 | U | `osac-aap/`: `uv run pytest tests/unit/test_openperouter_evpn_role.py` | Python/uv. Pure functions of `plugins/filter/openperouter_evpn.py`; no cluster. |
 | K | `osac-aap/tests/integration/`: `uv run ansible-playbook targets/openperouter_evpn/tasks/baseline.yml -e '@common_vars.yml'` | Run `./setup_test_env.sh` first on disposable Kind and `./teardown_test_env.sh` afterward. Real Kubernetes API and the real role through the generic playbook. Fixture CRDs for `L3VNI`, `L2VNI`, `Underlay`, `RouterNodeConfigurationStatus`, ClusterUserDefinedNetwork, MultiNetworkPolicy, NetworkAttachmentDefinition, `IPAMClaim`, NodeNetworkConfigurationPolicy and the cluster `Network`; a fixture sets the network's conditions, creates and removes the NetworkAttachmentDefinition when a namespace gains or loses the Subnet's label, and writes `RouterNodeConfigurationStatus` and the NMState policy conditions. No AAP, OVN-Kubernetes, OpenPERouter or EVPN. The target refuses pre-existing CRDs of these groups. |
-| L | OSAC root: `uv run pytest -n 0 -x tests/e2e/networking/vmaas/test_vmaas_secondary_interfaces.py` | Deployed Netris VMaaS profile with `secondary_k8s_manager: openperouter_evpn`, every VM-hosting cluster prepared (including the KubeVirt IPAM extensions, KubeMacPool and OpenPERouter v0.3.0 or later), at least two VM-capable nodes, authenticated API client, hub and cluster kubeconfigs, a VM image that runs cloud-init, so user data can turn on DHCP on secondary interfaces ([VMaaS — Guest network configuration](/enhancements/OSAC-1435-vmaas-networking/design.md#guest-network-configuration)), and that accepts a login on the serial console, SSH helper access and a routed external pool. Real fulfillment, operator, AAP, KubeVirt, OVN-Kubernetes, OpenPERouter and Netris. |
+| L | OSAC root: `uv run pytest -n 0 -x tests/e2e/networking/vmaas/test_vmaas_secondary_interfaces.py` | Deployed Netris VMaaS profile with `global.networking.secondaryK8sManager: openperouter_evpn`, every VM-hosting cluster prepared (including the KubeVirt IPAM extensions, KubeMacPool and OpenPERouter v0.3.0 or later), at least two VM-capable nodes, authenticated API client, hub and cluster kubeconfigs, a VM image that runs cloud-init, so user data can turn on DHCP on secondary interfaces ([VMaaS — Guest network configuration](/enhancements/OSAC-1435-vmaas-networking/design.md#guest-network-configuration)), and that accepts a login on the serial console, SSH helper access and a routed external pool. Real fulfillment, operator, AAP, KubeVirt, OVN-Kubernetes, OpenPERouter and Netris. |
 | M | Any directory with authenticated `osac`, `oc`, `virtctl` and SSH: follow [Manual lab procedure](#manual-lab-procedure) and the named case | The lab of lane L, plus read access to the provider's Netris controller and to a leaf's EVPN tables, and a host on the fabric inside a VirtualNetwork's routing domain. No mocked completion. |
 | D | Enhancement-proposals root and the OSAC installation guide: review the linked sections against the named case | Read-only documentation review. No deployed behavior is claimed. |
 
 | Case | Tier / owner | Lane and concrete source/fixture | Coverage status for this revision |
 |---|---|---|---|
 | TC-R1-01 | Unit / [DEV] | H registration template `charts/osac/templates/networking/openperouter-evpn-registration.yaml` | Proposed render checks. |
-| TC-R1-02 | Unit + Envtest / [DEV] | O `internal/controller/networkclass_controller_test.go` with the rendered registration as fixture | Proposed; exercises the contract's resolution rules with this registration. |
-| TC-R2-01 | Unit + Envtest / [DEV] | H schema checks; O NetworkClass fixtures | Proposed. |
+| TC-R1-02 | Unit + Envtest / [DEV] | O `internal/controller/networking_managers_test.go` with the rendered registration as fixture | Proposed; exercises the contract's resolution rules with this registration. |
+| TC-R2-01 | Unit + Envtest / [DEV] | H schema checks; O manager settings fixtures | Proposed. |
 | TC-R3-01 | Unit / [DEV] | H `osac-infra` chart values `evpn.secondaryInterfaces` | Proposed render checks. |
 | TC-R3-02 | Documentation review / [DEV] | D [Per-cluster prerequisites](design.md#per-cluster-prerequisites), [EVPN endpoint](design.md#evpn-endpoint); OSAC installation guide | Manual review proposed. |
 | TC-R4-01 | Component integration / [DEV] | K `cases_prerequisites.yaml` | Proposed. The cluster's `TenantNetworkingReady` reasons are OSAC-7305's cases. |
@@ -138,7 +138,7 @@ Use this for TC-EVPN-01, TC-EVPN-02 and for the command checks of TC-R5-01. Subs
 - The registration exists exactly when the manager is selected
 - The `cudn_evpn` registration is rendered unchanged in both renders
 
-#### TC-R1-02: NetworkClass resolves with the secondary manager
+#### TC-R1-02: Managers resolve with the secondary manager
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
@@ -147,24 +147,24 @@ Use this for TC-EVPN-01, TC-EVPN-02 and for the command checks of TC-R5-01. Subs
 ##### Preconditions
 
 - **Tier / owner:** Unit + Envtest / [DEV], lane O.
-- Controller fixtures: a Fabric Manager registration that declares `evpn`, and the rendered registrations of `cudn_evpn` and `openperouter_evpn`; a new NetworkClass selecting all three
+- Controller fixtures: a Fabric Manager registration that declares `evpn`, and the rendered registrations of `cudn_evpn` and `openperouter_evpn`; operator settings selecting all three
 
 ##### Steps
 
-1. Create the NetworkClass and wait for resolution
-2. Read `status.networkManagers.kubernetes` and `status.networkManagers.secondaryKubernetes`
-3. Read `status.security_group_icmp`
+1. Resolve the managers
+2. Read the resolved primary and secondary Kubernetes Managers
+3. Read whether the resolved managers support ICMP rules
 4. Create a primary-role and a secondary-role VirtualNetwork and read each one's `status.networkManagers.kubernetes`
 
 ##### Expected Results
 
-- The NetworkClass is READY; `secondaryKubernetes` is `{name: openperouter_evpn, ansibleRole: osac.templates.openperouter_evpn}` and `kubernetes` is `{name: cudn_evpn, ansibleRole: osac.templates.cudn_evpn}`
-- `status.security_group_icmp` is false, because neither Kubernetes Manager declares it
-- The primary-role VirtualNetwork records `cudn_evpn`, the secondary-role one `openperouter_evpn`
+- Resolution succeeds; the secondary Kubernetes Manager is `openperouter_evpn` with role `osac.templates.openperouter_evpn` and the primary one is `cudn_evpn` with role `osac.templates.cudn_evpn`
+- ICMP rules are not supported, because neither Kubernetes Manager declares it
+- The primary-role VirtualNetwork records `{name, ansibleRole}` of `cudn_evpn`, the secondary-role one that of `openperouter_evpn`
 
 ### R2: A choice that cannot work is reported early
 
-#### TC-R2-01: Invalid selections fail at installation or at NetworkClass resolution
+#### TC-R2-01: Invalid selections fail at installation or at manager resolution
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
@@ -173,19 +173,19 @@ Use this for TC-EVPN-01, TC-EVPN-02 and for the command checks of TC-R5-01. Subs
 ##### Preconditions
 
 - **Tier / owner:** Unit + Envtest / [DEV], lanes H and O.
-- Render fixtures and NetworkClass fixtures for each invalid combination
+- Render fixtures and operator settings fixtures for each invalid combination
 
 ##### Steps
 
 1. Lane H: render with `secondaryK8sManager: openperouter_evpn` and no `k8sManager`; then with VMaaS disabled; then with `secondaryK8sManager: cudn_evpn` (not in the schema enum); then with `provisioningEnabled: false`; then with the hub hosting VMs and `evpn.secondaryInterfaces.enabled: false`
-2. Lane O: resolve a NetworkClass that selects `openperouter_evpn` as `k8s_manager`
-3. Lane O: resolve a NetworkClass with `secondary_k8s_manager` and no `fabric_manager`
+2. Lane O: create a VirtualNetwork with `openperouter_evpn` selected as `k8sManager`
+3. Lane O: create a VirtualNetwork with `secondaryK8sManager` set and no `fabricManager`
 
 ##### Expected Results
 
 - Every render of step 1 fails with a message naming the setting; with `provisioningEnabled: false` the message is `secondaryK8sManager needs provider networking enabled`
-- Each NetworkClass of steps 2 and 3 is FAILED with the reason in `status.message`
-- No VirtualNetwork can be created under a FAILED NetworkClass
+- The VirtualNetworks of steps 2 and 3 stay `Ready=False`, reason `Progressing`, with a message that starts with `waiting for network managers:` and names the reason
+- No AAP job starts for them
 
 ### R3: Documented preparation
 
@@ -306,7 +306,7 @@ Use this for TC-EVPN-01, TC-EVPN-02 and for the command checks of TC-R5-01. Subs
 ##### Preconditions
 
 - **Tier / owner:** E2E / [QE], lane L, session fixture.
-- Lab with the manager selected and the NetworkClass READY
+- Lab with the manager selected
 
 ##### Steps
 
@@ -442,7 +442,7 @@ Use this for TC-EVPN-01, TC-EVPN-02 and for the command checks of TC-R5-01. Subs
 ##### Preconditions
 
 - **Tier / owner:** Envtest / [DEV], lane O.
-- NetworkClass of TC-R1-02; fake AAP results for the Fabric tasks
+- Manager settings of TC-R1-02; fake AAP results for the Fabric tasks
 
 ##### Steps
 
