@@ -651,9 +651,9 @@ v1 policies:
 - Resource failed resolves to `OBJECT_CREATOR`, the creator.
 - Billing failure notifications are deferred until a billing producer exists. None exists today.
 
-An empty recipient list is valid — for example a tenant with no admins. Nothing is delivered to the inbox and the
-producer logs at Info: there is no one to notify, and the quota state itself is already durable in the request
-transaction.
+An empty recipient list is valid — for example a tenant with no admins. No inbox rows are created, but the event
+is still recorded so webhook subscriptions can match it, and the producer logs at Info: there is no one to notify,
+and the quota state itself is already durable in the request transaction.
 
 #### Notification preferences (naming)
 
