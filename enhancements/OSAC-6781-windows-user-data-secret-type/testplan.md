@@ -11,10 +11,13 @@
   FR-8, 2 of 2 planned; they are reported separately and are not counted as
   PRD coverage
 - **Interface changes covered:** 3 of 4
-- **Implementation status:** 62 `[DEV]` cases are implemented (a spec on
-  `origin/main` exercises them); 5 `[DEV]` cases (TC-NFR2-02, two TC-FR4-01 rows
-  and two TC-NFR2-01 Create rows) and all 12 `[QE]` cases are proposed (see the
-  Status column of the index)
+- **Implementation status:** 62 `[DEV]` cases and all 12 `[QE]` cases are
+  implemented (a spec on `origin/main` exercises them); the `[QE]` suite lives
+  at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py`, with its relocation to
+  `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in
+  osac-project/osac#3465; 5 `[DEV]` cases (TC-NFR2-02, two TC-FR4-01 rows
+  and two TC-NFR2-01 Create rows) remain proposed (see the Status column of
+  the index)
 
 The PRD has no numbered requirements. The FR/NFR identifiers below are the
 design-local traceability aliases defined in the design's Proposal section. The
@@ -48,17 +51,20 @@ PostgreSQL and Vault plus the release-matched CLI.
 
 Dependency disclosure: the `[QE]` cases need a deployed full OSAC stack
 (gateway, Keycloak with two tenants, Fulfillment, PostgreSQL, Vault), the private
-API for shared-tenant fixtures, and the proposed suite; none exists yet. The
-cases never reach the operator, AAP, KubeVirt providers or a Windows guest. The
-FR-3 deployed positive path is not covered by any case (see Gaps).
+API for shared-tenant fixtures, and the suite (implemented on osac main at
+  `tests/e2e/vmaas/regression/test_windows_user_data_secret.py`; relocation to
+  `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in
+  osac-project/osac#3465). The cases never reach the operator, AAP, KubeVirt
+  providers or a Windows guest. The FR-3 deployed positive path is not covered
+  by any case (see Gaps).
 
-All cases are planned automation. No `[QE]` test is implemented or has been
-run: its suite is proposed and its execution status is Not run. The Gaps section
-lists what is not covered at the deployed tier.
+All cases are planned automation. The 12 `[QE]` tests are implemented on osac
+main; none has been executed for this plan, so their execution status here is
+Not run. The Gaps section lists what is not covered at the deployed tier.
 
 Supplemental static validation, not a test tier: `uv run pytest --collect-only
 tests/e2e/vmaas/regression/` and `uv run ruff check tests/e2e/` (for the
-proposed suite) and `make generate && make lint` from `proto/`. They are not
+suite) and `make generate && make lint` from `proto/`. They are not
 test cases and are not counted.
 
 ## Test Case Index
@@ -78,17 +84,17 @@ not invented here.
 |----|-------|----------|----|----------|----------------|--------|
 | TC-FR1-01 | [DEV] | Public API exposes the dedicated type | IC-1 | critical | Unit (public server over a mocked private server) | implemented |
 | TC-FR1-02 | [DEV] | CLI creates a Windows user-data Secret | IC-3 | high | Component integration (Kind) | implemented |
-| TC-FR1-03 | [QE] | Installed CLI creates and reads back a Windows user-data Secret | IC-3 | high | E2E (deployed) | proposed |
+| TC-FR1-03 | [QE] | Installed CLI creates and reads back a Windows user-data Secret | IC-3 | high | E2E (deployed) | implemented |
 | TC-FR2-01 | [DEV] | Creation rejects invalid XML forms (9 variants) | IC-1 | high | Component integration (server/database) | implemented |
 | TC-FR2-02 | [DEV] | Creation accepts format-only XML (3 variants) | IC-1 | high | Component integration (server/database) | implemented |
 | TC-FR2-03 | [DEV] | Creation enforces the 64 KiB limit before parsing (2 variants) | IC-1 | high | Component integration (server/database) | implemented |
 | TC-FR2-04 | [DEV] | Windows XML byte and transport boundaries (7 variants) | IC-1, IC-2 | high | Component integration (server/database) | implemented |
-| TC-FR2-05 | [QE] | Deployed creation rejects a zero-length `userdata` value | IC-1 | high | E2E (deployed) | proposed |
-| TC-FR2-06 | [QE] | Deployed creation enforces the 64 KiB boundary (2 variants) | IC-1 | high | E2E (deployed) | proposed |
-| TC-FR2-07 | [QE] | Deployed creation rejects non-UTF-8 input (2 variants) | IC-1 | high | E2E (deployed) | proposed |
+| TC-FR2-05 | [QE] | Deployed creation rejects a zero-length `userdata` value | IC-1 | high | E2E (deployed) | implemented |
+| TC-FR2-06 | [QE] | Deployed creation enforces the 64 KiB boundary (2 variants) | IC-1 | high | E2E (deployed) | implemented |
+| TC-FR2-07 | [QE] | Deployed creation rejects non-UTF-8 input (2 variants) | IC-1 | high | E2E (deployed) | implemented |
 | TC-NFR1-01 | [DEV] | Creation rejects prohibited directives without external access (4 variants) | IC-1 | critical | Component integration (server/database) | implemented |
 | TC-NFR1-02 | [DEV] | Secret creation errors and diagnostics redact content | IC-1 | critical | Component integration (server/database) | implemented |
-| TC-NFR1-03 | [QE] | Deployed rejection of a file-entity directive keeps API output content-free | IC-1 | critical | E2E (deployed) | proposed |
+| TC-NFR1-03 | [QE] | Deployed rejection of a file-entity directive keeps API output content-free | IC-1 | critical | E2E (deployed) | implemented |
 | TC-FR3-01 | [DEV] | Windows VM accepts the dedicated type | IC-2 | critical | Component integration (server/database) | implemented |
 | TC-FR3-02 | [DEV] | VM create/update rejects OS/type mismatches (6 variants) | IC-2 | critical | Component integration (server/database) | implemented |
 | TC-FR3-03 | [DEV] | Update masks and unchanged references receive the defined checks (9 variants) | IC-2 | critical | Component integration (server/database) | implemented |
@@ -96,10 +102,10 @@ not invented here.
 | TC-FR3-05 | [DEV] | Inline edits and switching to a typed Secret retain validation (6 variants) | IC-2 | high | Component integration (server/database) | implemented |
 | TC-NFR2-01 | [DEV] | VM create/update preserves Secret access boundaries (6 variants) | IC-2 | critical | Component integration (server/database) | implemented (4 variants); proposed (Create with shared-tenant and other-tenant references) |
 | TC-NFR2-02 | [DEV] | VM responses omit resolved Secret data | IC-2 | critical | Component integration (server/database) | proposed (no active in-process assertion found) |
-| TC-NFR2-03 | [QE] | Deployed VM create rejects cross-project, shared and other-tenant Windows Secret references, with an unknown-ID baseline (4 variants) | IC-2 | critical | E2E (deployed) | proposed |
+| TC-NFR2-03 | [QE] | Deployed VM create rejects cross-project, shared and other-tenant Windows Secret references, with an unknown-ID baseline (4 variants) | IC-2 | critical | E2E (deployed) | implemented |
 | TC-FR4-01 | [DEV] | Linux, unspecified OS, and bare-metal types remain exact (4 variants) | IC-2 | critical | Component integration (server/database) | implemented (2 variants: Linux, BareMetalInstance `USER_DATA`); proposed (unspecified-OS `USER_DATA` success; BareMetalInstance `WINDOWS_USER_DATA` rejection) |
 | TC-FR7-01 | [DEV] | Windows user-data Secret data is immutable | IC-1 | critical | Component integration (server/database) | implemented |
-| TC-FR7-02 | [QE] | Deployed update cannot change data or type; metadata update and delete work | IC-1 | critical | E2E (deployed) | proposed |
+| TC-FR7-02 | [QE] | Deployed update cannot change data or type; metadata update and delete work | IC-1 | critical | E2E (deployed) | implemented |
 | TC-FR8-01 | [DEV] | Hub-backed Windows user-data Secret is rejected | IC-1 | high | Component integration (server/database) | implemented |
 
 ## Test Cases
@@ -926,10 +932,10 @@ test tier and carries no test case.
 | Public Update adapter (`fulfillment-service`) [DEV] | FR-3, NFR-2 / IC-2 / supplemental to TC-FR3-03 (exact-source success) and TC-FR3-04 (source clear); no canonical case | Component integration (server/database); public adapter forwards typed refs and preserves immutable-source rejection | `internal/servers/compute_instances_server_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/`; a container runtime (`podman`, else `docker`) to start the PostgreSQL test container (`internal/database/database_container.go`, used by `servers_suite_test.go`) | In-process public/private adapters and real PostgreSQL; suite-level `auth.NewMockTenancyLogic`/`auth.NewMockAttributionLogic` plus local foreign- and project-visibility `auth.NewMockTenancyLogic` instances; no other double; no deployed service or provider | Implemented; not re-run for this plan | None |
 | CLI token/help (`fulfillment-service`) [DEV] | FR-1 / IC-3 / supplemental parser check (`parseSecretType` entry `windows-user-data`), not a case | Unit; Cobra flag registration and the `--type`/`--from-file` parsers | `internal/cmd/cli/create/secret/create_secret_cmd_test.go` | `go test ./internal/cmd/cli/create/secret` from `fulfillment-service/` | Real parser functions and temp files on the filesystem; no gRPC client, double or fake (no request is built or sent) | Implemented; not re-run for this plan | None |
 | Public Secret/VM workflow on Kind (`fulfillment-service`) [DEV] | FR-1, FR-2, FR-4 / IC-1, IC-3 / canonical: TC-FR1-02 (CLI create plus public Get). Supplemental, not counted: TC-FR2-01 (truncated-document and missing-key entries), TC-FR2-03 (64 KiB CLI round trip; 65,537-byte reject), TC-FR2-04 (UTF-8 BOM through the CLI; UTF-16 declaration), TC-NFR1-01 (bare `<!DOCTYPE unattend>`), TC-FR4-01 (BareMetalInstance spec, skipped when BMaaS is disabled; the only spec for the BareMetalInstance `WINDOWS_USER_DATA` rejection). The Windows ComputeInstance admission cases (TC-FR3-01, TC-FR3-02 Create rows, TC-NFR2-01 Create rows, TC-NFR2-02) have no active spec here: the `XIt` is skipped under OSAC-8472 | Component integration (Kind); deployed public/private APIs, auth, storage, reference validation, and CLI | `fulfillment-service/it/it_windows_user_data_secret_test.go` | `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` from repository root; compatible Kind cluster and installer prerequisites | Deployed Fulfillment, Keycloak/auth, PostgreSQL, and Vault in Kind; fixture DiskImages; operator, AAP, KubeVirt and provider omitted | Two CLI specs, the 4-entry Secret creation table and the BareMetalInstance spec are active; the ComputeInstance admission spec is skipped (`XIt`) | FR-3 deployed positive path uncovered until [OSAC-8472](https://redhat.atlassian.net/browse/OSAC-8472) un-skips; no deployed evidence for Windows VM acceptance |
-| Secret CLI round trip in the installed stack [QE] | FR-1 / IC-3 / canonical: TC-FR1-03 | E2E; release-matched CLI, gateway, tenant JWT, Fulfillment, PostgreSQL and Vault of a full deployment | Proposed `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` | Proposed: `uv run pytest -n 0 tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` from the osac repository root; deployed full OSAC (CI-replica SNO), CLI built from the cluster's ref | Real gateway, Keycloak identities, Fulfillment public API, PostgreSQL, Vault, `osac` CLI; operator/AAP/providers not exercised | Proposed; Not run (suite not implemented) | Runs under the `regression` marker in scheduled and manual full-tier runs only (see preconditions) |
-| Secret creation rejection in the installed stack [QE] | FR-2, NFR-1 / IC-1 / canonical: TC-FR2-05, TC-FR2-06, TC-FR2-07, TC-NFR1-03 | E2E; rejected input through the deployed gateway leaves no Secret and no content in API output | Proposed `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` plus a proposed XML fixture builder | Proposed: same command as above | Real as above; parser corpus, Vault write count, parse order and server-side file/network access not asserted (DEV in-process) | Proposed; Not run | Inline invalid UTF-8 stays DEV (see Gaps) |
-| Secret update and delete in the installed stack [QE] | FR-7 / IC-1 / canonical: TC-FR7-02 | E2E; deployed `Secrets/Update`/`Delete` | Proposed `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` | Proposed: same command as above | Real as above | Proposed; Not run | None |
-| Tenant/project isolation of Windows Secret references [QE] | NFR-2 / IC-2 / canonical: TC-NFR2-03 (rejection isolation only; not a substitute for the FR-3 positive path) | E2E; real two-tenant public `ComputeInstances/Create` rejects a foreign reference at lookup | Proposed `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py`; reuses `jwt_grpc_tenant1`, `jwt_grpc_tenant1_admin`, `jwt_grpc_tenant2_admin`, `private_grpc`, `ssh_key_registry/helpers.py` (`_create_owned_secret` extended with a project argument) | Proposed: same command as above; project 2 needs a membership for `tenant1-user`; a shared-tenant Secret needs private API access | Real tenants, gateway and Fulfillment; Linux `default_disk_image` used because lookup precedes the OS type check; rejected requests never reach the operator | Proposed; Not run | The skipped DEV `XIt`, [OSAC-8472](https://redhat.atlassian.net/browse/OSAC-8472), leaves FR-3 acceptance without deployed evidence |
+| Secret CLI round trip in the installed stack [QE] | FR-1 / IC-3 / canonical: TC-FR1-03 | E2E; release-matched CLI, gateway, tenant JWT, Fulfillment, PostgreSQL and Vault of a full deployment | Implemented at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` (relocation to `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in osac-project/osac#3465) | Run: `uv run pytest -n 0 tests/e2e/vmaas/regression/test_windows_user_data_secret.py` from the osac repository root (relocated command after osac-project/osac#3465); deployed full OSAC (CI-replica SNO), CLI built from the cluster's ref | Real gateway, Keycloak identities, Fulfillment public API, PostgreSQL, Vault, `osac` CLI; operator/AAP/providers not exercised | Implemented; Not run for this plan | Runs under the `regression` marker in scheduled and manual full-tier runs only (see preconditions) |
+| Secret creation rejection in the installed stack [QE] | FR-2, NFR-1 / IC-1 / canonical: TC-FR2-05, TC-FR2-06, TC-FR2-07, TC-NFR1-03 | E2E; rejected input through the deployed gateway leaves no Secret and no content in API output | Implemented at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` (relocation to `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in osac-project/osac#3465) plus a proposed XML fixture builder | Run: same command as above | Real as above; parser corpus, Vault write count, parse order and server-side file/network access not asserted (DEV in-process) | Implemented; Not run for this plan | Inline invalid UTF-8 stays DEV (see Gaps) |
+| Secret update and delete in the installed stack [QE] | FR-7 / IC-1 / canonical: TC-FR7-02 | E2E; deployed `Secrets/Update`/`Delete` | Implemented at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` (relocation to `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in osac-project/osac#3465) | Run: same command as above | Real as above | Implemented; Not run for this plan | None |
+| Tenant/project isolation of Windows Secret references [QE] | NFR-2 / IC-2 / canonical: TC-NFR2-03 (rejection isolation only; not a substitute for the FR-3 positive path) | E2E; real two-tenant public `ComputeInstances/Create` rejects a foreign reference at lookup | Implemented at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` (relocation to `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in osac-project/osac#3465); reuses `jwt_grpc_tenant1`, `jwt_grpc_tenant1_admin`, `jwt_grpc_tenant2_admin`, `private_grpc`, `ssh_key_registry/helpers.py` (`_create_owned_secret` extended with a project argument) | Run: same command as above; project 2 needs a membership for `tenant1-user`; a shared-tenant Secret needs private API access | Real tenants, gateway and Fulfillment; Linux `default_disk_image` used because lookup precedes the OS type check; rejected requests never reach the operator | Implemented; Not run for this plan | The skipped DEV `XIt`, [OSAC-8472](https://redhat.atlassian.net/browse/OSAC-8472), leaves FR-3 acceptance without deployed evidence |
 | Linux user-data regression in the deployed stack (existing) | FR-4 / IC-2 / supplemental existing coverage outside the case matrix (no TC ID, no `[QE]` owner, not counted in the totals) | E2E; existing deployed Linux `USER_DATA` Secret to ComputeInstance journey | `tests/e2e/vmaas/sanity/test_compute_instance_user_data.py` | `uv run pytest -n 0 tests/e2e/vmaas/sanity/test_compute_instance_user_data.py` from the repository root; deployed VMaaS prerequisites | Real Fulfillment, operator, AAP, KubeVirt and guest per `docs/testing/e2e.md` | Existing suite; supplemental, not a planned case; not run for this plan | None |
 | User/API documentation (`docs`, `proto`) | FR-5 / IC-4 / gap only | Documentation/static review | `docs/guides/secrets-guide.md`, `docs/guides/developer/computeinstance-guide.md`, proto comments | Applicable pre-commit checks from repository root; human review required | No runtime boundary; not claimed as behavioral coverage | Not applicable | Documentation review only |
 
@@ -956,8 +962,8 @@ combination.
 | Medium | 0 |
 | Low | 0 |
 | Planned automation | 79 |
-| Implemented (spec on `origin/main`) | 62 |
-| Proposed (no spec yet) | 17 |
+| Implemented (spec on `origin/main`) | 74 |
+| Proposed (no spec yet) | 5 |
 | Planned automation executed for this plan | 0 |
 | Manual | 0 |
 | PRD-aligned requirements with test cases | 6 / 7 (FR-5 documentation-only gap) |
