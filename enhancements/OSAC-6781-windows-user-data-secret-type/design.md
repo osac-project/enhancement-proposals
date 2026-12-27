@@ -531,10 +531,13 @@ provider provisioning, which this change does not alter.
   and other-tenant Windows Secret references against an unknown-ID baseline.
 - The suite is proposed at
   `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py`
-  and carries `pytestmark = pytest.mark.regression`. In `e2e-vmaas-full-install.yml` the
-  scheduled run (suite `vmaas`) and a manual run with suite `vmaas/regression`
-  or tier `full` select that marker; a manual run with the default
-  `vmaas/sanity`, the PR default and the merge queue select only `sanity`. Until
+  and carries `pytestmark = pytest.mark.regression`. In `e2e-vmaas-full-install.yml`
+  the scheduled run on `main` and the manual "VMaaS Full Install · sanity +
+  regression" PR variant (`e2e-vmaas-full`) select that marker; the PR default
+  and the merge queue select only `sanity`. The workflow's dispatch form offers
+  `vmaas/sanity`, `vmaas/serial` and `vmaas` suites plus a marker input, so a
+  manual run of this suite must select the full variant or pass the
+  `regression` marker explicitly. Until
   a run selects the regression tier for these cases, their execution is an open
   dependency; no owner or ticket exists for adding that selection.
 
