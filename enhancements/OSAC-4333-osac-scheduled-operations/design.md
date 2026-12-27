@@ -11,7 +11,7 @@ prd: "prd.md"
 
 # OSAC Scheduled Operations
 
-Fulfillment stores ScheduledOperation objects through its usual CRUD API. A separate scheduler evaluates schedules, dispatches actions and tracks outcomes. VM Start and Stop are the 0.7 handlers.
+Fulfillment stores schedules and their reported results. A separate scheduler decides when to run each action, requests the action, and tracks the result. In 0.7 it supports starting and stopping VMs.
 
 ## High-Level Design
 
@@ -26,31 +26,33 @@ flowchart LR
   API --> Events["OSAC Events"]
 ```
 
-1. Create saves the schedule and emits an object event. The scheduler lists at startup and recalculates timers on changes. After disconnect, re-list current specs and recover missed revisions before resuming affected schedules.
-2. Evaluate five-field cron in IANA zones. Record gap matches as MISSED before arbitration. Run repeated minutes at the first UTC instant. Select the latest effective revision, breaking minute ties by version. Retain revisions and grant references while they can dispatch. [Locked: D3]
-3. Group occurrences in the scheduler by tenant, target and UTC minute. Check current grants before counting conflicts. Persist group membership and decisions in scheduler storage. Advance progress after recording decisions.
-4. Submit eligible VM intent through ComputeInstances.Update. Recover ambiguous responses under the VM Update contract in Open questions.
-5. Finalize from VM feedback. A successful status Update stores the report. Its run state describes the outcome. Fulfillment publishes object-change events.
+1. Fulfillment saves a new schedule and publishes an event. The scheduler reads schedules at startup and adjusts its timers when schedules change. After a disconnect it reads the current schedules and recovers any edits it missed before resuming affected schedules.
+2. Each schedule uses a five-field cron expression and an IANA time zone. If clocks skip a scheduled time, such as 02:30 on a spring-forward day, mark that run MISSED. It cannot block another action. If clocks repeat a scheduled time, run at its first occurrence. [Locked: D3]
+3. Use the schedule settings that were in effect when the run was due. If two edits take effect in the same minute, use the higher version. Keep old settings and grant references while a run can still use them.
+4. Compare actions due in the same UTC minute for the same VM and tenant. Check the service account’s permission for each action before deciding whether the actions conflict. Record each run’s decision before moving to the next due time.
+5. Request VM power changes through ComputeInstances.Update. Use VM feedback to record the outcome in the schedule’s status. Fulfillment publishes that update as an event.
 
 ### VM power integration for 0.7
 
-Start maps to Always and Stop to Halted. Authorized opposite actions all become MISSED. Eligible same-direction occurrences can share one write. Recheck eligibility per member before acceptance. Missing targets or unverifiable grants yield FAILED. Check the due-minute cutoff at the guarded write. A write at or after cutoff yields MISSED. A timely write counts if committed, even after cutoff. Acceptance also requires current delegation. A newer accepted power change supersedes older intent. Gate dispatch on the Update and authorization contracts below.
+Start sets the run strategy to Always. Stop sets it to Halted. If authorized Starts and Stops are due together, mark all conflicting runs MISSED. An unauthorized Stop fails and does not block an authorized Start. Two eligible Starts can share one VM update. Before accepting the update, check each run’s due time, schedule and permission. Mark the run FAILED if the VM is gone or permission cannot be verified.
 
-Qualifying observed state completes the run. The proposed deadline is five minutes plus the reconciliation policy in the open question on VM completion evidence. Policy 2 finalizes a superseded pending run as FAILED. Policy 1 retains the supersession marker for delayed evidence. [Locked: D4]
+A write that starts at or after the cutoff yields MISSED. An update that passes the time check can commit after the cutoff. A newer accepted power change takes precedence. Enable dispatch once the Update and authorization contracts below are settled.
+
+A run succeeds when reliable VM feedback confirms the requested state. The proposed timeout is five minutes, subject to the feedback policy below. [Locked: D4]
 
 ### Definitions
 
-- An occurrence is one evaluated cron match, including a skipped civil minute.
-- A due group is an internal scheduler record for one target and UTC minute. For example, two Starts and one Stop for a VM at 10:00 form one group. Fulfillment exposes no due-group resource.
-- Acceptance is the durable commit of action intent and its execution reference.
+- An occurrence is one run due under a schedule, including a run skipped when clocks move forward.
+- A due group is the scheduler’s record of runs for one target and UTC minute. Fulfillment exposes no resource for it.
+- Acceptance means Fulfillment committed the requested power change and its execution reference.
 
 ### Guard Rails
 
-1. Scope schedules, delegation, and event history by tenant.
+1. Limit access to schedules, delegated permissions and event history to the owning tenant.
 2. Keep Fulfillment CRUD and its existing one-transaction-per-gRPC-request model. The scheduler owns dispatch and recovery.
-3. Stale scheduler work must never overwrite newer accepted power intent.
+3. A delayed Start or Stop cannot override a newer accepted power request.
 4. Advance schedule progress only after the group decision is recorded.
-5. Serialize grant revocation and scheduled acceptance on the same authorization state.
+5. Use the same authorization state for accepting an action and revoking its permission.
 
 ## API and Access Changes
 
@@ -58,36 +60,38 @@ Qualifying observed state completes the run. The proposed deadline is five minut
 | --- | --- | --- |
 | ScheduledOperations.Create (IC-1) | Add gRPC/REST create | Schedule write, action and delegation authority |
 | ScheduledOperations.Get (IC-1) | Add detail with latest result | Authorized tenant user or admin |
-| ScheduledOperations.List (IC-1) | Add paged target filter and tenant inventory | Authorized tenant view |
+| ScheduledOperations.List (IC-1) | List schedules by target or tenant, in pages | Authorized tenant view |
 | ScheduledOperations.Update (IC-1) | Add field-mask update with version check | Schedule write, resulting action and delegation authority |
 | ScheduledOperations.Delete (IC-1) | Add deletion that cancels future dispatch | Schedule delete or tenant admin |
-| ComputeInstances.Get/Update (IC-1) | Read VM state and submit eligible power intent | Live target-action authority for writes |
-| VM UI (IC-2) | Per-VM CRUD and latest run, plus tenant admin list | ScheduledOperations permissions |
+| ComputeInstances.Get/Update (IC-1) | Read VM state and request a due power change | Current permission for the action and target |
+| VM UI (IC-2) | Per-VM schedules and latest run, plus tenant admin list | ScheduledOperations permissions |
 | CLI (IC-3) | Scheduled-operation CRUD and latest result | ScheduledOperations permissions |
 | Private ScheduledOperations.Update (IC-1) | Persist scheduler-reported status | Authenticated scheduler |
 | Events Watch (IC-4) | Emit ScheduledOperation snapshots on terminal outcomes | Existing Events visibility |
 
-IC-1 covers R1–R6. IC-2 and IC-3 cover R1–R3. IC-4 covers R3–R7. R1–R7 are the local PRD trace references in the test plan.
+IC-1 covers R1–R6. IC-2 and IC-3 cover R1–R3. IC-4 covers R3–R7.
 
-Update accepts action, cron and zone. Target is immutable. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions and Aborted for stale versions. Latest run follows occurrence order. A terminal update sets last_completed_run to the finalized occurrence, even when latest_run already shows a newer one. Events Watch publishes that ScheduledOperation snapshot. Each run records the action from its effective revision. Later edits leave that action intact. Earlier outcomes belong in Events history.
+Callers can update action, cron and time zone. The target is fixed. Return InvalidArgument for invalid input, NotFound for missing or invisible targets, PermissionDenied for unauthorized actions, and Aborted for stale versions.
+
+The latest run is the one due most recently. If a 10:00 Start completes after a 10:01 run is marked MISSED, the event reports the Start in last_completed_run. The schedule still shows 10:01 in latest_run. Each result keeps the action from the settings that produced it. Events provides earlier results.
 
 ## Observability
 
-Measure due lag, outcomes by reason, completion latency and outbox age. Audit schedule and grant changes. Log occurrence IDs and accepted sequences for correlation.
+Measure delays, outcomes by reason and event backlog age. Audit schedule and permission changes. Log run IDs and accepted power-change sequences.
 
 ## Security
 
-Delegation authority permits binding a tenant service account to the exact target and action. Schedule writes also require action permission. Audit the scheduler and service account separately. Creator departure leaves the grant eligible. [Locked: D5]
+To create or edit a schedule, the caller needs permission to write the schedule, perform the action, and authorize the tenant service account for that action and target. Audit the scheduler and service account separately. The creator leaving the tenant does not revoke the account’s grant. [Locked: D5]
 
-The scheduler can recover and report already accepted work after revocation. New intent requires the current grant for its effective revision. Revocation committed before acceptance blocks dispatch. The authorization check must remain valid through acceptance. Fail closed if authority cannot be verified.
+If revocation follows acceptance, the scheduler can still report the outcome. Before accepting a new run, verify the permission for the settings that produced it. Block the action if verification fails or revocation committed first.
 
 ## Scale
 
-Index due UTC minute and action group. Process bounded batches across groups. Track oldest due minute and outbox age.
+Index runs by UTC due minute and group. Limit each batch. Track the oldest due run and unpublished event.
 
 ## Upgrade and Compatibility
 
-Apply additive schedule migrations first. Gate dispatch on the VM Update, authorization and feedback contracts. Preserve VM APIs and metering, and follow the UI pinned bindings procedure. Scheduling has no separate charge.
+Apply additive schedule migrations first. Enable dispatch after settling VM update, permission and feedback rules. Preserve VM APIs and metering, and follow the UI pinned bindings procedure. Scheduling has no separate charge.
 
 ## Deployment
 
@@ -100,10 +104,10 @@ Deploy a separate scheduler pod and subproject with its own durable storage. It 
 | Schedule (Fulfillment) | Spec holds recurrence and action. Status holds scheduler-reported results. Metadata holds tenant and attribution |
 | Revisions (scheduler) | Schedule version, effective UTC minute, action, cron, zone and grant reference |
 | Due group (scheduler) | Tenant, target, UTC minute, member revisions, occurrence decisions and dispatch evidence |
-| Schedule progress (scheduler) | Last accounted UTC minute per schedule |
+| Schedule progress (scheduler) | Last UTC minute checked for due runs |
 | Event publication | ScheduledOperation status snapshot through existing object changes |
 
-Proposed public protobuf reuses ComputeInstanceReference and ServiceAccountReference. Resolve references within the schedule tenant and persist IDs. The VM uses ID or project and name. The service account uses ID or name in the default project.
+Reuse ComputeInstanceReference and ServiceAccountReference. Resolve and save IDs within the schedule’s tenant. Look up VMs by project and name, and service accounts by name in the default project.
 
 ```proto
 message ScheduledOperation {
@@ -149,33 +153,33 @@ Resolve the service account on create or authorized edit. Use UserReference for 
 
 ### Failure Handling and Recovery
 
-| Failure | Behavior | Recovery | User-visible result |
-| --- | --- | --- | --- |
-| Worker unavailable past cutoff | No new VM intent | Record missed occurrence and advance progress | MISSED |
-| Scheduler records group, VM Update aborts | Prior VM state unchanged | Re-evaluate while eligible, else record MISSED | No partial VM write |
-| VM Update response lost | Acceptance uncertain | Reconcile under the agreed Update contract | At most one accepted action |
-| Grant revoked or target deleted | Block new acceptance | Record failure or recover prior acceptance | FAILED for a blocked action |
-| Completion evidence absent | Apply completion policy | Finalize at cutoff | FAILED with expected state |
-| Event delivery interrupted | Status remains readable | Apply Events recovery contract | Latest result available |
+| Failure | What happens next | What users see |
+| --- | --- | --- |
+| Scheduler returns after the due minute | Record the missed run and move on | MISSED |
+| VM update aborts | Recheck within the due minute. Otherwise record a missed run | VM intent stays unchanged |
+| VM update response is lost | Check for acceptance before resending. Lookup remains open | At most one accepted action |
+| Permission revoked or VM deleted | Block new actions. Recover any earlier acceptance | FAILED if blocked |
+| VM state cannot be confirmed | Wait until the agreed grace period ends | FAILED with expected state |
+| Event delivery stops | Keep the latest result readable. History lookup remains open | Latest result on the schedule |
 
 ### Gotchas
 
-- A deletion timestamp blocks new dispatch. Consider a finalizer to retain status for accepted runs. Define a bounded cleanup policy for timeout or scheduler failure. A finalizer alone cannot guard acceptance.
+- Once deletion is marked, no new runs can start. Consider a finalizer so accepted runs can report before removal. Set a cleanup deadline for scheduler failures. The VM update must still check for deletion.
 - Schedules survive target deletion. A future multi-target schedule can remain when some or all targets disappear.
 - New handlers define target, permission, grouping, acceptance and observation.
 
 ## Validation Strategy
 
-- Unit tests cover cron gaps, folds and skipped matches adjacent to valid actions.
-- Component integration covers scheduler revision choice, durable group recovery, revocation races and the agreed VM Update contract.
+- Unit tests cover skipped and repeated times when clocks change, including a skipped run due alongside a valid action.
+- Component tests cover schedule edits, restart recovery, permission races and VM updates.
 - Contract tests cover public CRUD, tenant boundaries and Events compatibility.
 - Deployed VMaaS tests cover actual VM feedback and user journeys. See [testplan.md](testplan.md).
 
 ## Alternatives
 
-- Kubernetes CronJob leaves shared action arbitration and durable acceptance to application code.
-- In-memory timers lose durable occurrence state across restarts.
-- Role-only grants provide broader access than the required target-action binding.
+- CronJob leaves conflict handling and saved acceptance records to OSAC.
+- In-memory timers lose their records on restart.
+- Roles can give schedules more access than one action on one target requires.
 - Live Events Watch cannot replay outcomes emitted while disconnected.
 
 ## Tech debt management
@@ -186,23 +190,23 @@ None.
 
 ### Schedule revision recovery
 
-Evaluate private Events Watch with a stable consumer group. Groups can replay retained changes after disconnect. Delivery does not acknowledge scheduler persistence. Test a crash between delivery and persistence. Use retained revisions if replay leaves a gap. Pause affected dispatch and progress until revisions are recovered. Skip expired occurrences.
+Try private Events Watch with a stable consumer group to replay schedule changes after a disconnect. Receiving an event does not prove the scheduler saved it. Test a crash between those steps. If replay leaves a gap, recover the missing versions from retained history before resuming affected schedules. Record missed runs without running them later.
 
 ### VM completion evidence
 
-Prefer fresh OSAC feedback during a bounded grace window, which extends the deadline. A qualifying observation can complete a run while it remains unsuperseded. The handler issues the action once and continues consuming normal feedback. An active refresh would require a VM integration capability.
+Prefer a short grace period for fresh VM feedback. The handler requests the change once and waits for normal feedback. It can report success if the VM reaches the requested state before a newer power change takes precedence. This option extends the deadline.
 
-Alternatively, keep the deadline fixed and accept delayed evidence during the window if it proves completion by the deadline and before supersession. Comparing cached phase alone provides no freshness evidence. If the selected condition remains unsatisfied at window close, finalize FAILED with the expected state.
+With a fixed deadline, the grace period would instead allow delayed reports that prove the VM reached the requested state by the deadline and before any newer power change. If the chosen policy cannot confirm success by the end of the grace period, report FAILED with the expected state.
 
-Evaluate state_transition_time as evidence of when the VM entered its reported state. It persists for unchanged state and can fall back to observation time. Confirm its ordering against accepted and superseding intent, including when the VM already matches. VMaaS and Fulfillment maintainers own the evidence contract and timeout.
+Consider state_transition_time. It records when the VM entered its reported state and stays the same while that state holds. It can fall back to the time the state was observed. Confirm how to compare it with accepted power changes and how to verify a VM that already matches.
 
 ### Delegated dispatch
 
-Fulfillment authorization maintainers need to confirm which external identity or policy changes must revoke scheduled dispatch. To enforce the ordering rule, an external revocation must update the authoritative Fulfillment state before it is acknowledged as effective. A permission that depends on unsynchronized external state is ineligible for scheduled dispatch.
+Confirm which external changes revoke permission. Record an external revocation in Fulfillment before confirming it took effect. Scheduled actions require permissions Fulfillment can verify.
 
 ### VM Update contract
 
-Confirm that VM acceptance can enforce cutoff, current grant and newer-intent ordering. Evaluate a generic conditional-write precondition within the existing request transaction. A VM version check alone cannot guard schedule deletion. Dispatch must reject work deleted before acceptance. Arbitration stays in the scheduler. For lost responses, propose a stable execution ID and a durable acceptance result recoverable after newer writes or target deletion. Matching VM state cannot prove acceptance. Block blind resubmission. Any API changes must preserve one transaction per request.
+Confirm how a VM update can check the due minute, permission, schedule deletion and newer power requests within one transaction. A VM version alone cannot detect schedule deletion. If the response is lost, use a proposed execution ID to recover the saved result after newer writes or target deletion. A matching VM state cannot prove that request succeeded.
 
 ### Events history
 
@@ -213,8 +217,8 @@ AuditRecord captures API outcomes and omits payloads and error details. A succes
 ## Provenance
 
 Authored: draft @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Final: respond @ design 0.18.1 - aa334df, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
+Final: revise [manual] @ design 0.19.0 - c7d2362, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
 
-> Context changed between draft and respond.
+> Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.18.1","ai_workflows":"aa334df","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond","respond","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"c7d2362","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond","respond","respond","respond","revise","revise"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
