@@ -39,9 +39,8 @@ flowchart LR
 
 The diagram shows where TLS terminates on each ingress path and how
 server probes and outbound-client tests feed one CI evidence artifact,
-evaluated against `tls-policy.yaml` by target ID: a below-floor target
-without an exception entry, an unreachable target, or an inconclusive
-result fails the run.
+evaluated against `tls-policy.yaml` by target ID: below-floor without
+an exception entry, unreachable, or inconclusive — each fails the run.
 
 ### Definitions
 
@@ -88,17 +87,19 @@ No new metrics or events — the evidence artifact is the compliance signal:
 a workflow artifact on the full-install run, retained per the runner's
 artifact policy, owned by the OSAC CI owner. Each result identifies the
 deployed build, policy revision, and endpoint or client path; failed-run
-results are kept, protocol mismatch and unreachable distinct.
+results are kept (protocol mismatch and unreachable distinct kinds).
 
 ## Security
 
 The design *is* a security control; the existing auth model applies
-unchanged. CI uses two identities: the workflow identity creates the scan
-Job (`create pods` in the OSAC namespace — just the scanner's delivery
-mechanism); the scanner's ServiceAccount needs no RBAC — it reaches only
-its target list, reads no secrets, writes no cluster state. The scanner
-is an unmodified third-party container (AGPL, separate process).
-Exception entries are public data and must never contain credentials.
+unchanged. CI uses two identities. The workflow identity creates the
+scan Job — `create` on `jobs.batch` in the OSAC namespace plus the
+read-only permissions to wait for completion and collect the Job's
+results; nothing more. The scanner's own ServiceAccount needs no RBAC:
+it reaches only its target list, reads no secrets, writes no cluster
+state. The scanner is an unmodified third-party container (AGPL,
+separate process); exception entries are public data and must never
+contain credentials.
 
 ## Scale
 
@@ -106,9 +107,8 @@ N/A: bounded, one-shot scan over a fixed target list per CI run.
 
 ## Upgrade and Compatibility
 
-N/A: OSAC does not support in-place upgrades; the floor applies to fresh
-installs. In-place upgrade enforcement is deferred until upgrade support
-lands.
+N/A: OSAC does not support in-place upgrades; the floor covers fresh
+installs only (upgrade enforcement deferred until upgrade support lands).
 
 ## Deployment
 

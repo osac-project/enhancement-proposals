@@ -40,6 +40,9 @@ deployed code is identical across flavors reuse the same evidence.
 |---|---|---|---|
 | operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, gateway path), operator → AAP, CSI → vendor array, metering/notifications → Kafka, notifications gRPC/HTTP, fulfillment m360/MCP/kafka_tool, bare-metal nico/secretapi/installation_setting | all flavors (clients are compiled into shared binaries) | TC-FR4-03 | component unit/integration jobs (PR CI) |
 | BMC client, NetBox client | BMaaS full install | TC-FR6-*, TC-FR7-* | `e2e-bmaas-full-install.yml` |
+| Frontend: Route edge/reencrypt hops (UI edge, Keycloak reencrypt when configured) | per flavor | TC-FR3-02 | **Pending** — CI owner and job per path unconfirmed until the ingress-profile-ownership decision lands [Open: §1] |
+| Frontend: Gateway API entry (actual terminator: bundled Envoy or the CIO Gateway) | per flavor | TC-FR3-02 | **Pending** — same decision gate [Open: §1] |
+| ai-grid BFF clients (vendored third-party, `ai-grid-cloud/ai-grid-provider-console`) | — | — | **Scope decision** — not OSAC-owned code; reviewers decide between documenting the TLS requirement and an exception entry. No OSAC-owned test covers it either way; the cell stays visible so the gap cannot be silently dropped |
 
 The gate (QG-02) fails when a required matrix cell has no retained result
 for the deployed build and policy revision, or the result is inconclusive.
@@ -347,7 +350,7 @@ toward the total and the priority/automation counts.
 | ID | Requirements | Interfaces | Required evidence and acceptance criterion | Owner |
 |----|--------------|------------|--------------------------------------------|-------|
 | QG-01 | FR-4 | — | Retained evidence, for every configuration in the approved OSAC 0.7 AAP support matrix (bundled and external), of the OSAC client negotiating TLS 1.3 at its configured endpoint, launching an AAP job, and polling it to success; a passing single version does not cover untested versions, and missing evidence is neither a pass nor grounds for an exception | osac-operator team |
-| QG-02 | FR-2, FR-4 | IC-3 | The Evidence Matrix fully populated for the deployed build and `tls-policy.yaml` revision: retained pass *and* fail results for every server endpoint and client path, from the CI jobs named in the matrix; the gate fails when required evidence is missing or inconclusive | OSAC CI owner |
+| QG-02 | FR-2, FR-4 | IC-3 | The Evidence Matrix fully populated for the deployed build and `tls-policy.yaml` revision: retained pass *and* fail results for every server endpoint and client path, from the CI jobs named in the matrix. The frontend Route and Gateway rows are **pending** — job and owner per path unconfirmed [Open: §1] — and the gate cannot pass while a required row has no confirmed producer. NetBox's TLS 1.3 code default does not by itself close the support decision [Open: §2]; the ai-grid row is a scope decision, not covered evidence | OSAC CI owner |
 
 ## Gaps
 
