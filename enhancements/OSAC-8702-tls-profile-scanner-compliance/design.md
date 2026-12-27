@@ -154,7 +154,7 @@ installs only (upgrade enforcement deferred until upgrade support lands).
 
 | Failure | What happens | Recovery | What the user sees |
 |---|---|---|---|
-| BMC offers only TLS < 1.2 | Provisioning fails with a named error | Upgrade BMC firmware | BareMetalHost status and wrapping ClusterOrder condition name the BMC, the TLS 1.2 minimum, and the firmware upgrade path |
+| BMC offers only TLS < 1.2 | Provisioning fails with a named error | Upgrade BMC firmware | The BareMetalInstance Allocated condition (reason Retrying) carries the BMC, the TLS 1.2 minimum, and the firmware-upgrade path; the feedback loop projects it to the ClusterOrder condition |
 | Keycloak ignores `KC_HTTPS_PROTOCOLS` (unsupported by JRE) | Scan detects TLS 1.2 acceptance | Fix image/JRE | CI failure with endpoint named in evidence |
 | Scanner cannot reach a target | Scan step fails (unscanned ≠ compliant) | Fix target reachability | CI failure naming the target; evidence records it as `unreachable`, distinct from a protocol mismatch |
 | Runtime exception drifts from `tls-policy.yaml` or the published table | Drift check fails the gate | Align the three or drop the exception | CI failure naming the target and the mismatched surfaces |
