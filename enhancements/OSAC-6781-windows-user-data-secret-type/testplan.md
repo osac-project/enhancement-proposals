@@ -13,7 +13,9 @@
 - **Interface changes covered:** 3 of 4
 - **Console trace label (not a PRD or design requirement):** UI-1, taken from the
   acceptance criteria of [OSAC-8741](https://redhat.atlassian.net/browse/OSAC-8741);
-  1 `[QE]` case, reported separately and not counted as PRD coverage
+  1 `[QE]` case (TC-UI1-01, the Windows user-data Secret in the console, QE Task
+  [OSAC-9680](https://redhat.atlassian.net/browse/OSAC-9680)), reported separately
+  and not counted as PRD coverage
 - **Implementation status:** 62 `[DEV]` cases and all 12 `[QE]` cases are
   implemented (a spec on `origin/main` exercises them); the `[QE]` suite lives
   at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py`, with its relocation to
@@ -84,9 +86,10 @@ Status `implemented` means a spec on `origin/main` exercises the behavior (the
 matrix names it); `proposed` means no such spec exists yet. No case was run for
 this plan.
 
-Stories: `[DEV]` cases map to the implementation Task [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712); `[QE]`
+Stories: `[DEV]` cases map to the implementation Task [OSAC-7712](https://redhat.atlassian.net/browse/OSAC-7712); the pytest `[QE]`
 cases map to the QE Task [OSAC-7857](https://redhat.atlassian.net/browse/OSAC-7857) under the QE Epic
-[OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800). Per-case Stories are created by decomposition and are
+[OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800); the browser case TC-UI1-01 maps to the QE Task
+[OSAC-9680](https://redhat.atlassian.net/browse/OSAC-9680) under the same Epic. Per-case Stories are created by decomposition and are
 not invented here.
 
 | ID | Owner | Scenario | IC | Priority | Canonical tier | Status |
@@ -820,7 +823,9 @@ FR-5 is documentation-only and is recorded under Requirement Coverage Gaps.
 
 ### UI-1: The console creates and manages a Windows user-data Secret
 
-**Story:** [OSAC-8741](https://redhat.atlassian.net/browse/OSAC-8741) (UI Task, merged in osac PR [#2974](https://github.com/osac-project/osac/pull/2974)): "Create Secret: Add a **Windows user data** option to the secret-type dropdown ... create a `windows_user_data` secret using the API's `userdata` field." UI-1 is a trace label for that criterion, not a PRD or design requirement. The Create VM half of OSAC-8741 (user-data dropdown filtering by OS family) has no case here; see Gaps.
+**Story:** the QE Task [OSAC-9680](https://redhat.atlassian.net/browse/OSAC-9680) under the QE Epic [OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800) owns the case. It validates the console work in [OSAC-8741](https://redhat.atlassian.net/browse/OSAC-8741) (UI Task, merged in osac PR [#2974](https://github.com/osac-project/osac/pull/2974)): "Create Secret: Add a **Windows user data** option to the secret-type dropdown ... create a `windows_user_data` secret using the API's `userdata` field." UI-1 is a trace label for that criterion, not a PRD or design requirement.
+
+This is the console surface of the feature of this plan, OSAC-6781 (a dedicated Secret type for Windows user data): the case creates a Secret of the new type `WINDOWS_USER_DATA` (`SECRET_TYPE_WINDOWS_USER_DATA` in the API; shown as "Windows user data" in the console), checks that the console exposes it as its own type next to the generic `USER_DATA` type, and shows the stored Unattend.xml only on an explicit Reveal. The Create VM half of OSAC-8741 (user-data dropdown filtering by OS family) has no case here; see Gaps.
 
 #### TC-UI1-01: [QE] Console creates, inspects, reveals and deletes a Windows user-data Secret
 
@@ -830,7 +835,7 @@ FR-5 is documentation-only and is recorded under Requirement Coverage Gaps.
 
 **Tier / owner:** E2E (deployed browser) / [QE]. **Source DEV case:** none; the UI unit tests of osac PR #2974 (Vitest, in-memory Connect transport) own component behavior and are not enumerated as cases here.
 **Boundary:** a real Chromium browser through the deployed osac-ui SPA and Go proxy, Keycloak OIDC login, the gateway and the Fulfillment public API, PostgreSQL and Vault. Nothing is faked.
-**Deployed-only risk:** the unit tests cannot show that the deployed SPA offers the type, sends one Create with the `userdata` key to the real gateway, masks the stored value, reveals it byte-exact, and deletes through the proxy. A wrong option name, request shape or masking only fails against the real stack.
+**Deployed-only risk:** the unit tests cannot show that the deployed SPA offers the `WINDOWS_USER_DATA` type, sends one Create with the `userdata` key to the real gateway, masks the stored value, reveals it byte-exact, and deletes through the proxy. A wrong option name, request shape or masking only fails against the real stack.
 
 ##### Preconditions
 
@@ -976,8 +981,8 @@ would record ownership but would not count as coverage.
   and the Create-time XML rejection messages. The UI E2E tier is manual and not
   run in CI ([OSAC-4847](https://redhat.atlassian.net/browse/OSAC-4847)), so
   TC-UI1-01 is evidence only when a run log is attached. Unresolved. Owner: the
-  UI owner. Tracking: OSAC-8741 (closed); known console bugs OSAC-9601 and
-  OSAC-9622.
+  UI owner. Tracking: OSAC-9680 owns TC-UI1-01; OSAC-8741 (closed) delivered the
+  console work; known console bugs OSAC-9601 and OSAC-9622.
 
 ## Planning Evidence Matrix
 
