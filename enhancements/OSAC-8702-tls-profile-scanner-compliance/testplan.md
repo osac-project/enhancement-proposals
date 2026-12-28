@@ -46,13 +46,19 @@ deployed code is identical across flavors reuse the same evidence.
 
 The gate (QG-02) fails when a required matrix cell has no retained result
 for the deployed build and policy revision, or the result is inconclusive.
+Every required server endpoint and actual client construction path has a
+**stable ID** (matching `tools/tls-scan/required_evidence.json`), an
+**expected outcome** (TLS 1.3 accepted, below-floor rejected), and a
+**producing CI job** named in the matrix. Evidence is reused across
+flavors only where the deployed TLS settings and termination path are
+equivalent — not merely the compiled binary.
+
 Server-endpoint evidence comes from the scan job's JSON artifact;
 client-path evidence comes from the component jobs' Go test JSON reports,
 uploaded as workflow artifacts and tagged with the same build and
-policy-revision identifiers, so both evidence kinds are retained
-uniformly. Per-case execution routing (owning component, [DEV]/[QE]
-owner, suite, command, real-versus-faked dependencies) is assigned at
-decomposition, per the design workflow's sequencing.
+policy-revision identifiers. A browser/CLI smoke test or a provisioning
+success is **not** evidence that a server endpoint rejects below-floor
+TLS — the TLS probe is the required result for every server cell.
 
 ## Test Case Index
 
@@ -154,14 +160,41 @@ toward the total and the priority/automation counts.
 |-----------------|----------|------------|
 | IC-3 | high | automated |
 
-##### Steps
+This test runs in **two scopes**:
 
-1. Reuse the TC-FR2-02 isolated target, now with a matching exception entry added to `tls-policy.yaml` (minimum `TLSv1.2`, reason, owner) — the only policy change
-2. Rerun the scan job
+**Scope A — evaluator in isolation:** proves the evaluator's grading
+logic alone (evaluate.py against fixture results + a fixture policy).
+The drift check (TC-FR1-03) is NOT exercised — a policy entry without
+a runtime registration is acceptable here because the evaluator only
+reads the policy and the results.
+
+**Scope B — full gate:** proves the complete CI pipeline (probe +
+evaluate + drift check + evidence gate). Uses a fixture where all
+required records are aligned (runtime registration, policy entry,
+published table), and verifies that a target below its **own approved
+minimum** still fails — the exception lowers the floor only to the
+entry's minimum, never below it.
+
+##### Steps (Scope A)
+
+1. Prepare fixture results with one target accepting only TLS 1.2 and a
+   matching exception entry in a fixture policy (minimum `TLSv1.2`)
+2. Run `evaluate.py` against the fixtures
+
+##### Steps (Scope B)
+
+1. Prepare a fixture evidence set where runtime registration, policy
+   entry, and published table all agree on one target's exception
+   (minimum `TLSv1.2`), and the target accepts TLS 1.2 but not TLS 1.1
+2. Run the full gate (`evaluate.py` + `check_tls_policy.py` +
+   `evidence_gate.py`)
 
 ##### Expected Results
 
-- CI evaluation passes; the JSON evidence marks the target as excepted with the entry's minimum version
+- Scope A: the evaluator passes the excepted target and records the
+  entry's minimum; a target below its own approved minimum still fails
+- Scope B: the full gate passes; the drift check confirms three-way
+  agreement; the evidence gate records the exception with its minimum
 
 #### TC-FR2-04: Unreachable target fails the gate with retained diagnostics
 
@@ -193,21 +226,35 @@ toward the total and the priority/automation counts.
 
 - All OSAC backend endpoints still require TLS 1.3 — the scan passes; the cluster profile change does not alter OSAC-owned endpoint behavior
 
-#### TC-FR3-02: Stricter cluster profile (`Custom`/`VersionTLS13`) governs the hop OpenShift owns
+#### TC-FR3-02: Per-hop frontend verification with named terminators
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-3 | high | automated |
 
+Each frontend hop has its own TLS terminator and its own control; a
+passing check on one hop is never accepted as proof of another.
+
+##### Per-hop contract
+
+| Hop | Terminator | Control | Expected minimum | CI owner/job |
+|---|---|---|---|---|
+| Tenant-facing hostname via OpenShift Route (edge) | OpenShift router | ingress `tlsSecurityProfile` | Set by the profile — OSAC does not lower it | Pending [Open: §1] |
+| Tenant-facing hostname via Route (reencrypt) | OpenShift router (public hop) + backend pod (backend hop) | Router: `tlsSecurityProfile`; backend: OSAC chart settings | Public: profile; backend: TLS 1.3 floor | Pending [Open: §1] |
+| Tenant-facing hostname via Gateway API (passthrough) | Backend pod (the Gateway forwards TLS, terminates nothing) | OSAC chart settings only | TLS 1.3 floor (the backend is the terminator) | Pending [Open: §1] |
+| Kubernetes API server / control plane | API server | `apiserver` `tlsSecurityProfile` | Set by the profile | Pending [Open: §1] |
+
 ##### Steps
 
-1. Set the ingress `tlsSecurityProfile` to `custom` with `minTLSVersion: VersionTLS13`
-2. Probe the actual TLS terminator of the OpenShift-owned frontend hop (the router/Gateway listener) and, separately, the control-plane endpoint
+1. Configure the ingress `tlsSecurityProfile` to `custom` with `minTLSVersion: VersionTLS13` on a supported install
+2. Probe each hop's **named terminator** (from the table above) with a TLS 1.2-only handshake attempt and a TLS 1.3 attempt
+3. For the reencrypt Route, probe the **public hop** (router) and the **backend hop** (backend pod) separately
 
 ##### Expected Results
 
-- The frontend terminator rejects TLS 1.2 handshakes; the effective minimum observed on the terminator matches the configured profile
-- The backend hop is verified independently by the scan (a passing public listener check is not accepted as proof of backend TLS)
+- Each hop's terminator rejects TLS 1.2 and accepts TLS 1.3, matching its expected minimum from the table
+- The backend hop is verified independently by the scan — a passing public listener check is not accepted as proof of backend TLS
+- A passthrough Gateway is verified at the **backend** (which terminates TLS), never at the Gateway listener (which terminates nothing)
 
 #### TC-FR3-03: The osac-tls-floor hook fails an explicit TLS 1.2 regression
 
@@ -296,23 +343,23 @@ toward the total and the priority/automation counts.
 
 ### FR-6: BMC exception with actionable failure
 
-#### TC-FR6-01: BMC at TLS 1.2 provisions; exception entry complete
+#### TC-FR6-01: BMC at TLS 1.2 provisions; exception entry complete; negotiated version pinned
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | — | high | automated |
 
-**Steps:** 1. Provision against a BMC offering TLS 1.2 → 2. Check the exception entry in `tls-policy.yaml`
-**Expected:** Provisioning completes; the BMC entry lists `minimum: TLSv1.2`, a reason, and an owner
+**Steps:** 1. Provision against a **TLS 1.2-only** BMC peer (a peer that also offers TLS 1.3 doesn't prove the exception works) → 2. Assert the negotiated TLS version is 1.2 → 3. Check the exception entry in `tls-policy.yaml`
+**Expected:** Provisioning completes with the negotiated version pinned to TLS 1.2; the BMC entry lists `minimum: TLSv1.2`, a reason, and an owner
 
-#### TC-FR6-02: BMC below TLS 1.2 fails with actionable firmware message
+#### TC-FR6-02: BMC below TLS 1.2 fails with actionable firmware message on both surfaces
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | — | critical | automated |
 
 **Steps:** 1. Provision against a BMC offering only TLS 1.0/1.1
-**Expected:** Provisioning fails; the BareMetalHost status (and the wrapping ClusterOrder condition) names the BMC, states the TLS 1.2 minimum, and points to the firmware upgrade path
+**Expected:** Provisioning fails; the **BareMetalInstance `Allocated` condition** (reason `Retrying`) carries the BMC address, the TLS 1.2 minimum, and the firmware-upgrade guidance; the **wrapping ClusterOrder condition** projects the same message. The BareMetalHost status is NOT the asserted surface (the BMH does not exist when assignment fails). Both surfaces are asserted — the condition and its ClusterOrder projection.
 
 ### FR-7: NetBox at the floor
 
@@ -350,7 +397,7 @@ toward the total and the priority/automation counts.
 | ID | Requirements | Interfaces | Required evidence and acceptance criterion | Owner |
 |----|--------------|------------|--------------------------------------------|-------|
 | QG-01 | FR-4 | — | Retained evidence, for every configuration in the approved OSAC 0.7 AAP support matrix (bundled and external), of the OSAC client negotiating TLS 1.3 at its configured endpoint, launching an AAP job, and polling it to success; a passing single version does not cover untested versions, and missing evidence is neither a pass nor grounds for an exception | osac-operator team |
-| QG-02 | FR-2, FR-4 | IC-3 | The Evidence Matrix fully populated for the deployed build and `tls-policy.yaml` revision: retained pass *and* fail results for every server endpoint and client path, from the CI jobs named in the matrix. The frontend Route and Gateway rows are **pending** — job and owner per path unconfirmed [Open: §1] — and the gate cannot pass while a required row has no confirmed producer. NetBox's TLS 1.3 code default does not by itself close the support decision [Open: §2]; the ai-grid row is a scope decision, not covered evidence | OSAC CI owner |
+| QG-02 | FR-2, FR-4 | IC-3 | Every cell in `required_evidence.json` (stable ID, expected outcome, producing job) has a retained pass *and* fail result for the deployed build and `tls-policy.yaml` revision. A browser/CLI smoke test or provisioning success is not TLS evidence. Evidence is reused across flavors only where the deployed TLS settings and termination path are equivalent. Frontend Route and Gateway rows are **pending** [Open: §1]; the gate cannot pass while a required row has no confirmed producer. NetBox's code default does not close the support decision [Open: §2]; ai-grid is a scope decision, not covered evidence | OSAC CI owner |
 
 ## Gaps
 
