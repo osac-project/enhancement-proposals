@@ -16,7 +16,7 @@
   1 `[QE]` case (TC-UI1-01, the Windows user-data Secret in the console, QE Task
   [OSAC-9680](https://redhat.atlassian.net/browse/OSAC-9680)), reported separately
   and not counted as PRD coverage
-- **Implementation status:** 62 `[DEV]` cases and all 12 `[QE]` cases are
+- **Implementation status:** 62 `[DEV]` cases and all 12 pytest `[QE]` cases are
   implemented (a spec on `origin/main` exercises them); the `[QE]` suite lives
   at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py`, with its relocation to
   `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in
@@ -825,7 +825,7 @@ FR-5 is documentation-only and is recorded under Requirement Coverage Gaps.
 
 **Story:** the QE Task [OSAC-9680](https://redhat.atlassian.net/browse/OSAC-9680) under the QE Epic [OSAC-7800](https://redhat.atlassian.net/browse/OSAC-7800) owns the case. It validates the console work in [OSAC-8741](https://redhat.atlassian.net/browse/OSAC-8741) (UI Task, merged in osac PR [#2974](https://github.com/osac-project/osac/pull/2974)): "Create Secret: Add a **Windows user data** option to the secret-type dropdown ... create a `windows_user_data` secret using the API's `userdata` field." UI-1 is a trace label for that criterion, not a PRD or design requirement.
 
-This is the console surface of the feature of this plan, OSAC-6781 (a dedicated Secret type for Windows user data): the case creates a Secret of the new type `WINDOWS_USER_DATA` (`SECRET_TYPE_WINDOWS_USER_DATA` in the API; shown as "Windows user data" in the console), checks that the console exposes it as its own type next to the generic `USER_DATA` type, and shows the stored Unattend.xml only on an explicit Reveal. The Create VM half of OSAC-8741 (user-data dropdown filtering by OS family) has no case here; see Gaps.
+This is the console surface of the feature of this plan, OSAC-6781 (a dedicated Secret type for Windows user data): the case creates a Secret of the new type `WINDOWS_USER_DATA` (`SECRET_TYPE_WINDOWS_USER_DATA` in the API; shown as "Windows user data" in the console), checks that the console exposes it as its own type in the Create Secret type dropdown, and shows the stored Unattend.xml only on an explicit Reveal. The Create VM half of OSAC-8741 (user-data dropdown filtering by OS family) has no case here; see Gaps.
 
 #### TC-UI1-01: [QE] Console creates, inspects, reveals and deletes a Windows user-data Secret
 
@@ -972,12 +972,13 @@ would record ownership but would not count as coverage.
   `USER_DATA` regression stays with the DEV tests and the existing deployed Linux
   sanity suite. Owner: the `[QE]` suite author.
 - **UI:** one browser case, TC-UI1-01, covers the Create Secret half of
-  [OSAC-8741](https://redhat.atlassian.net/browse/OSAC-8741) (create by paste,
-  details, reveal, list label, delete). Not covered: the Create VM
+  [OSAC-8741](https://redhat.atlassian.net/browse/OSAC-8741) (create by
+  keyboard-typed entry, details, reveal, list label, delete). Not covered: the Create VM
   user-data dropdown filtering by OS family and clearing of an incompatible
   selection (OSAC-8741 acceptance criterion 1), which only osac PR
   [#2974](https://github.com/osac-project/osac/pull/2974)'s unit tests exercise;
-  file upload instead of paste; client-side validation messages; Secret Edit;
+  paste and file upload as input methods; client-side validation messages;
+  Secret Edit;
   and the Create-time XML rejection messages. The UI E2E tier is manual and not
   run in CI ([OSAC-4847](https://redhat.atlassian.net/browse/OSAC-4847)), so
   TC-UI1-01 is evidence only when a run log is attached. Unresolved. Owner: the
