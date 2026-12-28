@@ -3,21 +3,24 @@
 ## Overview
 
 - **Feature:** OSAC-6781 — Add a Dedicated Secret Type for Windows User Data
-- **Total test cases:** 79 (parameterized rows count individually): 67 `[DEV]`
-  and 12 `[QE]`
+- **Total test cases:** 80 (parameterized rows count individually): 67 `[DEV]`
+  and 13 `[QE]`
 - **PRD-aligned requirements covered:** 6 of 7 (FR-1 to FR-4, NFR-1, NFR-2;
   FR-5 is documentation-only and is a recorded gap)
 - **Design-owner extensions (not PRD-approved, pending alignment):** FR-7 and
   FR-8, 2 of 2 planned; they are reported separately and are not counted as
   PRD coverage
 - **Interface changes covered:** 3 of 4
+- **Console trace label (not a PRD or design requirement):** UI-1, taken from the
+  acceptance criteria of [OSAC-8741](https://redhat.atlassian.net/browse/OSAC-8741);
+  1 `[QE]` case, reported separately and not counted as PRD coverage
 - **Implementation status:** 62 `[DEV]` cases and all 12 `[QE]` cases are
   implemented (a spec on `origin/main` exercises them); the `[QE]` suite lives
   at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py`, with its relocation to
   `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in
   osac-project/osac#3465; 5 `[DEV]` cases (TC-NFR2-02, two TC-FR4-01 rows
-  and two TC-NFR2-01 Create rows) remain proposed (see the Status column of
-  the index)
+  and two TC-NFR2-01 Create rows) and the browser case TC-UI1-01 remain proposed
+  (see the Status column of the index)
 
 The PRD has no numbered requirements. The FR/NFR identifiers below are the
 design-local traceability aliases defined in the design's Proposal section. The
@@ -30,7 +33,7 @@ plan does not treat them as approved.
 
 Ownership follows the tier. The 67 `[DEV]` cases exercise Unit or Fulfillment
 component-integration boundaries and are automated by the owning DEV work.
-The 12 `[QE]` cases (7 groups) are Secret API/CLI and tenant-isolation checks
+The 12 pytest `[QE]` cases (7 groups) are Secret API/CLI and tenant-isolation checks
 run through the installed gateway, Keycloak tenant identities and the
 release-matched `osac` CLI of a full OSAC deployment (the CI-replica
 environment). They add deployed-environment evidence for behavior the DEV tiers
@@ -58,9 +61,15 @@ API for shared-tenant fixtures, and the suite (implemented on osac main at
   providers or a Windows guest. The FR-3 deployed positive path is not covered
   by any case (see Gaps).
 
-All cases are planned automation. The 12 `[QE]` tests are implemented on osac
-main; none has been executed for this plan, so their execution status here is
-Not run. The Gaps section lists what is not covered at the deployed tier.
+TC-UI1-01 is the one browser case. It is a Playwright journey in `osac-ui`, run
+by hand against a deployed stack, and shares only the environment of the other
+`[QE]` cases (see its own preconditions). It adds the console surface of IC-1:
+the SPA and Go proxy wiring that no API or CLI case reaches.
+
+All cases are planned automation. The 12 pytest `[QE]` tests are implemented on
+osac main; none has been executed for this plan, so their execution status here is
+Not run. TC-UI1-01 is proposed and also Not run. The Gaps section lists what is
+not covered at the deployed tier.
 
 Supplemental static validation, not a test tier: `uv run pytest --collect-only
 tests/e2e/vmaas/regression/` and `uv run ruff check tests/e2e/` (for the
@@ -107,12 +116,15 @@ not invented here.
 | TC-FR7-01 | [DEV] | Windows user-data Secret data is immutable | IC-1 | critical | Component integration (server/database) | implemented |
 | TC-FR7-02 | [QE] | Deployed update cannot change data or type; metadata update and delete work | IC-1 | critical | E2E (deployed) | implemented |
 | TC-FR8-01 | [DEV] | Hub-backed Windows user-data Secret is rejected | IC-1 | high | Component integration (server/database) | implemented |
+| TC-UI1-01 | [QE] | Console creates, inspects, reveals and deletes a Windows user-data Secret | IC-1 (console surface) | high | E2E (deployed browser) | proposed |
 
 ## Test Cases
 
 ### QE deployed-suite shared preconditions
 
-These apply to every `[QE]` case (`Tier / owner: E2E / [QE]`).
+These apply to every pytest `[QE]` case (`Tier / owner: E2E / [QE]`). The
+browser case TC-UI1-01 shares only the **Environment** bullet; its suite,
+identity and helpers are in its own preconditions.
 
 - **Environment:** a full OSAC deployment such as the CI-replica
   single-node-OpenShift cluster from the `osac-test-env` skill, with Fulfillment,
@@ -806,6 +818,52 @@ FR-5 is documentation-only and is recorded under Requirement Coverage Gaps.
 - The existing `USER_DATA` Hub request retains its pre-feature response and
   persistence behavior.
 
+### UI-1: The console creates and manages a Windows user-data Secret
+
+**Story:** [OSAC-8741](https://redhat.atlassian.net/browse/OSAC-8741) (UI Task, merged in osac PR [#2974](https://github.com/osac-project/osac/pull/2974)): "Create Secret: Add a **Windows user data** option to the secret-type dropdown ... create a `windows_user_data` secret using the API's `userdata` field." UI-1 is a trace label for that criterion, not a PRD or design requirement. The Create VM half of OSAC-8741 (user-data dropdown filtering by OS family) has no case here; see Gaps.
+
+#### TC-UI1-01: [QE] Console creates, inspects, reveals and deletes a Windows user-data Secret
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-1 (console surface) | high | automated |
+
+**Tier / owner:** E2E (deployed browser) / [QE]. **Source DEV case:** none; the UI unit tests of osac PR #2974 (Vitest, in-memory Connect transport) own component behavior and are not enumerated as cases here.
+**Boundary:** a real Chromium browser through the deployed osac-ui SPA and Go proxy, Keycloak OIDC login, the gateway and the Fulfillment public API, PostgreSQL and Vault. Nothing is faked.
+**Deployed-only risk:** the unit tests cannot show that the deployed SPA offers the type, sends one Create with the `userdata` key to the real gateway, masks the stored value, reveals it byte-exact, and deletes through the proxy. A wrong option name, request shape or masking only fails against the real stack.
+
+##### Preconditions
+
+- Environment as in the shared QE preconditions, with osac-ui deployed and reachable at `OSAC_UI_BASE_URL`; Keycloak certificates are trusted, or `IGNORE_HTTPS_ERRORS=true` is set for a lab cluster.
+- A tenant identity that the console shows as "Tenant admin" or "Tenant user" (`OSAC_TENANT_ADMIN_USERNAME` and `OSAC_TENANT_ADMIN_PASSWORD`, with `OSAC_TENANT_USER_TYPE` naming the persona the account menu must show). The Secrets screens are open to every tenant persona. A tenant admin needs the OSAC RoleBinding that grants `tenant-admin`; the Keycloak user alone shows "Tenant user".
+- A unique name per run, `pw-wud-<instance>-<8 hex>`, and this single-line, non-sensitive answer file typed into the Windows user data field (real keyboard input, not a script value setter): `<?xml version="1.0" encoding="utf-8"?><unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="specialize"><component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><ComputerName>qe-win</ComputerName></component></settings></unattend>`. It holds no credential or product key.
+- No VM, Windows image, operator, AAP or provider is needed or touched.
+- Suite (proposed; UI E2E does not run in CI, [OSAC-4847](https://redhat.atlassian.net/browse/OSAC-4847)): `osac-ui/apps/e2e-tests/src/secrets/windows_user_data.lifecycle.spec.ts`, Playwright project `secret` with teardown project `secret-delete`. Run from `osac-ui/`: `pnpm --filter @osac/playwright exec playwright test --project=secret`, in the Playwright container whose image tag matches the pinned `@playwright/test` version.
+
+##### Steps
+
+1. Log in as the tenant identity and open **Secrets**.
+2. Search the list for the unique name and confirm no row exists (an error state does not count as absent).
+3. Open **Create secret**, set the name, choose the **Windows user data** type, select **Enter value**, and type the answer file into the Windows user data field.
+4. Advance to Review and confirm the type label, the value shown only as "Set" and the XML absent from the page; then **Create**.
+5. On the details page read the Type, Key and the value field.
+6. Select **Reveal**, read the value, then select **Hide**.
+7. Return to the list through the breadcrumb and read the row.
+8. Open the Secret again, **Delete** it, confirm the dialog, and search the list for the name.
+9. Teardown: delete only the Secret ids this run recorded.
+
+##### Expected Results
+
+- Step 2 finds no row.
+- Step 4 sends exactly one Create request; the response carries an object id and the browser lands on `/secrets/<id>`. The page never shows the XML before Reveal.
+- Step 5 shows type "Windows user data", key `userdata` and the value masked as `********`.
+- Step 6 shows a value byte-equal to the typed XML (the field is compared with `toHaveValue`), and Hide masks it again with no XML in the page text.
+- Step 7 lists the Secret with the type label "Windows user data".
+- Step 8 sends a delete for the recorded id only (a request for any other id is blocked and fails the test), the browser returns to `/secrets`, and the Secret is absent from the list within 60 seconds.
+- Step 9 finds the Secret already absent and deletes nothing else; a leftover Secret from an interrupted run is removed by id, never by name pattern.
+- Selectors use accessible roles and names. The type option's accessible name includes its description ("Windows user data Unattend.xml answer file for Windows"), and the delete dialog heading carries a "Warning alert:" prefix, so both are matched by prefix and substring, not by exact text.
+- Known console bugs [OSAC-9601](https://redhat.atlassian.net/browse/OSAC-9601) and [OSAC-9622](https://redhat.atlassian.net/browse/OSAC-9622) are outside this case: it never opens the Create VM wizard and never edits a Secret. Tracing and video are off so that secret data never reaches artifacts.
+
 ## Gaps
 
 No Jira Stories or acceptance criteria are linked to these cases yet (pending
@@ -908,10 +966,18 @@ would record ownership but would not count as coverage.
   beyond TC-FR1-03 and the remaining rows was named for the cut rows. Generic
   `USER_DATA` regression stays with the DEV tests and the existing deployed Linux
   sanity suite. Owner: the `[QE]` suite author.
-- **UI:** no UI cases. The GUI test plan is waiting for team input; the UI work
-  is tracked in [OSAC-8741](https://redhat.atlassian.net/browse/OSAC-8741) and
-  osac PR [#2974](https://github.com/osac-project/osac/pull/2974). Unresolved:
-  no UI coverage is claimed. Owner: the UI owner. Tracking: OSAC-8741.
+- **UI:** one browser case, TC-UI1-01, covers the Create Secret half of
+  [OSAC-8741](https://redhat.atlassian.net/browse/OSAC-8741) (create by paste,
+  details, reveal, list label, delete). Not covered: the Create VM
+  user-data dropdown filtering by OS family and clearing of an incompatible
+  selection (OSAC-8741 acceptance criterion 1), which only osac PR
+  [#2974](https://github.com/osac-project/osac/pull/2974)'s unit tests exercise;
+  file upload instead of paste; client-side validation messages; Secret Edit;
+  and the Create-time XML rejection messages. The UI E2E tier is manual and not
+  run in CI ([OSAC-4847](https://redhat.atlassian.net/browse/OSAC-4847)), so
+  TC-UI1-01 is evidence only when a run log is attached. Unresolved. Owner: the
+  UI owner. Tracking: OSAC-8741 (closed); known console bugs OSAC-9601 and
+  OSAC-9622.
 
 ## Planning Evidence Matrix
 
@@ -936,6 +1002,7 @@ test tier and carries no test case.
 | Secret creation rejection in the installed stack [QE] | FR-2, NFR-1 / IC-1 / canonical: TC-FR2-05, TC-FR2-06, TC-FR2-07, TC-NFR1-03 | E2E; rejected input through the deployed gateway leaves no Secret and no content in API output | Implemented at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` (relocation to `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in osac-project/osac#3465) plus a proposed XML fixture builder | Run: same command as above | Real as above; parser corpus, Vault write count, parse order and server-side file/network access not asserted (DEV in-process) | Implemented; Not run for this plan | Inline invalid UTF-8 stays DEV (see Gaps) |
 | Secret update and delete in the installed stack [QE] | FR-7 / IC-1 / canonical: TC-FR7-02 | E2E; deployed `Secrets/Update`/`Delete` | Implemented at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` (relocation to `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in osac-project/osac#3465) | Run: same command as above | Real as above | Implemented; Not run for this plan | None |
 | Tenant/project isolation of Windows Secret references [QE] | NFR-2 / IC-2 / canonical: TC-NFR2-03 (rejection isolation only; not a substitute for the FR-3 positive path) | E2E; real two-tenant public `ComputeInstances/Create` rejects a foreign reference at lookup | Implemented at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` (relocation to `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in osac-project/osac#3465); reuses `jwt_grpc_tenant1`, `jwt_grpc_tenant1_admin`, `jwt_grpc_tenant2_admin`, `private_grpc`, `ssh_key_registry/helpers.py` (`_create_owned_secret` extended with a project argument) | Run: same command as above; project 2 needs a membership for `tenant1-user`; a shared-tenant Secret needs private API access | Real tenants, gateway and Fulfillment; a WINDOWS-family `windows_disk_image` (suite-local, mirroring `default_disk_image`) so an OS-type mismatch cannot mask the reference rejection; rejected requests never reach the operator | Implemented; Not run for this plan | The skipped DEV `XIt`, [OSAC-8472](https://redhat.atlassian.net/browse/OSAC-8472), leaves FR-3 acceptance without deployed evidence |
+| Secret lifecycle through the console [QE] | UI-1 (trace label, OSAC-8741) / IC-1 console surface / canonical: TC-UI1-01 | E2E (deployed browser); real browser, osac-ui SPA and Go proxy, Keycloak OIDC login, gateway, Fulfillment public API, PostgreSQL and Vault | Proposed at `osac-ui/apps/e2e-tests/src/secrets/windows_user_data.lifecycle.spec.ts` with page helpers in `osac-ui/libs/test-utils/src/secrets.page.ts` and locators in `osac-ui/libs/locators/secrets.ts` | From `osac-ui/`: `pnpm --filter @osac/playwright exec playwright test --project=secret` in the `mcr.microsoft.com/playwright` container matching the pinned Playwright version, with `OSAC_UI_BASE_URL`, `OSAC_TENANT_ADMIN_USERNAME` and `OSAC_TENANT_ADMIN_PASSWORD` set; a deployed full OSAC with osac-ui and a tenant identity holding the tenant-admin RoleBinding | Real browser, SPA, Go proxy, Keycloak, gateway, Fulfillment, PostgreSQL, Vault; operator, AAP, providers, VMs and Windows images not exercised; no request is faked | Proposed; Not run for this plan | Manual tier, not run in CI (OSAC-4847); Create VM filtering is not covered (see Gaps) |
 | Linux user-data regression in the deployed stack (existing) | FR-4 / IC-2 / supplemental existing coverage outside the case matrix (no TC ID, no `[QE]` owner, not counted in the totals) | E2E; existing deployed Linux `USER_DATA` Secret to ComputeInstance journey | `tests/e2e/vmaas/sanity/test_compute_instance_user_data.py` | `uv run pytest -n 0 tests/e2e/vmaas/sanity/test_compute_instance_user_data.py` from the repository root; deployed VMaaS prerequisites | Real Fulfillment, operator, AAP, KubeVirt and guest per `docs/testing/e2e.md` | Existing suite; supplemental, not a planned case; not run for this plan | None |
 | User/API documentation (`docs`, `proto`) | FR-5 / IC-4 / gap only | Documentation/static review | `docs/guides/secrets-guide.md`, `docs/guides/developer/computeinstance-guide.md`, proto comments | Applicable pre-commit checks from repository root; human review required | No runtime boundary; not claimed as behavioral coverage | Not applicable | Documentation review only |
 
@@ -954,20 +1021,21 @@ combination.
 
 | Metric | Count |
 |--------|-------|
-| Total test cases | 79 |
+| Total test cases | 80 |
 | `[DEV]` | 67 |
-| `[QE]` | 12 |
+| `[QE]` | 13 |
 | Critical | 44 |
-| High | 35 |
+| High | 36 |
 | Medium | 0 |
 | Low | 0 |
-| Planned automation | 79 |
+| Planned automation | 80 |
 | Implemented (spec on `origin/main`) | 74 |
-| Proposed (no spec yet) | 5 |
+| Proposed (no spec yet) | 6 |
 | Planned automation executed for this plan | 0 |
 | Manual | 0 |
 | PRD-aligned requirements with test cases | 6 / 7 (FR-5 documentation-only gap) |
 | Design-owner extensions with test cases (FR-7, FR-8; not PRD-approved, pending alignment) | 2 / 2 |
+| Console trace label with test cases (UI-1; from OSAC-8741, not a PRD or design requirement) | 1 / 1 |
 | Interface changes with test cases | 3 / 4 |
 | Required Kind `it/` integration boundary uncovered | FR-3 positive path (until OSAC-8472 un-skips) |
 
