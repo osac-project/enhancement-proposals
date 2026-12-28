@@ -24,15 +24,13 @@ storage attachment.
 
 ## In Scope
 
-Fulfillment-coordinated attach and detach of OSAC-managed VAST-backed block
-disks (boot and data) on VMaaS workload clusters, covering one full VM
-lifecycle: a disk provisions once, attaches at VM start, is readable and
-writable, detaches at VM stop or deletion, and its backing volume is cleaned
-up on explicit disk deletion. The same behavior must hold with the CSI driver
-installed on the hub cluster (when the hub is the workload cluster) and on a
-remote VMaaS workload cluster. This increment applies to OSAC-managed
-tenants, whose disks are registered by OSAC CSI. After this increment, all
-deployments — CaaS included — route attach and detach through Fulfillment.
+This increment covers VM disk attach and detach for OSAC-managed tenants on
+VMaaS workload clusters: VAST-backed block disks (boot and data) attached
+through the VM lifecycle, in both deployment topologies — the CSI driver on
+the hub cluster (when the hub is the workload cluster) and on a remote
+workload cluster. The same behavior applies wherever the OSAC CSI driver
+runs, CaaS included; the transition path for existing deployments is a
+design decision.
 
 ## Out of Scope
 
@@ -85,8 +83,9 @@ deployments — CaaS included — route attach and detach through Fulfillment.
   workload clusters to storage arrays, so that attachment operations are
   centralized, observable, and consistent with the volume's lifecycle state.
 - As a Cloud Infrastructure Admin, I want a failed attach or detach recorded
-  as an explicit error state on the volume, so that I can always tell
-  whether an attachment operation worked and diagnose failures.
+  as an explicit error state on the volume, visible when inspecting the
+  volume's status, so that I can always tell whether an attachment operation
+  worked and diagnose failures.
 - As a Cloud Infrastructure Admin, I want the same attach/detach behavior
   whether the CSI driver runs on the hub or on a remote workload cluster, so
   that deployment topology does not change storage behavior.
@@ -137,4 +136,4 @@ Final: respond @ prd 0.13.1 - c7d2362, workspace feat/OSAC-9178-design @ e78461f
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"c7d2362","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":22,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"c7d2362","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":22,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
