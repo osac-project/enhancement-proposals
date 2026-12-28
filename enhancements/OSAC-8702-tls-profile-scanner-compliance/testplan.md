@@ -38,7 +38,7 @@ deployed code is identical across flavors reuse the same evidence.
 
 | Path (outbound clients) | Flavor | Test | CI job |
 |---|---|---|---|
-| operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, gateway path), operator → AAP, CSI → vendor array, metering/notifications → Kafka, notifications gRPC/HTTP, fulfillment m360/MCP/kafka_tool, bare-metal nico/secretapi/installation_setting | all flavors (clients are compiled into shared binaries) | TC-FR4-03 | component unit/integration jobs (PR CI) |
+| operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, `createGrpcConn`, gateway path), operator → AAP, operator → Assisted Service ignition, CSI → fulfillment (vendor proxy: scope decision — plaintext gRPC over unix sockets, inherently secure), metering/notifications → Kafka, notifications gRPC/HTTP/webhook, fulfillment m360/MCP/kafka_tool, bare-metal nico/secretapi/installation_setting | all flavors (clients are compiled into shared binaries) | TC-FR4-03 | component unit/integration jobs (PR CI) |
 | BMC client, NetBox client | BMaaS full install | TC-FR6-*, TC-FR7-* | `e2e-bmaas-full-install.yml` |
 | Frontend: Route edge/reencrypt hops (UI edge, Keycloak reencrypt when configured) | per flavor | TC-FR3-02 | **Pending** — CI owner and job per path unconfirmed until the ingress-profile-ownership decision lands [Open: §1] |
 | Frontend: Gateway API entry (actual terminator: bundled Envoy or the CIO Gateway) | per flavor | TC-FR3-02 | **Pending** — same decision gate [Open: §1] |
