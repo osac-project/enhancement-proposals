@@ -3,7 +3,7 @@ title: windows-user-data-secret-type
 authors:
   - ibengal@redhat.com
 creation-date: 2026-11-10
-last-updated: 2026-11-26
+last-updated: 2026-12-27
 tracking-link: https://redhat.atlassian.net/browse/OSAC-6781
 prd:
   - prd.md
@@ -529,16 +529,20 @@ provider provisioning, which this change does not alter.
   non-UTF-8 and file-entity directive input with no persisted Secret and no
   content in API output, immutability, and rejection of cross-project, shared
   and other-tenant Windows Secret references against an unknown-ID baseline.
-- The suite is proposed at
-  `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` and carries
-  `pytestmark = pytest.mark.regression`. In `e2e-vmaas-full-install.yml` the
-  scheduled run (suite `vmaas`) and a manual run with suite `vmaas/regression`
-  or tier `full` select that marker; a manual run with the default
-  `vmaas/sanity`, the PR default and the merge queue select only `sanity`. Until
-  a run selects the regression tier for these cases, their execution is an open
-  dependency; no owner or ticket exists for adding that selection.
+- The suite is implemented and merged in osac at
+  `tests/e2e/vmaas/regression/test_windows_user_data_secret.py`; its relocation
+  to `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py`
+  is coordinated in osac-project/osac#3465, and this document uses the relocated
+  path. It carries `pytestmark = pytest.mark.regression`. In `e2e-vmaas-full-install.yml`
+  the scheduled run on `main` and the manual "VMaaS Full Install · sanity +
+  regression" PR variant (`e2e-vmaas-full`) select that marker; the PR default
+  and the merge queue select only `sanity`. The workflow's dispatch form offers
+  `vmaas/sanity`, `vmaas/serial` and `vmaas` suites plus a marker input, so a
+  manual run of this suite must select the full variant or pass the
+  `regression` marker explicitly. That selection is configured: the scheduled
+  `main` run and the `e2e-vmaas-full` variant execute these regression cases.
 
-No suite under `tests/e2e/` exercises Windows user-data Secrets today. FR-3
+FR-3
 deployed admission remains `[DEV]`-owned and its Kind `it/` spec is skipped under
 OSAC-8472, so no deployed evidence covers Windows VM acceptance. The testplan's
 Gaps section records what the deployed tier does not cover.
@@ -552,7 +556,7 @@ Gaps section records what the deployed tier does not cover.
 | OS/type/access and update-mask validation | FR-3, NFR-2, FR-4 / IC-2 | Unit/server integration | `internal/servers/user_data_secret_validation_test.go`, `private_compute_instances_server_test.go`, `compute_instances_server_test.go`, `private_baremetal_instances_server_test.go` | `ginkgo run --timeout 10m internal/servers` from `fulfillment-service/` | In-process servers, real test PostgreSQL; doubles are the suite-level `auth.NewMockTenancyLogic` and `auth.NewMockAttributionLogic`, plus `vault.NewMockSecretStore` in the bare-metal tests (Secrets elsewhere come from the real DAO); no operator/AAP |
 | CLI parser and help | FR-1 / IC-3 (supplemental parser check, not a case) | Unit | `internal/cmd/cli/create/secret/create_secret_cmd_test.go` | `go test ./internal/cmd/cli/create/secret` from `fulfillment-service/` | Real flag registration and parser functions with temp files; no gRPC client, double or fake |
 | Public API/CLI workflow (active: CLI round trip, CLI malformed case, 4-entry creation table, BareMetalInstance spec; ComputeInstance admission spec skipped under OSAC-8472) | FR-1, FR-2, FR-4, NFR-1 / IC-1, IC-3 | Component integration | `it/it_windows_user_data_secret_test.go` | `make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` from repository root | Deployed Fulfillment, auth, PostgreSQL, Vault; fixture DiskImages; operator/AAP/provider omitted |
-| Secret API/CLI and Windows Secret reference isolation in the installed stack (`[QE]`) | FR-1, FR-2, NFR-1, FR-7, NFR-2 / IC-1, IC-2, IC-3 / TC-FR1-03, TC-FR2-05, TC-FR2-06, TC-FR2-07, TC-NFR1-03, TC-FR7-02, TC-NFR2-03 | E2E | Proposed `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` | Proposed `uv run pytest -n 0 tests/e2e/vmaas/regression/test_windows_user_data_secret.py` from the repository root; deployed full OSAC | Real gateway, tenants, Fulfillment, PostgreSQL, Vault, `osac` CLI; operator/AAP/provider not exercised; proposed, not run |
+| Secret API/CLI and Windows Secret reference isolation in the installed stack (`[QE]`) | FR-1, FR-2, NFR-1, FR-7, NFR-2 / IC-1, IC-2, IC-3 / TC-FR1-03, TC-FR2-05, TC-FR2-06, TC-FR2-07, TC-NFR1-03, TC-FR7-02, TC-NFR2-03 | E2E | Implemented at `tests/e2e/vmaas/regression/test_windows_user_data_secret.py` (relocation to `tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` coordinated in osac-project/osac#3465) | Run: `uv run pytest -n 0 tests/e2e/vmaas/regression/windows_user_data_secret/test_windows_user_data_secret.py` from the repository root (after the relocation); deployed full OSAC | Real gateway, tenants, Fulfillment, PostgreSQL, Vault, `osac` CLI; operator/AAP/provider not exercised; implemented, not run for this plan |
 | Documentation | FR-5 / IC-4 | Documentation review | `docs/guides/secrets-guide.md`, `docs/guides/developer/computeinstance-guide.md`, proto comments | Pre-commit and reviewer inspection | No behavioral runtime boundary |
 
 Test doubles do not establish the real dependency's behavior; real Vault,
