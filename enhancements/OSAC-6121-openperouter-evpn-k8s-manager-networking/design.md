@@ -3,7 +3,7 @@ title: openperouter-evpn-k8s-manager-networking
 authors:
   - dmanor@redhat.com
 creation-date: 2026-12-02
-last-updated: 2026-12-15
+last-updated: 2026-12-28
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-6121
 prd:
@@ -59,7 +59,7 @@ The cluster side serves the gateway and the VM addresses, as `cudn_evpn` does fo
 - Checking the source IP address of an interface on a static Subnet ([Limits](#limits)).
 - Secondary interfaces for BareMetalInstances and Clusters, and adding or removing an interface on an existing VM. Bare metal on secondary-role networks later is not designed here; the deployment's address plan and the contract's router-option rule keep it possible.
 - IPv6 and dual-stack.
-- Installing OpenPERouter, the NMState operator the KubeVirt IPAM extensions or KubeMacPool, and automating the fabric side of the peering.
+- Installing OpenPERouter, the NMState operator, the KubeVirt IPAM extensions or KubeMacPool, and automating the fabric side of the peering.
 
 ## Proposal
 
@@ -93,7 +93,7 @@ leaf switch
 **Components changed.**
 
 - **osac-aap:** new role `osac.templates.openperouter_evpn` ([role](#osac-aap-openperouter_evpn-role)).
-- **osac-installer:** registration ConfigMap rendered by the hub chart when `global.networking.secondaryK8sManager` is `openperouter_evpn` ([registration](#osac-installer-registration)); on the cluster where the installer runs (the hub, when it hosts VMs), the per-cluster prerequisites rendered by the chart `osac-infra` from `evpn.secondaryInterfaces`, as it renders `evpn.*` ([prerequisites](#per-cluster-prerequisites)).
+- **osac-installer:** registration ConfigMap rendered by the hub chart when `global.networking.secondaryK8sManager` is `openperouter_evpn` ([registration](#osac-installer-registration)); on the cluster where the installer runs (the hub, when it hosts VMs), the per-cluster prerequisites rendered by the chart `osac-infra` from the `evpn` values that also prepare the nodes for `cudn_evpn` ([prerequisites](#per-cluster-prerequisites)).
 - **osac-operator:** the readiness probe of a VM-hosting cluster (`TenantNetworkingReady`) also checks this design's prerequisites when the deployment selects the manager ([OSAC-7305 — Readiness](/enhancements/OSAC-7305-remote-vm-cluster-networking/design.md#416-readiness)).
 - **fulfillment-service and the rest of osac-operator:** nothing specific to this manager. Choosing the Kubernetes Manager by interface role, `vm_services`, the address layout, the two NetworkAttachment flows, reading a secondary interface's address from the VMI and the `vm_attachment.network` check are defined by the contract, Unified and VMaaS for any secondary-role manager.
 
@@ -131,6 +131,8 @@ sequenceDiagram
     SC->>KM: create_subnet with ipam, virtual_network, network_segment, vm_services, cluster
     KM->>KM: Check the cluster prerequisites and the VirtualNetwork's L3VNI
     KM->>OPR: Create L2VNI osac-sn-ID with the VNI, routing domain L3VNI osac-vn-VN, gateway, managed OVS bridge br-hs-VNI
+    OPR->>OPR: Create the bridge on every VM-capable node
+    NMS-->>KM: NodeNetworkState of every VM-capable node has br-hs-VNI
     KM->>NMS: Create NodeNetworkConfigurationPolicy osac-sn-ID, bridge mapping osac-sn-ID to br-hs-VNI
     KM->>OVN: Create ClusterUserDefinedNetwork osac-sn-ID, Localnet, physical network osac-sn-ID, IPAM on the overlay range (static: IPAM disabled)
     OVN-->>KM: NetworkCreated is True
@@ -140,7 +142,7 @@ sequenceDiagram
     SC-->>TA: Subnet READY
 ```
 
-The Fabric task runs first because the Kubernetes task needs the L2 VNI ([contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)). A DHCP Subnet is laid out with the deployment's address plan like any primary-role Subnet, so VM addresses come from the overlay range; a static Subnet is laid out with the whole Subnet in the overlay range and an empty fabric range, so every host address is the tenant's to set ([contract §4.8](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#48-addressing)). The Kubernetes task tells OpenPERouter to create an OVS bridge for the VNI on every VM-capable node and to serve the Subnet's gateway on it in the VirtualNetwork's VRF, maps that bridge as the uplink of a physical network named after the Subnet, and creates the network that puts VM interfaces on it. At this point no namespace is selected, so the network exists and nothing is attached to it. The Subnet is Ready when both tasks succeeded.
+The Fabric task runs first because the Kubernetes task needs the L2 VNI ([contract §4.7](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#47-ordering-concurrency-retries-and-ownership)). A DHCP Subnet is laid out with the deployment's address plan like any primary-role Subnet, so VM addresses come from the overlay range; a static Subnet is laid out with the whole Subnet in the overlay range and an empty fabric range, so every host address is the tenant's to set ([contract §4.8](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#48-addressing)). The Kubernetes task tells OpenPERouter to create an OVS bridge for the VNI on every VM-capable node and to serve the Subnet's gateway on it in the VirtualNetwork's VRF, waits until every one of those nodes has the bridge, maps it as the uplink of a physical network named after the Subnet, and creates the network that puts VM interfaces on it. At this point no namespace is selected, so the network exists and nothing is attached to it. The Subnet is Ready when both tasks succeeded.
 
 **VM attachment.** A Tenant User creates a VM with one secondary attachment (Subnet S, SecurityGroup G); fulfillment adds the tenant's default primary attachment ([VMaaS — Create](/enhancements/OSAC-1435-vmaas-networking/design.md#create)).
 
@@ -191,7 +193,7 @@ The primary interface's Kubernetes apply runs first, because its result names th
 This design adds no gRPC service, CRD, webhook or finalizer. It adds one manager behind existing interfaces. The interface changes, referenced by the [test plan](testplan.md):
 
 - **IC-1 Registration.** ConfigMap `osac-network-k8s-manager-openperouter-evpn` in the OSAC namespace of the hub, rendered by the installer when `global.networking.secondaryK8sManager: openperouter_evpn`.
-- **IC-2 Cluster preparation.** The per-cluster prerequisite objects on each VM-hosting cluster: rendered by the chart `osac-infra` from the values `evpn.secondaryInterfaces.*` on the cluster where the installer runs, and applied from the same reference manifests, with the same values, on every other VM-hosting cluster.
+- **IC-2 Cluster preparation.** The per-cluster prerequisite objects on each VM-hosting cluster: rendered by the chart `osac-infra` from the values `evpn.secondaryVtepCIDR`, `evpn.bgp.asn` and `evpn.nodes[].secondaryUplinks` on the cluster where the installer runs, and applied with that cluster's own values on every other VM-hosting cluster, by `setup-remote-cluster.sh` or from the reference manifests.
 - **IC-3 VirtualNetwork and Subnet tasks.** `create_virtual_network` and `delete_virtual_network` of `osac.templates.openperouter_evpn`: the `L3VNI`; `create_subnet` and `delete_subnet`: the `L2VNI`, the bridge mapping policy and the ClusterUserDefinedNetwork.
 - **IC-4 SecurityGroup tasks.** `create_security_group` and `delete_security_group`: the rules ConfigMap and the MultiNetworkPolicy copies.
 - **IC-5 NetworkAttachment tasks.** `apply_network_attachment` and `delete_network_attachment`: the baseline deny, the binding, the namespace label, and the result `vm_attachment: {namespace, network}`.
@@ -202,7 +204,7 @@ This design adds no gRPC service, CRD, webhook or finalizer. It adds one manager
 - `L3VNI`, `L2VNI`, `Underlay`, `RouterNodeConfigurationStatus` (`network.openperouter.io/v1alpha1`, OpenPERouter). The role creates and deletes only `L3VNI` and `L2VNI`.
 - `ClusterUserDefinedNetwork` (`k8s.ovn.org/v1`, OVN-Kubernetes), created by the role; `NetworkAttachmentDefinition` (`k8s.cni.cncf.io/v1`), created by OVN-Kubernetes in each selected namespace; `IPAMClaim` (`k8s.cni.cncf.io/v1alpha1`, KubeVirt IPAM extensions), created by the KubeVirt IPAM extensions for each interface on a DHCP Subnet and never written by the role.
 - `MultiNetworkPolicy` (`k8s.cni.cncf.io/v1beta1`), created by the role.
-- `NodeNetworkConfigurationPolicy` (`nmstate.io/v1`), created by the role, one per Subnet, holding only that Subnet's bridge mapping; `Network` (`operator.openshift.io/v1`), read by the role.
+- `NodeNetworkConfigurationPolicy` (`nmstate.io/v1`), created by the role, one per Subnet, holding only that Subnet's bridge mapping; `NodeNetworkState` and `NodeNetworkConfigurationEnactment` (`nmstate.io/v1beta1`), read by the role; `Network` (`operator.openshift.io/v1`), read by the role.
 
 **Behavior of resources owned by others.** The role labels a namespace that `cudn_evpn` created and creates MultiNetworkPolicies in it ([Namespace sharing](#namespace-sharing-with-the-primary-role-manager)). It changes nothing else of that namespace.
 
@@ -214,7 +216,7 @@ N/A: this design changes no tenant-facing resource and no field of one. The inte
 
 #### osac-installer: registration
 
-The hub chart renders the registration when `global.networking.secondaryK8sManager` is `openperouter_evpn`. The value accepts only `openperouter_evpn` or empty in this release (an enum in `values.schema.json`). The installer rejects it unless `global.networking.k8sManager` is set and VMaaS is enabled; with `provisioningEnabled: false` a non-empty value fails the rollout with the message `secondaryK8sManager needs provider networking enabled`; and when the hub hosts VMs and the value is set, `evpn.secondaryInterfaces.enabled` must be true on the hub ([Unified — NetworkClass](/enhancements/OSAC-1433-unified-networking/design.md#networkclass)). The template is `osac-installer/charts/osac/templates/networking/openperouter-evpn-registration.yaml`.
+The hub chart renders the registration when `global.networking.secondaryK8sManager` is `openperouter_evpn`. The value accepts only `openperouter_evpn` or empty in this release (an enum in `values.schema.json`). The installer rejects it unless `global.networking.k8sManager` is set and VMaaS is enabled; with `provisioningEnabled: false` a non-empty value fails the rollout with the message `secondaryK8sManager needs provider networking enabled` ([Unified — NetworkClass](/enhancements/OSAC-1433-unified-networking/design.md#networkclass)). The clusters are prepared separately: this chart does not see the `evpn` values, which belong to the chart `osac-infra`, so a VM-hosting cluster without this manager's prerequisites, the hub included, is reported by its readiness probe and not at installation. The template is `osac-installer/charts/osac/templates/networking/openperouter-evpn-registration.yaml`.
 
 ```yaml
 apiVersion: v1
@@ -252,19 +254,70 @@ oc adm policy add-scc-to-user privileged -n openperouter-system -z controller
 oc adm policy add-scc-to-user privileged -n openperouter-system -z perouter
 ```
 
-Without the grant OpenPERouter's pods do not start, no node gets a `RouterNodeConfigurationStatus`, and the check `UnderlayNotReady` below reports it. The objects below are prepared the same way as [`cudn_evpn`'s prerequisites](/enhancements/OSAC-4291-cudn-evpn-k8s-manager-phase-1-networking/design.md): on the cluster where the OSAC installer runs (the hub, when it hosts VMs), the chart `osac-infra` renders them from `evpn.secondaryInterfaces`, as it renders `evpn.*` today; on any other VM-hosting cluster they are part of preparing that cluster ([OSAC-7305 — Cluster preparation](/enhancements/OSAC-7305-remote-vm-cluster-networking/design.md#415-cluster-preparation)), done the same way as that cluster's `cudn_evpn` prerequisites, and the manifests below are the reference set the admin applies with the same values. The values:
+The admin also sets the `cri` value of OpenPERouter's chart to `crio`; its default is `containerd`.
+
+Without the grant OpenPERouter's pods do not start, no node gets a `RouterNodeConfigurationStatus`, and the check `UnderlayNotReady` below reports it. The objects below are prepared the same way as [`cudn_evpn`'s prerequisites](/enhancements/OSAC-4291-cudn-evpn-k8s-manager-phase-1-networking/design.md): on the cluster where the OSAC installer runs (the hub, when it hosts VMs), the chart `osac-infra` renders them from the `evpn` values, next to `cudn_evpn`'s; a remote VM-hosting cluster can be prepared from its own `evpn` values with `osac-installer/scripts/setup-remote-cluster.sh prepare`, which runs the same chart templates and job script there (the script's list of rendered files gets the `Underlay` file); without the installer they are part of preparing that cluster ([OSAC-7305 — Cluster preparation](/enhancements/OSAC-7305-remote-vm-cluster-networking/design.md#415-cluster-preparation)), done the same way as that cluster's `cudn_evpn` prerequisites, and the manifests below are the reference set the admin fills with that cluster's values. The admin then also makes the checks that the chart makes below.
+
+The values extend the `evpn` values that already prepare the nodes for `cudn_evpn`, so each node has one entry for both endpoints. `evpn.enabled`, `evpn.bgp.asn` and `evpn.nodes[].name` are shared; the other existing `evpn` values apply only to `cudn_evpn`'s endpoint and do not change. `evpn.nodes` has every VM-capable node. New values:
 
 | Value | Default | Meaning |
 |---|---|---|
-| `enabled` | `false` | Render the objects below. |
-| `vtepCIDR` | none, required | CIDR that OpenPERouter assigns one VTEP address per node from. |
-| `bgp.asn` | none, required | The AS of OpenPERouter on this cluster's nodes. |
-| `nodes[].name` | none, required | Node name. The list has every VM-capable node. |
-| `nodes[].interface` | none, required | The node's network device that OpenPERouter's underlay interface is a macvlan of. |
-| `nodes[].address` | none, required | The node's underlay address with its prefix length (for example `192.168.30.11/24`), on the link to its leaf. |
-| `nodes[].neighbors[].address`, `.asn` | none, required | The leaf switches this node's OpenPERouter peers with. |
+| `evpn.secondaryVtepCIDR` | empty | CIDR that OpenPERouter assigns one VTEP address per node from. Setting it turns on the `Underlay` objects below; empty renders none of them. OpenPERouter numbers every node of the cluster, control plane included, and starts at the CIDR's first address, so the CIDR has at least as many addresses as the cluster has nodes, with room for later ones. A node keeps its address when others are added or removed. |
+| `evpn.nodes[].secondaryUplinks[]` | none; required when `evpn.secondaryVtepCIDR` is set | The node's link to a leaf for OpenPERouter, with the field names of `uplinks[]`. Exactly one entry in this release ([Limits](#limits)). |
+| `secondaryUplinks[].interface` | none, required | The node's network device that OpenPERouter's underlay interface is a macvlan of. |
+| `secondaryUplinks[].address` | none, required | The node's underlay address with its prefix length (for example `192.168.30.11/24`), on the link to its leaf. |
+| `secondaryUplinks[].peerAddress`, `.peerASN` | none, required | The leaf switch this node's OpenPERouter peers with. |
 
-1. **OpenPERouter underlay**, one `Underlay` per `nodes[]` entry. OpenPERouter's underlay interface `net1` is a macvlan (mode `bridge`) of the device, with the node's static underlay address, inside OpenPERouter's network namespace. The device is a NIC or a virtual function dedicated to OpenPERouter: not the node's primary interface and not the interface `cudn_evpn`'s endpoint peers over. Its MTU is at least 1550, so 1500-byte VM frames fit with the VXLAN header.
+For example, for one node:
+
+```yaml
+evpn:
+  enabled: true
+  vtepCIDR: 10.200.255.0/24
+  secondaryVtepCIDR: 10.200.254.0/24
+  bgp:
+    asn: 4209999999
+    acceptPrefixes: [10.200.0.0/16]
+  nodes:
+    - name: worker-0
+      vtepIP: 10.200.255.1
+      uplinks:                        # cudn_evpn
+        - interface: ens6
+          address: 169.254.133.1/31
+          peerAddress: 169.254.133.0
+          peerASN: 4200300001
+      secondaryUplinks:               # openperouter_evpn
+        - interface: ens8
+          address: 169.254.134.1/31
+          peerAddress: 169.254.134.0
+          peerASN: 4200300001
+```
+
+The chart fails the render when one of the following holds. As in its other `evpn` checks, the message names the setting and the node's index in `evpn.nodes`, never a configured value, and the installer's error filter (`osac-installer/scripts/lib.sh`) passes it through:
+
+- `evpn.secondaryVtepCIDR` is set and `evpn.enabled` is false, a node has no `secondaryUplinks` entry or more than one, or an entry lacks a field;
+- a node has `secondaryUplinks` and `evpn.secondaryVtepCIDR` is empty;
+- a node's `secondaryUplinks` interface is also in its `uplinks`;
+- `evpn.secondaryVtepCIDR` equals `evpn.vtepCIDR`;
+- `evpn.secondaryVtepCIDR` is set and a node's `asn` differs from `evpn.bgp.asn`. OpenPERouter's endpoint uses one AS on every node of the cluster ([EVPN endpoint](#evpn-endpoint)).
+
+**Applying the values.** The chart applies the `Underlay` objects in the job that already configures `cudn_evpn`'s endpoint (`configure-evpn`), which runs on every install and upgrade of `osac-infra`. OpenPERouter must be installed before; the job waits for its API, repeats an apply while its admission webhook does not answer, and fails with a message that names OpenPERouter when either does not come up. The node's NMState policy, which already configures `uplinks`, also brings the `secondaryUplinks` device up without an IP address, before the `Underlay` is applied. The objects carry the label `osac.openshift.io/evpn: "true"`, and the job manages only objects with that label:
+
+| Change to the values | What the job does |
+|---|---|
+| None | Applies the same objects; nothing changes on the nodes. |
+| A node is added | Creates that node's `Underlay`; the other nodes' objects are not touched. The node must already be in the cluster. |
+| A node's `interface` or `address` changes | Updates that node's `Underlay` in place, with a new name for its underlay interface: OpenPERouter rejects a changed CNI configuration under the same name, and replaces the interface under a new one. It rebuilds the node's VRFs and Subnet bridges, so the secondary interfaces of the VMs on that node have no connectivity until that is done. |
+| A node's `peerAddress` or `peerASN` changes | Updates that node's `Underlay` in place; its BGP session restarts. |
+| A node is removed, or `evpn.secondaryVtepCIDR` is cleared | Deletes the `Underlay` objects that are no longer in the values. When the cluster does not serve OpenPERouter's API there are none, and the step succeeds. The job does not run with `evpn.enabled: false`, so `evpn.secondaryVtepCIDR` is cleared in an upgrade before that one. |
+
+The job fails before it changes anything when `evpn.secondaryVtepCIDR` and `evpn.vtepCIDR` overlap; the chart can only reject equal ones. After applying, and only when `evpn.secondaryVtepCIDR` is set, the job waits until no VM-capable node has a missing or failed underlay (the `UnderlayNotReady` check below). `evpn.bgp.waitForEstablished` covers only `cudn_evpn`'s sessions; the admin checks OpenPERouter's sessions with the commands in the installation guide. A failure names the node by its index in `evpn.nodes`; for a VM-capable node that is not in `evpn.nodes`, the message says that one is missing and gives the command that lists the VM-capable nodes. The job's existing ClusterRole gets `get`, `list`, `create`, `patch` and `delete` on `underlays` and `get` and `list` on `routernodeconfigurationstatuses`, and `list` on nodes. It is not a Role in `openperouter-system`, because Helm would fail on every cluster without that namespace. `evpn.secondaryVtepCIDR` and `evpn.bgp.asn` do not change on a prepared cluster ([contract §4.12](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#412-security-rbac-and-tenancy)).
+
+The admin adds every VM-hosting cluster's `evpn.secondaryVtepCIDR` and the subnets of the `secondaryUplinks` to `global.networking.excludedIpv4Cidrs`, as for `cudn_evpn`'s ranges, so that no tenant network overlaps them.
+
+The prerequisites:
+
+1. **OpenPERouter underlay**, one `Underlay` per `evpn.nodes[]` entry. OpenPERouter's underlay interface is a macvlan (mode `bridge`) of the device, with the node's static underlay address, inside OpenPERouter's network namespace. The device is a NIC or a virtual function dedicated to OpenPERouter: not the node's primary interface and not the interface `cudn_evpn`'s endpoint peers over. OpenPERouter runs in its own network namespace and cannot use the host's links, and a device of its own keeps the two endpoints' addressing, bandwidth and failures apart. A virtual function may be on the same physical port as `cudn_evpn`'s uplink; the two then share that port's bandwidth and failures. The node's primary interface cannot be used at all: it is a port of the OVS bridge `br-ex`, and Linux allows no macvlan on such a port. The device's MTU is at least 1550, so 1500-byte VM frames fit with the VXLAN header. The admin sets it before the `Underlay` is applied, because the macvlan takes its MTU when it is created. To correct it later, the admin sets the device's MTU, deletes that node's `Underlay`, waits until its interface `ul-<hash>` is gone from OpenPERouter's namespace, and runs the job again. An admin who applies the manifests by hand first brings the device up without an IP address, with an NMState policy, as the job does. The macvlan has its own MAC address, so a virtual function, a hypervisor's virtual NIC or a leaf port with port security must accept a second one (for a virtual function, its trust and spoof-check settings). The interface's name is `ul-` and the first 8 hexadecimal digits of the SHA-256 of `<interface>/<address>`, so it changes exactly when they do. `routerIDCIDR` is the VTEP CIDR, which makes each node's router ID its VTEP address: the default range is the same on every cluster, and equal router IDs on two clusters can give their routes the same route distinguisher. Both address families are listed because the VTEP addresses are advertised in IPv4 unicast, and because OpenPERouter otherwise adds EVPN only with the first VNI, which changes a running session.
 
    ```yaml
    apiVersion: network.openperouter.io/v1alpha1
@@ -272,40 +325,46 @@ Without the grant OpenPERouter's pods do not start, no node gets a `RouterNodeCo
    metadata:
      name: osac-secondary-<node name>
      namespace: openperouter-system
+     labels:
+       osac.openshift.io/evpn: "true"
    spec:
      nodeSelector:
        matchLabels:
          kubernetes.io/hostname: <node name>
-     asn: <bgp.asn>
+     asn: <evpn.bgp.asn>
+     routerIDCIDR: <evpn.secondaryVtepCIDR>
      interfaces:
        - type: CNIDevice
          cniDevice:
            type: RawConfig
-           interfaceName: net1
+           interfaceName: ul-<hash>
            rawConfig:
              cniVersion: "1.0.0"
              name: openpe-underlay
              plugins:
                - type: macvlan
-                 master: <nodes[].interface>
+                 master: <secondaryUplinks[].interface>
                  mode: bridge
                  ipam:
                    type: static
                    addresses:
-                     - address: <nodes[].address>
+                     - address: <secondaryUplinks[].address>
      neighbors:
-       - address: <neighbors[].address>
-         asn: <neighbors[].asn>
+       - address: <secondaryUplinks[].peerAddress>
+         asn: <secondaryUplinks[].peerASN>
+         addressFamilies:
+           - type: ipv4unicast
+           - type: evpn
      tunnelEndpoint:
        cidrs:
-         - <vtepCIDR>
+         - <evpn.secondaryVtepCIDR>
    ```
 
-2. **MultiNetworkPolicy enabled** in the cluster network configuration: `spec.useMultiNetworkPolicy: true` on `network.operator.openshift.io/cluster`. On the lab, `ovnkube-node` enforced MultiNetworkPolicy only after a rollout restart once the setting was enabled; the admin restarts it after enabling ([Support Procedures](#support-procedures)), and lab gate 3 checks whether that is still needed.
+2. **MultiNetworkPolicy enabled** in the cluster network configuration: `spec.useMultiNetworkPolicy: true` on `network.operator.openshift.io/cluster`. The admin sets it; the chart does not. On the lab, `ovnkube-node` enforced MultiNetworkPolicy only after a rollout restart once the setting was enabled; the admin restarts it after enabling ([Support Procedures](#support-procedures)), and lab gate 3 checks whether that is still needed.
 
 **Prerequisite checks.** `create_virtual_network`, `create_subnet` and `apply_network_attachment` check the rows below before they change anything, in this order, and fail `retryable: true` with the message of the first unmet row. `create_security_group` checks only the last row. Delete tasks run no prerequisite check: a step whose API is no longer served has no objects left and succeeds. The node state those objects made (a bridge mapping, a bridge, a VRF) is then not removed by the task, so removing OpenPERouter or NMState from a cluster that still holds secondary-role Subnets is unsupported; [Disabling the feature](#support-procedures) removes the prerequisites only after the NetworkClass replacement deleted every such Subnet. The readiness probe of a VM-hosting cluster uses the same predicates when the deployment selects this manager and reports the reason in the third column ([OSAC-7305 — Readiness](/enhancements/OSAC-7305-remote-vm-cluster-networking/design.md#416-readiness) defines the reasons); the first row is the probe's shared row for ClusterUserDefinedNetwork support, the others are its rows for the secondary manager.
 
-OpenPERouter reports each node's state in a `RouterNodeConfigurationStatus` in `openperouter-system` whose `metadata.name` is the node name (the Node is its owner): the conditions `Ready` and `Degraded`, and `status.failedResources`, a list of `{kind, name, reason, message}`. The status has a node-wide `Ready` (reason `ConfigurationSuccessful` when everything applied) but no observed generation and nothing per object, and its conditions change `lastTransitionTime` only on a transition, so nothing in it proves that it is newer than a given `Underlay` or `L2VNI`. The checks below therefore read failures; a positive signal per `Underlay`, `L3VNI` and `L2VNI` is part of [lab gate 2](#provisional-until-lab-verified). A status left from an earlier configuration has no failure and would pass, so once gate 2 identifies the signal the `UnderlayNotReady` row also requires evidence that the node applied its selected `Underlay`, not only the absence of failures; the manager is not released before that.
+OpenPERouter reports each node's state in a `RouterNodeConfigurationStatus` in `openperouter-system` whose `metadata.name` is the node name (the Node is its owner): the conditions `Ready` and `Degraded`, and `status.failedResources`, a list of `{kind, name, reason, message}`. The status has a node-wide `Ready` (reason `ConfigurationSuccessful` when everything applied) but no observed generation and nothing per object, and its conditions change `lastTransitionTime` only on a transition, so nothing in it proves that it is newer than a given `Underlay` or `L2VNI`. A node-wide failure, for example a missing underlay device, gives `Ready=False` with reason `ConfigurationFailed`, the error in the condition's message and an empty `failedResources`; nothing newer is then applied on that node. The checks below therefore read failures; a positive signal per `Underlay`, `L3VNI` and `L2VNI` is part of [lab gate 2](#provisional-until-lab-verified). A status left from an earlier configuration has no failure and would pass, so once gate 2 identifies the signal the `UnderlayNotReady` row also requires evidence that the node applied its selected `Underlay`, not only the absence of failures; the manager is not released before that.
 
 | Prerequisite | Check | Readiness reason | Task message |
 |---|---|---|---|
@@ -313,11 +372,11 @@ OpenPERouter reports each node's state in a `RouterNodeConfigurationStatus` in `
 | Persistent VM addresses | The API group `k8s.cni.cncf.io` serves `ipamclaims`, and the controller of the KubeVirt IPAM extensions is installed (the served API alone does not prove it, because the cluster network operator can install the `IPAMClaim` API without it) | `IPAMClaimsNotAvailable` | `KubeVirt IPAM extensions are not installed on cluster <id>` |
 | Stable MAC addresses | A `MutatingWebhookConfiguration` has the webhook `mutatevirtualmachines.kubemacpool.io`, and its namespace selector does not require the value `allocate` (KubeMacPool's default opt-out mode) | `KubeMacPoolNotAvailable` | `KubeMacPool does not assign VM MAC addresses on cluster <id>` |
 | EVPN endpoint for secondary interfaces | The API group `network.openperouter.io` serves `l3vnis`, `l2vnis`, `underlays` and `routernodeconfigurationstatuses` | `OpenPERouterNotInstalled` | `OpenPERouter is not installed on cluster <id>` |
-| | Every VM-capable node is selected by an `Underlay` in `openperouter-system` and has a `RouterNodeConfigurationStatus` named after it that neither has `Ready=False` with reason `UnderlayFailed` nor lists an entry with `kind: Underlay` in `status.failedResources` | `UnderlayNotReady` | `OpenPERouter underlay is not ready on cluster <id>: node <node>` |
+| | Every VM-capable node is selected by an `Underlay` in `openperouter-system` and has a `RouterNodeConfigurationStatus` named after it that has none of these: `Ready=False` with reason `UnderlayFailed`; `Ready=False` with an empty `status.failedResources` (a node-wide failure); an entry with `kind: Underlay` in `status.failedResources` | `UnderlayNotReady` | `OpenPERouter underlay is not ready on cluster <id>: node <node>` |
 | Node network configuration | The API group `nmstate.io` serves `nodenetworkconfigurationpolicies` | `NMStateNotInstalled` | `NMState is not installed on cluster <id>` |
 | Policy on secondary interfaces | `multi-networkpolicies.k8s.cni.cncf.io` is served and `network.operator.openshift.io/cluster` has `spec.useMultiNetworkPolicy: true` | `MultiNetworkPolicyNotEnabled` | `MultiNetworkPolicy is not enabled on cluster <id>` |
 
-The role selects the VM-capable nodes by their label in every `L3VNI`, `L2VNI` and bridge mapping policy it creates, so a node labelled later gets every VirtualNetwork's VRF and every Subnet's bridge, gateway and mapping without a task; the manager needs no setting per cluster.
+The role selects the VM-capable nodes by their label in every `L3VNI`, `L2VNI` and bridge mapping policy it creates, so a node labelled later gets every VirtualNetwork's VRF and every Subnet's bridge and gateway without a task; the manager needs no setting per cluster. Its bridge mappings can need an administrator: the policies already exist, so NMState can try them on the node before OpenPERouter has created the bridges, and gives up ([Adding a VM-capable node](#support-procedures)).
 
 #### EVPN endpoint
 
@@ -327,9 +386,9 @@ For each VM-hosting cluster the Cloud Infrastructure Admin and the provider agre
 
 | Item | Value |
 |---|---|
-| AS | `evpn.secondaryInterfaces.bgp.asn`, one per cluster |
-| BGP sessions | From each node's underlay interface to the leaf addresses in `nodes[].neighbors`; address family L2VPN EVPN. Every node of the cluster has the same AS, so the leaves pass one node's routes to another with that AS in the path (for example by replacing it), as for `cudn_evpn`'s endpoint |
-| VTEP CIDR | `evpn.secondaryInterfaces.vtepCIDR`. It overlaps no other cluster's VTEP CIDR and not `cudn_evpn`'s VTEP CIDR on the same cluster; the fabric routes it in the underlay |
+| AS | `evpn.bgp.asn`, one per cluster and the same as `cudn_evpn`'s endpoint. Every node uses it, because the MAC-VRF route targets below are derived from it |
+| BGP sessions | From each node's underlay interface to the leaf address in its `secondaryUplinks[].peerAddress`; address families IPv4 unicast and L2VPN EVPN, both active on the leaf from the start. The leaf accepts each node's VTEP address in IPv4 unicast and passes it to the other nodes. Every node of the cluster has the same AS, so in both families the leaves pass one node's routes to another with that AS in the path (for example by replacing it), as for `cudn_evpn`'s endpoint; OpenPERouter accepts routes with its own AS in the path |
+| VTEP CIDR | `evpn.secondaryVtepCIDR`. It overlaps no other cluster's VTEP CIDR and not `cudn_evpn`'s VTEP CIDR on the same cluster; the fabric routes it in the underlay |
 | Data plane | VXLAN, UDP port 4789, ingress replication |
 | IP-VRF route targets | Each `L3VNI` imports and exports `0:<l3_vni>` for its secondary-role VirtualNetwork, the same value the Fabric and `cudn_evpn` use for the IP-VRF |
 | MAC-VRF route targets | OpenPERouter's default route targets for each Subnet's L2 VNI, which FRR derives from the AS and the VNI. They are the same on every node of the cluster, because the nodes share one AS. The fabric need not import them, because no physical port is on a secondary-role Subnet, and passes them between the nodes unchanged ([contract §4.9](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#49-network-types-and-the-network-segment)) |
@@ -435,7 +494,7 @@ Input used: `resource.id`, `resource.metadata.name` and `resource.status.l3Vni` 
        - "0:<l3_vni>"
    ```
 
-3. **Wait until no node reports it failed.** Every VM-capable node has its `RouterNodeConfigurationStatus` and none lists an entry with `kind: L3VNI` and `name: osac-vn-<VirtualNetwork API ID>` in `status.failedResources`, with the same reasons and the same limit as the wait in `create_subnet` step 5.
+3. **Wait until no node reports it failed.** Every VM-capable node has its `RouterNodeConfigurationStatus`, none has a node-wide failure ([Prerequisite checks](#per-cluster-prerequisites); retried), and none lists an entry with `kind: L3VNI` and `name: osac-vn-<VirtualNetwork API ID>` in `status.failedResources`, with the same reasons and the same limit as the wait in `create_subnet` step 6.
 4. Publish no result.
 
 **Idempotency.** A re-run finds its `L3VNI` by name and owner labels and verifies `vrf`, `vni`, `exportRTs`, `importRTs` and `nodeSelector`. A difference is a final failure (drift); an object with the name and other owner labels is a final failure. It restores missing ownership labels and annotations.
@@ -448,7 +507,7 @@ Called after every Subnet and SecurityGroup of the VirtualNetwork is deleted and
 
 Input used: `resource.id`, `resource.metadata.name` and `resource.spec.ipv4Cidr` (the Subnet), `virtual_network.id`, `virtual_network.status.l3Vni`, `tenant`, `cluster.id`, `ipam.gateway_ipv4`, `ipam.overlay_ipv4_cidrs`, `network_segment.l2_vni`, `vm_services`.
 
-1. Run the prerequisite checks. Read the `L3VNI` `osac-vn-<VirtualNetwork API ID>`; absent, or not owned by this VirtualNetwork: `retryable: false` (`the routing domain of VirtualNetwork <ID> is missing on cluster <id>`), because no later OSAC task recreates it.
+1. Run the prerequisite checks. Read the `L3VNI` `osac-vn-<VirtualNetwork API ID>`; absent, or not owned by this VirtualNetwork: `retryable: false` (`the routing domain of VirtualNetwork <ID> is missing or not owned by it on cluster <id>`), because no later OSAC task recreates it.
 2. **Create the OpenPERouter `L2VNI`.** OpenPERouter creates and owns the OVS bridge `br-hs-<l2_vni>` on every selected node and connects it to the VNI (`lifecycle: Managed`). The name fits the 15-character limit of an interface name, because `l2_vni` has at most eight digits. `routingDomain` puts the segment into the VirtualNetwork's VRF, and `gatewayIPs` makes OpenPERouter serve `gateway_ipv4` with the Subnet's prefix length on every node with the same address and MAC (a distributed anycast gateway). OpenPERouter chooses that MAC and the role does not set it; lab gate 10 records it and whether it can be configured, and the installation guide states it, so that a Fabric Manager that also serves `gateway_ipv4` on the Subnet can use it ([contract §4.9](/enhancements/OSAC-1433-network-manager-integration-contract-networking/design.md#49-network-types-and-the-network-segment)). The `L2VNI` sets no route targets: OpenPERouter has none on an `L2VNI`, and its MAC-VRF uses the default ones ([EVPN endpoint](#evpn-endpoint)).
 
    ```yaml
@@ -475,7 +534,8 @@ Input used: `resource.id`, `resource.metadata.name` and `resource.spec.ipv4Cidr`
          lifecycle: Managed       # bridge br-hs-<l2_vni>
    ```
 
-3. **Create the bridge mapping policy.** One NMState policy per Subnet maps the physical network `osac-sn-<Subnet API ID>` to the Subnet's bridge on every VM-capable node. It has no `interfaces`: NMState does not manage the bridge, so applying the policy again leaves OpenPERouter's and OVN-Kubernetes' ports alone. NMState keeps the mappings of other policies.
+3. **Wait for the bridge.** The `NodeNetworkState` of every VM-capable node lists an interface `br-hs-<l2_vni>` of type `ovs-bridge`. NMState rejects a mapping to a bridge that does not exist (nmstate 2.2.50 has this check, 2.2.45 does not), and the NMState operator of OpenShift 4.22 stops after five attempts per node and policy generation; the policy is then `Degraded` until an administrator acts. NMState refreshes a `NodeNetworkState` about once a minute, so this step can add about a minute to a Subnet create. A bridge that is missing at the limit, which is the one of step 6, fails the task `retryable: true` with the bridge and the nodes that lack it, unless OpenPERouter reports the `L2VNI` as `ValidationFailed`, which is final as in step 6. A re-run checks it too, because an existing policy can stay `Available` after a node lost the bridge.
+4. **Create the bridge mapping policy.** One NMState policy per Subnet maps the physical network `osac-sn-<Subnet API ID>` to the Subnet's bridge on every VM-capable node. It has no `interfaces`: NMState does not manage the bridge, so applying the policy again leaves OpenPERouter's and OVN-Kubernetes' ports alone. NMState keeps the mappings of other policies.
 
    ```yaml
    apiVersion: nmstate.io/v1
@@ -494,7 +554,7 @@ Input used: `resource.id`, `resource.metadata.name` and `resource.spec.ipv4Cidr`
              state: present
    ```
 
-4. **Create the ClusterUserDefinedNetwork.** The network has no VLAN: the bridge carries only this Subnet. Its IPAM follows `vm_services.dhcp`:
+5. **Create the ClusterUserDefinedNetwork.** The network has no VLAN: the bridge carries only this Subnet. Its IPAM follows `vm_services.dhcp`:
 
    - `kubernetes` (a DHCP Subnet): `ipam: {mode: Enabled, lifecycle: Persistent}`, `subnets: [<Subnet CIDR>]`, and `excludeSubnets` = `<gateway_ipv4>/32` plus the fewest CIDRs that cover the Subnet outside `ipam.overlay_ipv4_cidrs`. OVN-Kubernetes assigns each interface an address from the overlay range, keeps it in an `IPAMClaim` through restarts and live migration, and enforces it with IP port security, besides the source MAC. OVN-Kubernetes allows at most 25 `excludeSubnets` entries; a layout that needs more fails `retryable: false` with a message naming the limit.
    - `none` (a static Subnet): `ipam: {mode: Disabled}`, no `subnets`. OVN-Kubernetes assigns no address and checks only the source MAC of each interface (`macSecurity` keeps its default); OVN-Kubernetes disables IP port security only when IPAM is disabled.
@@ -526,8 +586,8 @@ Input used: `resource.id`, `resource.metadata.name` and `resource.spec.ipv4Cidr`
 
    For the VMaaS-only plan of the contract (overlay 0.75, fabric 0.25, LB VIP 0) and the Subnet `10.0.1.0/24`, `excludeSubnets` is `[10.0.1.1/32, 10.0.1.192/26]`.
 
-5. **Wait until all three report ready.** The network: condition `NetworkCreated` is True and `NetworkAllocationSucceeded` is not False. The policy: condition `Available` is True; `Degraded` True fails the task `retryable: true` with the policy's name and the message of its failed enactment (NMState rolls a failed node back to its previous state and does not retry on its own; [Support Procedures](#support-procedures) has the recovery). The `L2VNI`, like the `L3VNI`, has no status of its own: it is ready when every VM-capable node has its `RouterNodeConfigurationStatus` ([Prerequisite checks](#per-cluster-prerequisites)) and none lists an entry with `kind: L2VNI` and `name: osac-sn-<Subnet API ID>` in `status.failedResources`. An entry with reason `ValidationFailed` is final (the task message carries the entry's `message`, for example a VNI that another `L2VNI` on the node uses); any other reason (`DependencyFailed`, `OverlayAttachmentFailed`, `FrrConfigurationFailed`) is retried. The status gives no positive signal for one `L2VNI`, so this wait cannot tell a node that applied it from one that has not reconciled it yet; lab gate 2 settles the signal the wait uses. The three objects are created without waiting for each other: a mapping enacted before OpenPERouter has created the bridge takes effect when the bridge appears (lab gate 2).
-6. Publish `osac_result: {compute_instance_supported: true}`.
+6. **Wait until all three report ready.** The network: condition `NetworkCreated` is True and `NetworkAllocationSucceeded` is not False. The policy: condition `Available` is True, and every VM-capable node's enactment reports the policy's current generation (`status.policyGeneration` equals the policy's `metadata.generation`) with its condition `Available` True, as in `delete_subnet`, because the policy's `Available` alone can describe an earlier generation, or miss a node that was just added; `Degraded` True fails the task `retryable: true` with the policy's name and the message of its failed enactment (NMState rolls a failed node back to its previous state and, after its attempts, does not retry on its own; [Support Procedures](#support-procedures) has the recovery). The `L2VNI`, like the `L3VNI`, has no status of its own: it is ready when every VM-capable node has its `RouterNodeConfigurationStatus` without a node-wide failure ([Prerequisite checks](#per-cluster-prerequisites); retried) and none lists an entry with `kind: L2VNI` and `name: osac-sn-<Subnet API ID>` in `status.failedResources`. An entry with reason `ValidationFailed` is final (the task message carries the entry's `message`, for example a VNI that another `L2VNI` on the node uses); any other reason (`DependencyFailed`, `OverlayAttachmentFailed`, `FrrConfigurationFailed`) is retried. The status gives no positive signal for one `L2VNI`, so this wait cannot tell a node that applied it from one that has not reconciled it yet; lab gate 2 settles the signal the wait uses. The bridge that step 3 finds shows only that OpenPERouter created it, not that the VNI and the gateway behind it work. The policy and the network are created without waiting for each other.
+7. Publish `osac_result: {compute_instance_supported: true}`.
 
 **Idempotency.** A re-run finds its `L2VNI`, its policy and its network by name and owner labels and verifies them: the `L2VNI`'s `vni`, `routingDomain`, `gatewayIPs`, `hostMaster` and `nodeSelector`, the policy's `nodeSelector` and one mapping, and the network's topology, `physicalNetworkName`, `subnets`, `excludeSubnets`, IPAM mode and lifecycle and `mtu`, must equal what the input gives. A difference is a final failure (drift); the role does not patch a network that VMs may use. It restores missing ownership labels, annotations and the namespace selector. A run stopped between steps leaves an `L2VNI` without a policy, or a policy without a network; the next run continues from what it finds, and `delete_subnet` removes whatever exists.
 
@@ -535,9 +595,9 @@ Input used: `resource.id`, `resource.metadata.name` and `resource.spec.ipv4Cidr`
 
 Called after every NetworkAttachment on the Subnet is deleted and before Fabric `delete_subnet`.
 
-1. Remove leftovers by owner: for every namespace labelled `subnet.osac.openshift.io/<Subnet API ID>`, remove that label, then delete the MultiNetworkPolicies whose owner labels name this Subnet. Normally there are none, because `delete_network_attachment` removed them.
+1. Remove leftovers by owner. First read the MultiNetworkPolicies whose owner labels name this Subnet: one whose manager, tenant or VirtualNetwork label names another is a final failure, before anything is changed. Then, for every namespace labelled `subnet.osac.openshift.io/<Subnet API ID>`, remove that label, then delete those policies and wait until they are gone. Normally there are none, because `delete_network_attachment` removed them.
 2. Delete the ClusterUserDefinedNetwork `osac-sn-<Subnet API ID>` when its owner labels name this Subnet, with its UID as a precondition, and wait until it is gone.
-3. Remove the bridge mapping: set the mapping's `state` to `absent` in the policy `osac-sn-<Subnet API ID>`, wait until the policy is `Available` and every VM-capable node's enactment reports the policy's new generation (`status.policyGeneration` equals the policy's `metadata.generation`) with its condition `Available` True, then delete the policy. `Available` alone can still describe the previous generation. Deleting a policy alone would leave the mapping on the nodes, so when the policy is absent while the `L2VNI` still exists (an administrator deleted a `Degraded` policy, or a create stopped before the policy), the step creates the policy with the mapping `absent` and removes it the same way. A node that is not VM-capable while the task runs is outside the policy's `nodeSelector` and can keep the mapping. It has no effect: no later network uses the physical network name, which has the Subnet's API ID. [Support Procedures](#support-procedures) has its removal.
+3. Remove the bridge mapping: set the mapping's `state` to `absent` in the policy `osac-sn-<Subnet API ID>`, wait until the policy is `Available` and every VM-capable node's enactment reports the policy's new generation (`status.policyGeneration` equals the policy's `metadata.generation`) with its condition `Available` True, then delete the policy. `Available` alone can still describe the previous generation. Deleting a policy alone would leave the mapping on the nodes, so when the policy is absent while the `L2VNI` still exists (an administrator deleted a `Degraded` policy, or a create stopped before the policy), the step creates the policy with the mapping `absent` and removes it the same way. When the cluster does not serve the NMState API while the `L2VNI` still exists, the mapping cannot be removed: `retryable: true` (`NMState is not installed on cluster <id>, so the bridge mapping of Subnet <ID> cannot be removed`), and the `L2VNI` stays. A node that is not VM-capable while the task runs is outside the policy's `nodeSelector` and can keep the mapping. It has no effect: no later network uses the physical network name, which has the Subnet's API ID. [Support Procedures](#support-procedures) has its removal.
 4. Delete the `L2VNI` `osac-sn-<Subnet API ID>` the same way as the network and wait until it is gone. The `L2VNI` has no finalizer, so this proves only that the object is gone; OpenPERouter removes the bridge and the VNI from each node afterwards (lab gate 2 checks that it does). A VNI the Fabric reuses soon after gets the same bridge name, so a late cleanup does not mix two Subnets.
 
 An object that is absent needs no change; the task succeeds when nothing of the Subnet is left, also when the create never ran. An object with the Subnet's name and other owner labels is left alone and fails the task.
@@ -719,13 +779,15 @@ Within each task the order is: stop exposing, then remove policy, then remove no
 - No ICMP-only SecurityGroup rules: the manager does not declare `security_group_icmp`.
 - No default route, NAT or ExternalIP through a secondary interface. On a DHCP Subnet, a guest that runs no DHCP on the interface has no address on it ([VMaaS — Guest network configuration](/enhancements/OSAC-1435-vmaas-networking/design.md#guest-network-configuration)); on a static Subnet the interface has the address the tenant sets inside the guest, which OSAC does not show ([VMaaS — Static Subnets](/enhancements/OSAC-1435-vmaas-networking/design.md#static-subnets)).
 - Every VM-capable node must have an underlay; a node without one has no working secondary interfaces.
+- OpenPERouter has one uplink per node. When that NIC, its cable or its leaf fails, the secondary interfaces of the VMs on the node lose the fabric and every other node until it is back; primary interfaces do not depend on it, unless the uplink is a virtual function on the same physical port as `cudn_evpn`'s. The prerequisite check reads whether OpenPERouter applied its configuration, not the link or the BGP session, so it may not report this failure. Two uplinks are a [lab check](#provisional-until-lab-verified).
+- Every node of a cluster that offers secondary interfaces uses the same AS, so `evpn.nodes[].asn` cannot give a node another one. This is a [lab check](#provisional-until-lab-verified) too.
 
 #### Provisional until lab-verified
 
 The pairing of an OVN-Kubernetes Localnet network with an OpenPERouter-fed bridge is not documented by either project. This design, like the contract's `evpn` schema, is provisional until OSAC verifies it in a lab against a real EVPN fabric; a gate that fails changes this design, not the contract's concepts. The manager is not released before every gate passes:
 
 1. A VM with an EVPN primary network (`cudn_evpn`) and this secondary network on a DHCP Subnet: both interfaces work; KubeVirt reports the OVN-Kubernetes-assigned address of the secondary interface in the VMI `status.interfaces` without a guest agent, as VMaaS reads it there; KubeVirt hands the OVN-Kubernetes-assigned address to the guest by DHCP on the Localnet bridge interface, without a router option; it also offers the cluster's DNS servers (KubeVirt always does); with a QEMU guest agent and no DHCP on the interface in the guest, the VMI reports no address for it, and the address returns once DHCP runs; the address survives a live migration (the `IPAMClaim`).
-2. The Localnet uplink on the OVS bridge that OpenPERouter manages for an `L2VNI`: OVN-Kubernetes attaches the network through the Subnet's bridge mapping, two Subnets on two bridges stay apart, 1500-byte frames pass, the bridge has STP off (live migration), a mapping enacted before the bridge exists takes effect when it appears, OpenPERouter keeps OVN-Kubernetes' port on the bridge it manages, removing one Subnet's mapping keeps the others, deleting an `L2VNI` removes its bridge from every node and deleting an `L3VNI` its VRF, a node whose `kubevirt.io/schedulable` label flaps or that is down is handled as the Risks state, and a positive signal that a node applied a given `Underlay`, `L3VNI` or `L2VNI` is identified for the waits in `create_virtual_network` and `create_subnet` (`RouterNodeConfigurationStatus` has only a node-wide `Ready` and failures per object).
+2. The Localnet uplink on the OVS bridge that OpenPERouter manages for an `L2VNI`: OVN-Kubernetes attaches the network through the Subnet's bridge mapping, two Subnets on two bridges stay apart, 1500-byte frames pass, the bridge has STP off (live migration), NMState reports the bridge OpenPERouter created in the `NodeNetworkState` of every node within the wait of `create_subnet`, a mapping to a missing bridge is rejected as [`create_subnet`](#create_subnet) states and the recovery in [Support Procedures](#support-procedures) works, OpenPERouter keeps OVN-Kubernetes' port on the bridge it manages, removing one Subnet's mapping keeps the others, deleting an `L2VNI` removes its bridge from every node and deleting an `L3VNI` its VRF, a node that is added, whose `kubevirt.io/schedulable` label flaps or that is down is handled as the Risks state, and a positive signal that a node applied a given `Underlay`, `L3VNI` or `L2VNI` is identified for the waits in `create_virtual_network` and `create_subnet` (`RouterNodeConfigurationStatus` has only a node-wide `Ready` and failures per object).
 3. MultiNetworkPolicy allow and deny on the Localnet network, with IPAM (DHCP Subnet) and without (static Subnet), selected by pod label with `ipBlock` peers; the guest's DHCP exchange with KubeVirt works with the baseline deny in place; a VM whose attachment is the first of its Subnet in the namespace is filtered from its first packets; and whether `ovnkube-node` still needs a rollout restart after `useMultiNetworkPolicy` is enabled.
 4. Live migration, including MAC mobility through OpenPERouter: the fabric and the other nodes follow the VM's MAC to the destination node. The secondary interface keeps the MAC that KubeMacPool wrote into the VM spec through a restart and a live migration, on a DHCP and on a static Subnet.
 5. Same-Subnet traffic between VMs on two nodes over the default MAC-VRF route targets of the `L2VNI`, with the fabric passing the type-2 and type-3 routes between the nodes without importing them.
@@ -736,7 +798,13 @@ The pairing of an OVN-Kubernetes Localnet network with an OpenPERouter-fed bridg
 10. The anycast gateway has one MAC on every node, recorded for the installation guide with whether it can be configured, and a VM's ARP for `gateway_ipv4` sees only it: the Fabric's gateway, if the Fabric serves one on the Subnet, is either not seen or uses that MAC.
 11. Routed traffic between two Subnets of one VirtualNetwork on different nodes, and from a host on the fabric inside the VirtualNetwork's VRF, over route targets `0:<l3_vni>`.
 
-Also verified in the lab, because the upstream sources do not state them: which installed object identifies the KubeVirt IPAM extensions' controller for the prerequisite check; which conditions a Localnet ClusterUserDefinedNetwork reports and when; that an `L3VNI` or `L2VNI` failure is visible in `RouterNodeConfigurationStatus` soon enough for the waits; and that per-node `Underlay` objects sharing one VTEP CIDR give each node a distinct VTEP address.
+Also verified in the lab, because the upstream sources do not state them: which installed object identifies the KubeVirt IPAM extensions' controller for the prerequisite check; which conditions a Localnet ClusterUserDefinedNetwork reports and when; that an `L3VNI` or `L2VNI` failure is visible in `RouterNodeConfigurationStatus` soon enough for the waits; that per-node `Underlay` objects sharing one VTEP CIDR give each node a distinct VTEP address; that the VMs on a node reach their Subnets again after its underlay interface is replaced; and that the fabric keeps the routes of two VirtualNetworks with the same CIDR on two clusters apart.
+
+**Lab checks that can lift a limit.** These do not block the release. Until one passes, its limit stays:
+
+- **Two uplinks per node.** By its source, OpenPERouter's `Underlay` accepts several interfaces and neighbors. The check: with two uplinks to two leaves, traffic continues when either link fails, and the node does not carry traffic between the leaves (v0.3.0 has no filter for the routes it passes on). If it passes, `secondaryUplinks` accepts more than one entry: one macvlan and one neighbor each, the same VTEP address announced on all, and BGP moves the traffic when a link fails. Spreading traffic over leaves with different ASs needs a BGP setting that is only on OpenPERouter's main branch, and it has no setting for a preferred link.
+- **The uplink shared with `cudn_evpn`.** The macvlan is on the device `cudn_evpn`'s endpoint peers over, with both node addresses and the leaf's in one subnet. The check: both endpoints keep their BGP sessions and carry traffic at the same time. If it passes, the chart and the installation guide allow it for nodes without a spare NIC or virtual function.
+- **A different AS per node.** By its source, FRR ignores the AS when it matches default MAC-VRF route targets, so same-Subnet traffic between nodes should still work; the leaves must pass the routes too. If it passes, `evpn.nodes[].asn` applies to both endpoints.
 
 **Dependency.** OpenPERouter v0.3.0 has everything this design uses: the `L2VNI` OVS host bridge (`hostMaster.type: OVSBridge`, `lifecycle: Managed`), `routingDomain` and `gatewayIPs` on an `L2VNI`, and route targets on an `L3VNI` (since v0.2.0). No unreleased upstream change is needed. The object shapes above follow that release and are re-checked against the release each OSAC release pins.
 
@@ -782,6 +850,7 @@ Status is the contract's: the `Ready` condition and `status.jobs` of the resourc
 | The bridge mapping policy is `Degraded` | `create_subnet` | `retryable: true`, names the policy | PENDING; the admin fixes the node and deletes the policy; the next retry recreates it and NMState enacts it again |
 | OpenPERouter reports the `L3VNI` or `L2VNI` `ValidationFailed` | `create_virtual_network`, `create_subnet` | `retryable: false` | FAILED; the hub job entry has OpenPERouter's message |
 | `L3VNI` not ready in time | `create_virtual_network` | `retryable: true` | PENDING; check the node's `RouterNodeConfigurationStatus` |
+| The Subnet's bridge is missing on a VM-capable node | `create_subnet` | `retryable: true`, names the bridge and the nodes; no policy and no network is created | PENDING; check OpenPERouter on the node and the node's `NodeNetworkState` |
 | Network, policy or `L2VNI` not ready in time | `create_subnet` | `retryable: true` | PENDING; check OVN-Kubernetes, the policy's enactments and the node's `RouterNodeConfigurationStatus` |
 | Invalid input: `vm_services` other than `dhcp` `kubernetes` or `none` with `default_route` false, `network_segment.type` other than `evpn`, `interface.type` other than `overlay` | `create_subnet`, `apply_network_attachment` | `retryable: false` | Subnet FAILED, or VM `Failed` with `NetworkAttachmentFailed`; the message names the input, which only an OSAC defect produces |
 | ICMP rule received | `create_security_group` | `retryable: false` | SecurityGroup FAILED; a rule update without it recovers the group |
@@ -810,7 +879,7 @@ The role's jobs run in the networking instance group and act only on the tenant'
 - ConfigMaps in the cluster's OSAC namespace: get, list, create, update, delete.
 - `l3vnis`, `l2vnis` (`network.openperouter.io`) in `openperouter-system`: get, list, create, patch, delete.
 - `underlays`, `routernodeconfigurationstatuses` (`network.openperouter.io`) in `openperouter-system`: get, list.
-- `nodenetworkconfigurationpolicies` (`nmstate.io`): get, list, create, patch, delete. `nodenetworkconfigurationenactments` (`nmstate.io`): get, list, for the failure message and the wait in `delete_subnet`.
+- `nodenetworkconfigurationpolicies` (`nmstate.io`): get, list, create, patch, delete. `nodenetworkconfigurationenactments` (`nmstate.io`): get, list, for the failure message and the waits in `create_subnet` and `delete_subnet`. `nodenetworkstates` (`nmstate.io`): get, list, for the wait for the bridge in `create_subnet`.
 - `clusteruserdefinednetworks` (`k8s.ovn.org`): get, list, create, patch, delete.
 - `multi-networkpolicies` (`k8s.cni.cncf.io`), all namespaces: get, list, create, update, patch, delete.
 - `network-attachment-definitions` (`k8s.cni.cncf.io`), all namespaces: get, list. `ipamclaims` (`k8s.cni.cncf.io`): no access beyond the API discovery of the prerequisite check; the role never reads or writes an `IPAMClaim`.
@@ -844,8 +913,8 @@ No new observability changes. Existing monitoring mechanisms apply: the role add
 | The anycast gateway and a gateway the Fabric serves on the same Subnet answer ARP for `gateway_ipv4` with different MACs. | The contract's gateway MAC rule: a Fabric that serves `gateway_ipv4` uses this manager's gateway MAC or its design states the risk, and it need not serve the gateway on a Subnet without physical attachments, as every secondary-role Subnet is in this release; lab gate 10 checks it. |
 | A rule update races a bind and leaves a copy with old rules. | The copy records the hash of the rules it was made from; the bind re-reads the ConfigMap after creating the copy, and `create_security_group` lists the copies after writing the ConfigMap. |
 | Two VMs of one namespace bind and unbind at once and lose an update. | Every shared-object update carries a `resourceVersion` precondition and is repeated on conflict. |
-| A node lacks an underlay, or a Subnet's bridge or mapping, and a VM scheduled there has a dead secondary interface. | `nodes[]` must list every VM-capable node; the prerequisite checks and the cluster's readiness probe report a failed node. The `L3VNI`s, the `L2VNI`s and the bridge mapping policies select VM-capable nodes by label, so a new node gets them, but its `Underlay` needs a `nodes[]` entry; until it has one, `UnderlayNotReady` blocks creates and applies on that cluster. [Support Procedures](#support-procedures) has the node-add step. |
-| A node's `kubevirt.io/schedulable` label turns false (KubeVirt sets it when virt-handler stops reporting), so OpenPERouter removes the VRFs and Subnet bridges under its running VMs, or a VM-capable node that is down keeps a bridge mapping policy from becoming `Available`. | Lab gate 2 checks both cases. A policy that never becomes `Available` makes `create_subnet` and `delete_subnet` retry, and the support procedure names the node. |
+| A node lacks an underlay, or a Subnet's bridge or mapping, and a VM scheduled there has a dead secondary interface. | `nodes[]` must list every VM-capable node; the prerequisite checks and the cluster's readiness probe report a failed node. The `L3VNI`s, the `L2VNI`s and the bridge mapping policies select VM-capable nodes by label, so a new node gets them, but its `Underlay` needs a `nodes[]` entry; until it has one, `UnderlayNotReady` blocks creates and applies on that cluster. NMState can give up on the mappings of a new node before its bridges exist, and no task notices for a Subnet that is already Ready. [Support Procedures](#support-procedures) has the node-add steps, with the check of the mappings and their recovery; lab gate 2 checks both. |
+| A node's `kubevirt.io/schedulable` label turns false (KubeVirt sets it when virt-handler stops reporting), so OpenPERouter removes the VRFs and Subnet bridges under its running VMs, or a VM-capable node that is down keeps a bridge mapping policy from becoming `Available`. When the label returns, NMState can try the mappings before the bridges are back and leave the policies `Degraded`. | Lab gate 2 checks these cases, among them whether the mapping that stays on the node works again with the bridge. The recovery is the one for a new node. A policy that never becomes `Available` makes `create_subnet` and `delete_subnet` retry, and the support procedure names the node. |
 | The Fabric side peers with only one of the cluster's two EVPN endpoints. | The endpoint is part of the installation agreement per cluster; the conformance profile `vm_secondary` exercises the path. |
 | The guest runs no DHCP on the secondary interface. | Documented: the image or the tenant turns it on ([VMaaS — Guest network configuration](/enhancements/OSAC-1435-vmaas-networking/design.md#guest-network-configuration)). On a DHCP Subnet the status shows the interface's address, the one OVN-Kubernetes assigned, read from the VMI, or, when a QEMU guest agent reports the interface without an address, none, and the VM waits for it. The interface does not work until the guest uses the address; the platform cannot confirm that it does. |
 
@@ -853,7 +922,7 @@ Security review: the networking working group reviews the isolation and policy m
 
 ### Drawbacks
 
-- **A second EVPN stack per node.** A cluster that offers secondary interfaces runs FRR-K8s for `cudn_evpn` and OpenPERouter for this manager, with separate peering, VTEP CIDR and a dedicated NIC or virtual function per node. The provider configures and operates both. This is the cost of not waiting for OVN-Kubernetes' own EVPN on networks of its Secondary role; when that exists, `cudn_evpn` can declare the secondary role and be selected for it ([Alternatives](#alternatives-not-implemented)).
+- **A second EVPN stack per node.** A cluster that offers secondary interfaces runs FRR-K8s for `cudn_evpn` and OpenPERouter for this manager, with separate peering, VTEP CIDR and a dedicated NIC or virtual function per node; they share only the AS and the node list. The provider configures and operates both. This is the cost of not waiting for OVN-Kubernetes' own EVPN on networks of its Secondary role; when that exists, `cudn_evpn` can declare the secondary role and be selected for it ([Alternatives](#alternatives-not-implemented)).
 - **A VRF per VirtualNetwork on every node.** Every secondary-role VirtualNetwork of the cluster, across tenants, has a VRF on every VM-capable node, and every Subnet a gateway interface in it, used there or not; VirtualNetwork tasks change the nodes too.
 - **Weaker anti-spoofing on static Subnets.** Without IPAM the cluster cannot bind an address to an interface, and the node routes whatever the VM sends within the VirtualNetwork.
 - **Node configuration per Subnet.** Each Subnet create changes the network state of every VM-capable node through NMState, from a tenant action, and waits for the slowest node. Every node carries every Subnet of the cluster, used there or not. This is the cost of using the OVS host bridge OpenPERouter supports; a shared trunk bridge would avoid it ([Alternatives](#alternatives-not-implemented)).
@@ -945,7 +1014,7 @@ The [test plan](testplan.md) has every case with its tier, lane and coverage sta
 ### Unit Tests
 
 - **osac-aap (pytest), `plugins/filter/openperouter_evpn.py`:** the rule mapping for `tcp`, `udp`, `all`, a port range, an empty direction, and the rejection of `icmp`; the bridge name `br-hs-<l2_vni>` and the VRF name `osac-<l3_vni>` within 15 characters for the largest VNI, and the physical network name; the `excludeSubnets` for several layouts and the 25-entry limit; the `policy-for` list for one and several Subnets of a VirtualNetwork and for a VM bound in two VirtualNetworks; the member list with a first bind and a last unbind.
-- **osac-installer (render checks):** the registration is rendered exactly when `global.networking.secondaryK8sManager` is `openperouter_evpn`, with `interface_roles: secondary` and no `capabilities`; the installer rejects the value without `k8sManager` or without VMaaS; `evpn.secondaryInterfaces` renders the `Underlay` objects with the macvlan underlay and the node addresses, and nothing when disabled.
+- **osac-installer (render checks):** the registration is rendered exactly when `global.networking.secondaryK8sManager` is `openperouter_evpn`, with `interface_roles: secondary` and no `capabilities`; the installer rejects the value without `k8sManager` or without VMaaS; `evpn.secondaryVtepCIDR` with `evpn.nodes[].secondaryUplinks` renders the `Underlay` objects with the macvlan underlay and the node addresses, and none when it is empty; each invalid combination listed in [Per-cluster prerequisites](#per-cluster-prerequisites) fails the render; `cudn_evpn`'s objects are the same with and without it.
 - **osac-operator (Go, Ginkgo):** a NetworkClass with this registration as `secondary_k8s_manager` resolves and records `{name, ansibleRole}`; it is FAILED when the registration is selected as `k8s_manager`. These are the contract's resolution rules, exercised with this registration.
 
 ### Integration Tests
@@ -983,6 +1052,7 @@ No cross-release skew is supported: the installer, execution environment, operat
 |---------|-------------|-------|
 | VirtualNetwork or Subnet PENDING, job message names a prerequisite | Cluster not prepared, a node's underlay failed, or OpenPERouter's pods lack the SCC grant | The named object; `oc -n openperouter-system get routernodeconfigurationstatus`; `oc -n openperouter-system get pods` |
 | VirtualNetwork PENDING or FAILED, job message names its `L3VNI` | OpenPERouter could not create the VRF on a node | The node's `RouterNodeConfigurationStatus` `status.failedResources`; `oc -n openperouter-system exec <router pod> -c frr -- vtysh -c "show vrf"` |
+| Subnet PENDING, job message names a bridge `br-hs-<l2_vni>` | OpenPERouter did not create the bridge on a node, or NMState does not report it | `ovs-vsctl list-br` on the node; `oc get nns <node> -o yaml`; the node's `RouterNodeConfigurationStatus` |
 | Subnet PENDING, job message names a bridge mapping policy | NMState could not enact the Subnet's mapping on a node | `oc get nncp osac-sn-<Subnet ID>`; `oc get nnce` for that policy on the failing node |
 | VirtualNetwork or Subnet FAILED, `… exists and is not owned by …` | A foreign object holds an `osac-vn-<ID>` or `osac-sn-<ID>` name | Read the object's labels; do not relabel it to make the task pass |
 | VM stays provisioning, apply waits for the NetworkAttachmentDefinition | The network is not ready, or the namespace label is missing | The network's conditions; the namespace labels |
@@ -992,8 +1062,8 @@ No cross-release skew is supported: the installer, execution environment, operat
 | No connectivity to another Subnet of the VirtualNetwork, or to a host in its routing domain | The guest has no route through the secondary interface's gateway; the `L3VNI` is missing on a node; the fabric does not import `0:<l3_vni>` | The guest's routes; `vtysh -c "show bgp vrf osac-<l3_vni> ipv4 unicast"` in the router pod; the leaf's routes in the VirtualNetwork's IP-VRF |
 | SecurityGroup rules have no effect on secondary interfaces | MultiNetworkPolicy was enabled, but `ovnkube-node` did not pick it up | `oc get network.operator.openshift.io cluster -o jsonpath='{.spec.useMultiNetworkPolicy}'`; `oc -n openshift-ovn-kubernetes rollout restart daemonset/ovnkube-node` |
 | Connectivity lost after live migration | MAC mobility not followed, the address not kept, or the MAC not kept because KubeMacPool did not assign it | The type-2 route for the VM's MAC on source and destination; the interface's `IPAMClaim`; `macAddress` of the interface in the VirtualMachine |
-| Subnet stuck PENDING or DELETING, the bridge mapping policy not `Available` | A VM-capable node failed or did not run the enactment | `oc get nnce` for the policy; fix or drain the node; for a `Degraded` policy, delete it so the next retry recreates it |
-| Works on some nodes only | A node without underlay, or without the VirtualNetwork's VRF or the Subnet's bridge or mapping | `RouterNodeConfigurationStatus`, `ovs-vsctl list-br` and the NMState enactment of that node |
+| Subnet stuck PENDING or DELETING, the bridge mapping policy not `Available` | A VM-capable node failed or did not run the enactment | `oc get nnce` for the policy; fix or drain the node; for a `Degraded` policy, delete it so the next retry recreates it. Do not delete the policy of a Subnet that is Ready: no task recreates it ([Adding a VM-capable node](#support-procedures) has its recovery) |
+| Works on some nodes only | A node without underlay, with its uplink or BGP session down, or without the VirtualNetwork's VRF or the Subnet's bridge or mapping | `RouterNodeConfigurationStatus`, `vtysh -c "show bgp l2vpn evpn summary"` in the router pod, `ovs-vsctl list-br` and the NMState enactment of that node |
 
 **Leaked Subnet objects.** Objects whose Subnet no longer exists keep a bridge and a mapping on every node until removed. An administrator lists the bridge mapping policies with `osac.openshift.io/k8s-manager=openperouter_evpn`, reads each one's `osac.openshift.io/owner-id`, and confirms on the hub that no Subnet CR has that API ID (`osac.openshift.io/subnet-uuid=<ID>`). Only then remove them in the order of `delete_subnet`: the ClusterUserDefinedNetwork, the mapping (set `absent`, wait, delete the policy), then the `L2VNI`. A leaked `L3VNI` is removed the same way, after no `L2VNI` names it as its routing domain, once the hub has no VirtualNetwork CR with its owner ID. An API error is not proof of absence.
 
@@ -1002,7 +1072,7 @@ A node that was not VM-capable when a Subnet was deleted can keep that Subnet's 
 **Disabling the feature.** Removing `secondary_k8s_manager` replaces the NetworkClass, which deletes every workload, networking resource and Tenant of the deployment, not only those with secondary interfaces.
 
 1. Replace the NetworkClass without `secondary_k8s_manager` ([Replacing the NetworkClass](/enhancements/OSAC-1433-default-networking/design.md#replacing-the-networkclass)), and remove the registration ConfigMap.
-2. On each VM-hosting cluster, remove the per-cluster prerequisites (on the cluster where the installer runs, set `evpn.secondaryInterfaces.enabled: false`) and the fabric peering with the endpoint.
+2. On each VM-hosting cluster, remove the per-cluster prerequisites (clear `evpn.secondaryVtepCIDR` and remove every node's `secondaryUplinks`, then run the job again as for [adding a node](#support-procedures); without the job, delete the `Underlay` objects) and the fabric peering with the endpoint.
 
 - **Cluster health:** no impact; the objects are inert without Subnets.
 - **Running workloads:** every workload is deleted by the NetworkClass replacement, with or without secondary interfaces.
@@ -1010,7 +1080,17 @@ A node that was not VM-capable when a Subnet was deleted can keep that Subnet's 
 
 **Re-enabling.** Prepare the clusters, replace the NetworkClass with the manager selected (which again deletes every workload, networking resource and Tenant), and recreate the networks. Nothing is adopted from before.
 
-**Adding a VM-capable node.** Add the node's `nodes[]` entry (its underlay interface and address and its leaf neighbors), so it gets its `Underlay`, and have the provider peer with its OpenPERouter, before or when the node is labelled `kubevirt.io/schedulable: "true"`. Every VirtualNetwork's `L3VNI` and every Subnet's `L2VNI` and bridge mapping policy reach it by label. Until its `Underlay` exists and is not failed, `UnderlayNotReady` makes `create_virtual_network`, `create_subnet` and `apply_network_attachment` on that cluster fail `retryable: true`.
+**Adding a VM-capable node.** Add the node's `evpn.nodes[]` entry with its `secondaryUplinks` and run the job again, so it gets its `Underlay`: upgrade `osac-infra` on the installer's cluster, or run `setup-remote-cluster.sh prepare` with that cluster's `EVPN_VALUES` on a remote one (without `EVPN_VALUES` the script skips EVPN), and have the provider peer with its OpenPERouter, before or when the node is labelled `kubevirt.io/schedulable: "true"`. Every VirtualNetwork's `L3VNI` and every Subnet's `L2VNI` and bridge mapping policy reach it by label. Until its `Underlay` exists and is not failed, `UnderlayNotReady` makes `create_virtual_network`, `create_subnet` and `apply_network_attachment` on that cluster fail `retryable: true`.
+
+After labelling the node, check its mappings, because NMState can have tried them before the node's bridges existed:
+
+1. Wait until `ovs-vsctl list-br` on the node lists the bridge of every Subnet (`oc -n openperouter-system get l2vni -l osac.openshift.io/k8s-manager=openperouter_evpn`).
+2. List the node's enactments (`oc get nnce -l nmstate.io/node=<node>`). When every `osac-sn-<Subnet ID>` policy has one that is `Available` and whose `status.policyGeneration` equals the policy's `metadata.generation`, nothing is left to do. An `Available` one with an older generation says nothing about the current policy.
+3. Delete the node's failed `osac-sn-<Subnet ID>` enactments, which hold the count of attempts, and restart the NMState handler pod on that node. The handler then applies every policy again. Leave the policies in place.
+
+This recovery is read from the source of the NMState operator of OpenShift 4.22 and is provisional until lab gate 2 confirms it. Until the mappings are enacted, a VM scheduled on the node has no connectivity on its secondary interfaces.
+
+**Removing a VM-capable node.** Drain the node and delete it from the cluster, then remove its `evpn.nodes[]` entry and run the job again as for adding a node, which deletes its `Underlay`, and have the provider remove its peering. A node that stays in the cluster must first stop being VM-capable: while it still is, removing its entry makes `UnderlayNotReady` fail creates and applies on the whole cluster.
 
 ## Infrastructure Needed
 
