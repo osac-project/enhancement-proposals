@@ -1,4 +1,4 @@
-# VMaaS VAST Block Attach and Detach through Fulfillment
+# Reliable VM Disk Attach and Detach for VMaaS VAST Block Storage
 
 | Field       | Value |
 |-------------|-------|
@@ -10,27 +10,22 @@
 ## Problem Statement
 
 On OSAC-managed VMaaS clusters, a tenant user's virtual machine can get a
-VAST-backed block disk provisioned through the Fulfillment volume lifecycle.
-But attaching and detaching that disk does not go through Fulfillment: the
-CSI driver forwards attach and detach directly to the vendor storage
-controller over the network, assuming the driver and the vendor controller
-share a cluster. That assumption breaks on remote VMaaS workload clusters,
-and even where it holds, attachment happens outside the hub control plane —
-invisible to Fulfillment, uncoordinated with the volume's lifecycle state,
-and unchecked against tenant boundaries. Until this is fixed, tenant users
-cannot reliably use OSAC-managed VAST block storage on VMaaS at all, and
-Cloud Infrastructure Admins have no central control or visibility over
-storage attachment.
+VAST-backed block disk provisioned, but the disk cannot be attached reliably.
+Attachment fails when the VM runs on a remote workload cluster, and even
+where it succeeds, it happens outside the hub control plane — invisible to
+administrators, uncoordinated with the disk's lifecycle state, and unchecked
+against tenant boundaries. Until this is fixed, tenant users cannot reliably
+use OSAC-managed VAST block storage on VMaaS at all, and Cloud Infrastructure
+Admins have no central control or visibility over storage attachment.
 
 ## In Scope
 
 This increment covers VM disk attach and detach for OSAC-managed tenants on
 VMaaS workload clusters: VAST-backed block disks (boot and data) attached
-through the VM lifecycle, in both deployment topologies — the CSI driver on
-the hub cluster (when the hub is the workload cluster) and on a remote
-workload cluster. The same behavior applies wherever the OSAC CSI driver
-runs, CaaS included; the transition path for existing deployments is a
-design decision.
+through the VM lifecycle, whether the workload cluster is the hub itself or
+a separate remote cluster. The same behavior applies to all deployments of
+OSAC-managed storage, CaaS included; the transition path for existing
+deployments is a design decision.
 
 ## Out of Scope
 
@@ -136,4 +131,4 @@ Final: respond @ prd 0.13.1 - c7d2362, workspace feat/OSAC-9178-design @ e78461f
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"c7d2362","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":22,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"c7d2362","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":22,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
