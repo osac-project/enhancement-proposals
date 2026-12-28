@@ -3,7 +3,7 @@ title: cloud-provider-admin-dashboards
 authors:
   - amoren@redhat.com
 creation-date: 2026-12-02
-last-updated: 2026-12-03
+last-updated: 2026-12-28
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7001
 prd:
@@ -14,240 +14,152 @@ replaces: []
 superseded-by: []
 ---
 
-# Cloud Provider Admin dashboards with Perses
+# Admin dashboards: OSAC UI for the Provider Admin, ACM console for the Infrastructure Admin
 
 ## Summary
 
-Keep the OSAC-6980 metrics pipeline unchanged and add the Red Hat build of Perses, through the Cluster Observability Operator (COO), as the Cloud Provider Admin dashboard surface in the OpenShift console. A platform overview dashboard and a tenant detail dashboard read the existing Thanos store through the `thanos-query-admin` gate. A Keycloak service account with `cloud-provider-admin` is refreshed into the Perses datasource, and OpenShift RBAC limits the dashboards to the Cloud Provider Admin group. See [PRD](prd.md) for detailed requirements.
+The Cloud Provider Admin opens three dashboards — platform overview with a tenant table, tenant detail, and services health — inside the OSAC UI: a new dashboards panel embeds Perses views and reads the MCO hub Thanos through the OSAC query gates. The Cloud Infrastructure Admin opens the built-in ACM dashboards in the ACM console; OSAC adds no dashboards for that persona. See [PRD](prd.md) for detailed requirements.
 
 ## Motivation
 
-The OSAC-6980 pipeline gives the Cloud Provider Admin a PromQL endpoint but no way to see the platform at a glance. The PRD asks for dashboards, but the OSAC UI is React 19 and Perses panel embedding requires React 18. The Red Hat build of Perses, integrated with COO, is the supported Red Hat dashboard path and runs in the OpenShift console. This design links to it from the OSAC UI and keeps the OSAC-6980 query boundary.
-
-The PRD's Cloud Infrastructure Admin stories are out of scope for this design; the PRD is being narrowed to the Cloud Provider Admin.
+The OSAC-6980 work gives the personas a PromQL endpoint but no way to see the platform at a glance. The Provider Admin cares about tenancy — which tenant hogs resources, faces issues, or has downtime — so the tenant-annotated views belong behind the Keycloak identity in the OSAC UI. The Infrastructure Admin cares only about infrastructure status — nodes, control planes, fleet health — which the built-in ACM dashboards already provide. The Perses 0.56 beta line is the first with React 19 peers, so the OSAC UI (React 19) can embed Perses views natively instead of linking out to a console.
 
 ### Goals
 
-- Reuse the OSAC-6980 Thanos store and `thanos-query-admin` gate.
-- Use the Red Hat build of Perses through COO; do not add a second dashboard server.
-- Keep the Cloud Provider Admin's `cloud-provider-admin` data scope.
-- Ship the dashboards as Kubernetes resources with the OSAC installation.
+- Render the OSAC dashboards inside the OSAC UI as a new panel, not an external link.
+- Read the MCO hub Thanos through the OSAC query gates only.
+- Keep tenant attribution on the derived `osac:*` series behind the gates.
+- Use the built-in ACM dashboards for the Infrastructure Admin without modifying them.
 
 ### Non-Goals
 
-- Moving metrics from user workload monitoring (UWM) or the platform Prometheus to a COO `MonitoringStack`.
-- Cloud Infrastructure Admin or tenant dashboards.
-- Alerting rules, alert delivery, or notification channels.
-- Metrics OSAC does not collect.
-- Dashboard authoring in the OSAC UI.
+- Tenant grouping inside ACM's dashboards; deferred to an upstream request to ACM.
+- Editing, forking, or copying MCOA's dashboard builders.
+- Alerting rules, alert delivery, and notification channels.
+- Tenant Admin and Tenant User dashboards (the tenant query authorizer work).
+- Collection, storage, the attributed catalog, and the gate upstream (the metrics design, OSAC-6980).
 
 ## Proposal
 
 ```mermaid
 flowchart LR
-    subgraph CONSOLE["OpenShift console"]
-        UI["Perses dashboards"]
+    subgraph HUB["ACM hub cluster"]
+        subgraph OUI["OSAC UI"]
+            PANEL["Dashboards panel (new)"]
+            PROXY["OSAC UI proxy"]
+        end
+        subgraph MCON["MCO"]
+            STORE[("Hub Thanos")]
+            ACMDSH["ACM dashboards"]
+        end
+        subgraph OSACO["osac-observability"]
+            DSH["OSAC dashboards (new)"]
+            GATE["OSAC query gates"]
+        end
+        KCM["Keycloak"]
+        ACMC["ACM console"]
     end
-    subgraph COO["COO namespace"]
-        PERSES["Perses server"]
-    end
-    subgraph OBS["osac-observability"]
-        DS["Perses datasource (new)"]
-        GATE["thanos-query-admin gate"]
-        THANOS["Thanos Query"]
-        POP["perses-operator (token sync)"]
-    end
-    KC["Keycloak"]
-    PROM["UWM + platform Prometheus"]
-    UI --> PERSES
-    PERSES --> DS
-    DS --> GATE
-    GATE --> THANOS
-    PROM --> THANOS
-    POP --> KC
-    POP --> DS
+    PANEL --> PROXY
+    PROXY --> GATE
+    DSH --> GATE
+    GATE --> STORE
+    KCM --> GATE
+    ACMC --> ACMDSH
 
     classDef new fill:#d8f0df,stroke:#2e7d4f,color:#000
-    class DS,POP new
+    class PANEL,DSH new
 ```
 
 ### Workflow Description
 
-1. The `osac-cloud-provider-admins` OpenShift group exists with the Cloud Provider Admin users; the install guide creates the group and adds members. The admin signs in to the OpenShift console and opens **Observe > Dashboards (Perses)**.
-2. The admin selects the `osac-observability` project and opens **OSAC platform overview**.
-3. The dashboard shows control-plane health, node and hypervisor capacity, cluster control-plane health, collection health, and a tenant table.
-4. The admin opens a tenant row in **OSAC tenant detail**, filtered to that tenant's namespace, and sees VM and volume usage.
-5. The admin changes the time range or the freshness threshold. The dashboard queries the OSAC Thanos store through the `thanos-query-admin` gate.
+**Provider Admin.** The admin signs in to the OSAC UI with the Keycloak identity and opens the Dashboards panel. The panel lists the three OSAC dashboards: platform overview (with the tenant table), tenant detail, and services health. The admin opens one; the panel fetches the dashboard resource through the OSAC UI proxy and renders it with embedded Perses views. Every metrics query goes from the panel to the proxy, from the proxy to the `thanos-query-admin` gate, and from the gate to the hub Thanos. The admin changes the time range, filters the tenant table by organization and project, and opens one tenant's detail view from a row. A covered cluster whose last sample is older than the collection interval is marked stale in the overview.
+
+**Infrastructure Admin.** The admin opens the ACM console and its built-in dashboards (nodes, etcd, API server, fleet). No OSAC component sits in this path; access is the ACM console's RBAC for the `osac-cloud-infrastructure-admins` group.
 
 ### API Extensions
 
-- New `PersesDashboard` resources: `osac-platform-overview` and `osac-tenant-detail`.
-- New `PersesDatasource` resource `osac-thanos` in the `osac-observability` project.
-- New Kubernetes Secret `osac-perses-credentials` with the Keycloak `osac-perses` client credentials.
-- New OSAC UI configuration `console.url` and installer values `observability.dashboards.*`.
-- No new OSAC gRPC service, CRD, or fulfillment API.
+No new OSAC gRPC service, CRD, admission webhook, or fulfillment API. The installer adds `PersesDashboard` and `PersesDatasource` resources (CRDs owned by the Perses operator shipped with MCOA) in the OSAC Perses project; MCOA does not reconcile the OSAC project, so the resources are OSAC-owned. The installer applies them on upgrade and removes them on uninstall; drift is reconciled by the installer's apply on the next upgrade or re-install.
 
 ## UX Alignment
 
-The dashboard is a Perses page in the OpenShift console, not an OSAC UI page. The OSAC UI adds only a navigation link. No `osac-ux` `@temp-api` file applies because there is no new OSAC resource or field.
+No `osac-ux/libs/ui-components/src/api/v1/` file matches: this enhancement adds no Fulfillment API resource or field. The dashboards panel is OSAC-UI-local frontend work.
 
-## Implementation Details/Notes/Constraints
+### Implementation Details/Notes/Constraints
 
-### Keep the metrics pipeline
+- **Panel embedding.** The panel embeds Perses `ViewDashboard` components from the `@perses-dev` packages, pinned to the 0.56 beta line (first with React 19 peers; the OSAC UI is React 19). If the beta proves unstable, an iframe of the Perses page is the fallback; the panel's URL contract does not change.
+- **Query path.** The datasource points at the `thanos-query-admin` gate Route; the gate's upstream is the MCO hub query API. The gate stays the only path from the panel to the store; which MCO query endpoint the gate fronts is the metrics design's (OSAC-6980) decision.
+- **Authorization.** The panel uses the viewer's OSAC UI session; the proxy attaches a dedicated Keycloak service-account token with the `cloud-provider-admin` realm role, and the gate returns the full Provider Admin view, including provider-visibility (metering) series. The proxy rejects requests whose session lacks the `cloud-provider-admin` realm role, and the UI hides the panel for the same reason.
+- **Tenant attribution.** The dashboards group by `osac_tenant` and `osac_project` on the attributed `osac:*` series produced by the OSAC-6980 work. Raw series without tenant labels appear only in ACM's dashboards, grouped by cluster and namespace. Missing or ambiguous ownership shows no data, not wrong-tenant data; the dashboards surface the gap as an empty panel.
+- **Stale detection.** The overview computes staleness in the panel query: `time() - timestamp(up)` per cluster and scrape job, compared against the configured collection interval.
 
-The OSAC-6980 design is unchanged: UWM scrapes OSAC services, the platform Prometheus scrapes the platform, both remote-write to Thanos, and the two admin gates front Thanos. This design consumes that store.
+### Security Considerations
 
-### Enable COO Perses
+The metrics query identity is a shared Keycloak service account, not the viewer's console identity. Its credentials live in a Secret with restricted RBAC; a stolen credential sees exactly what the Provider Admin sees, no more. The gate remains the authorization boundary: the panel cannot bypass it, and the gate's NetworkPolicy accepts only the router and the OSAC UI proxy. Tenant identity never reaches the MCO store; attribution lives only on the derived `osac:*` series behind the gate.
 
-The installer server-side-applies the shared COO `UIPlugin` named `monitoring`, setting only `spec.monitoring.perses.enabled: true` and preserving other fields. It pins COO 1.5.5 or later and adds `observability.dashboards.enabled`, `observability.dashboards.consoleURL`, and `observability.dashboards.cooChannel` to the chart values and schema.
+### Failure Handling and Recovery
 
-### Connect Perses to the OSAC Thanos gate
-
-Create a `PersesDatasource` in the `osac-observability` project:
-
-```yaml
-apiVersion: perses.dev/v1alpha2
-kind: PersesDatasource
-metadata:
-  name: osac-thanos
-  namespace: osac-observability
-spec:
-  config:
-    default: true
-    plugin:
-      kind: PrometheusDatasource
-      spec:
-        proxy:
-          kind: HTTPProxy
-          spec:
-            url: https://thanos-query-admin-osac-observability.<cluster-domain>
-            secret: osac-thanos-secret   # created by the perses-operator
-  client:
-    oauth:
-      type: secret
-      name: osac-perses-credentials
-      namespace: osac-observability
-      clientIDPath: client-id
-      clientSecretPath: client-secret
-      tokenURL: https://keycloak-keycloak.<cluster-domain>/realms/osac/protocol/openid-connect/token
-    tls:
-      enable: true
-      caCert:
-        type: configmap
-        name: ca-bundle
-        namespace: osac-observability
-        certPath: bundle.pem
-```
-
-The URL is the OSAC-6980 `thanos-query-admin` Route host, so Perses reaches the gate through the router and the gate's NetworkPolicy still accepts only the router.
-
-The `spec.client.oauth` block is the operator-supported token path. The perses-operator reads the Keycloak client credentials from the `osac-perses-credentials` Secret, fetches a client-credentials token itself, writes it into the operator-created Perses secret (`osac-thanos-secret`), and re-syncs on its credential sync interval. No custom refresher component exists. The Keycloak client named `osac-perses` is a service-account client with an audience protocol mapper for the admin audience and the realm role `cloud-provider-admin`; the gate accepts its token and returns the full Cloud Provider Admin (CPA) view, including metering. A failed token fetch leaves the previous token in place until it expires; then panels return 401.
-
-### Trust the Route and Keycloak certificates
-
-Both the Thanos Route and the Keycloak Route are served through the OpenShift router, so their certificates chain to CAs the Perses server does not trust by default. Two pieces are required:
-
-1. **CA bundle.** Extend the existing trust-manager `ca-bundle` Bundle with the `default-ingress-cert` ConfigMap from `openshift-config-managed` (replicated into the trust namespace) as an additional source, and add `osac-observability` to the Bundle's namespace selector. The bundle then covers both the Keycloak Route certificate (signed by `default-ca`) and the Thanos Route certificate (signed by the ingress-operator CA). The datasource reads it via `spec.client.tls.caCert` (`type: configmap`, `certPath: bundle.pem`).
-2. **System trust mount (workaround).** In the Perses build shipped with COO 1.5.x, the OAuth token fetch to Keycloak ignores the datasource `caCert` and uses the Go system pool. Mount the same `ca-bundle` ConfigMap over the system trust file in the COO `Perses` CR (`/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, via `subPath`) so the token fetch succeeds. Upstream Perses has since added a TLS-configured HTTP client for the token fetch; drop the mount once COO ships that fix.
-
-### Define the dashboards
-
-The dashboards use the queries in the OSAC-6978 metric catalog. The platform overview has these rows:
-
-- **Control plane:** request rate, error ratio, p95 latency, database latency, event-publish errors, operator reconcile errors.
-- **Business and capacity:** metering heartbeat lag, skipped events, dead-letter depth; node CPU and memory headroom; per-VM CPU, memory, steal, and wait.
-- **Clusters and collection:** control-plane `up`, API server 5xx, API latency; newest `up` sample age per cluster and per scrape job.
-- **Tenants:** `count by (namespace) (kubevirt_vm_info)` gives one row per namespace with VMs; the tenant column links to the tenant detail dashboard with `var-tenant=<namespace>`. Tenants with no VM series, such as cluster-only tenants, do not appear.
-
-The tenant detail dashboard has one `tenant` variable from `label_values(kubevirt_vm_info, namespace)` and these rows:
-
-- **VMs:** count and state, CPU, memory, network, and storage for `namespace="$tenant"`.
-- **Volumes:** claim phase, capacity, and in-use state for the tenant's volumes.
-
-A `stale_seconds` variable defaults to the configured scrape interval (30 seconds). The collection row marks a cluster or scrape job stale when `time() - timestamp(up) > $stale_seconds`.
-
-Per-tenant cluster control-plane filtering is not in this design: cluster series do not carry a tenant label, and the CPA datasource does not apply the tenant query predicate. Cluster health is fleet-wide on the platform dashboard.
-
-### Link from the OSAC UI
-
-Add a `Dashboards` navigation item for the `admin` role. The item uses the configured `console.url` and opens the `osac-observability/osac-platform-overview` dashboard in a new tab; the tenant detail is one click away.
-
-### RBAC
-
-- The `osac-observability` project is visible in the console only to the `osac-cloud-provider-admins` OpenShift group. The `PersesDashboard` and datasource RBAC use the COO viewer roles.
-- The installer creates the `osac-perses-credentials` Secret; the perses-operator reads it to fetch tokens. No OSAC component touches the operator-created Perses secret.
-- The Keycloak `osac-perses` service account has only the realm role `cloud-provider-admin`.
-- The OSAC UI link is shown only for the `admin` role.
-
-## Security Considerations
-
-The console login and the data query use different identities. The Cloud Provider Admin signs in to the OpenShift console with an OpenShift identity. The Perses datasource uses a Keycloak service-account token with `cloud-provider-admin`. The project RBAC restricts viewers to the `osac-cloud-provider-admins` group, so every viewer is a Cloud Provider Admin and the service-account scope matches the viewer scope.
-
-The client credentials are a shared credential. Store them in a Secret, restrict RBAC, and use a dedicated Keycloak client; the perses-operator refreshes the token on its sync interval. The OSAC-6980 gate remains the only path to Thanos; Perses reaches it through the Route, and the gate's NetworkPolicy still accepts only the router. No tenant user or Tenant Admin can see the dashboards.
-
-## Failure Handling and Recovery
-
-| Situation | What happens | Recovery |
+| Situation | What the user sees | Recovery |
 |---|---|---|
-| Keycloak unavailable or the token expires | Panels return 401. | The perses-operator re-fetches on its credential sync interval; the next success restores queries. |
-| OSAC Thanos gate unavailable | Panels return an error. | The OSAC-6980 pipeline recovers; the dashboard re-queries. |
-| COO or the Perses UI plugin is not installed | The dashboards do not appear in the console. | The installer checks COO and the `UIPlugin`; the OSAC UI link shows the console page without the dashboard. |
-| A covered cluster stops reporting | The collection row marks it stale after `stale_seconds`. | The OSAC-6980 pipeline health signal identifies the cluster. |
+| Keycloak unavailable or the token expires | Panels show an error | The proxy re-fetches on its next request; the next success restores queries |
+| Perses server or dashboard-resource fetch unreachable | The panel shows an error state, not a blank page | The proxy retries on the next panel open; MCOA reconciles the Perses server |
+| Gate rejects a query | The panel shows the gate's error | Fix the identity or scope; the gate is OSAC-6980's component |
+| Thanos returns no or partial series | Empty panels; the stale row marks missing clusters | The OSAC-6980 collection pipeline recovers; the stale mark clears on the next fresh sample |
+| A covered cluster stops reporting | The stale row marks it after the collection interval | The OSAC-6980 pipeline health signal identifies the cluster |
 
-## RBAC / Tenancy
+### RBAC / Tenancy
 
-No new OSAC resource, tenant annotation, or OPA policy is added. The dashboards are in the `osac-observability` project and are restricted to the `osac-cloud-provider-admins` OpenShift group. No tenant role can open the dashboards. The datasource queries with the `cloud-provider-admin` role and sees every tenant, which matches the Cloud Provider Admin persona.
+No new OSAC resource, tenant annotation, or OPA policy. The dashboards panel is visible only to the OSAC UI `admin` role (Keycloak `cloud-provider-admin`), and the proxy rejects unscoped sessions. No Tenant Admin or Tenant User can open the panel; the service account's scope matches the Provider Admin persona. The built-in ACM dashboards use the ACM console's own RBAC; the Infrastructure Admin sees only the platform/infrastructure series, never tenant annotations.
 
-## Observability and Monitoring
+### Observability and Monitoring
 
-Token failures surface as 401 errors on the dashboard panels and in the Perses server logs; the perses-operator logs its credential sync errors. This design adds no alert rule; alerting and observability-of-observability are out of scope. The collection row in the dashboard shows the freshness of the metrics the dashboard uses.
-
-## Risks and Mitigations
-
-| Risk | Mitigation |
-|---|---|
-| COO Perses support level differs by OpenShift version. | Pin COO 1.5.5 or later and verify the support matrix for the target OpenShift release. |
-| The Cloud Provider Admin has no OpenShift identity. | The install guide creates the `osac-cloud-provider-admins` group and adds the CPA users. An empty group hides the dashboards. |
-| The shared service-account token is stolen. | Dedicated Keycloak client, one-hour token lifetime, Secret RBAC, 30-minute rotation. |
-
-## Drawbacks
-
-- The Cloud Provider Admin leaves the OSAC UI to open the dashboard.
-- The persona needs an OpenShift identity in addition to the Keycloak identity.
-- The dashboard is a link, not an embedded OSAC UI page.
+No new observability changes. Existing monitoring mechanisms apply: the proxy and gates are OSAC services scraped by the OSAC-6980 collection, and the services-health dashboard itself shows their freshness.
 
 ## Alternatives (Not Implemented)
 
-- **Grafana:** Rejected. AGPLv3 and not the Red Hat-supported COO dashboard path.
-- **Standalone Perses with Keycloak OIDC:** Rejected. It preserves the Keycloak identity but leaves the supported COO console path and adds a separate login.
-- **Native PatternFly dashboards (including the existing mock `/admin/observability` page):** Rejected. Perses panel embedding requires React 18 and the OSAC UI is React 19; the mock page has no live data and a native renderer duplicates Perses.
-- **Move metrics to a COO `MonitoringStack`:** Rejected. It replaces UWM with a second Prometheus while the Cluster Monitoring Operator (CMO) still collects platform metrics, and it reopens the OSAC-6980 design.
-- **Bypassing the gate (in-cluster Thanos Querier or direct OSAC Thanos):** Rejected. Local retention or no authorization boundary.
+- **Embed via iframe:** kept as the fallback if the Perses 0.56 beta proves unstable; native embedding is preferred and the panel's contract is the same.
+- **Link out to the hub console's Perses page:** superseded; the Provider Admin stays in the OSAC UI.
+- **Edit or fork ACM's dashboards or the MCOA builders:** rejected. MCOA builds and reconciles its own dashboards in its own projects; OSAC ships its own instead.
+- **Native PatternFly charts without Perses:** rejected. It duplicates Perses rendering and loses dashboard-as-code resources.
+
+## Risks and Mitigations
+
+- **Perses 0.56 beta instability in React 19.** Mitigated by the iframe fallback (same panel contract) and a `@perses-dev` pin that moves only with an OSAC release.
+- **Gate or Thanos outage.** Mitigated by the stale mark and the panel error state; the OSAC-6980 pipeline recovers the data path.
+- **Installer drift on the dashboard resources.** Mitigated by the installer apply on every upgrade and re-install.
+- **Stolen service-account credential.** Mitigated by restricted Secret RBAC, the gate's NetworkPolicy scope, a one-hour token lifetime, and gate logs that record every query for audit.
+
+## Drawbacks
+
+- Embedding a beta Perses line couples the OSAC UI release to the `@perses-dev` pin until Perses 0.56 reaches stable.
+- The shared service account means the panel cannot attribute queries to individual admins; auditability rests on the OSAC UI session logs and the gate logs.
 
 ## Test Plan
 
-Candidate tests; not required until release targeting.
+### Unit Tests
 
-- **Unit:** the chart renders the datasource, dashboards, and credentials Secret with valid schemas; disabled values render none of them.
-- **Integration:** in the integration environment, the datasource reconciles and the Perses pod reaches the gate through the Route; a user outside `osac-cloud-provider-admins` cannot see the dashboard.
-- **E2E:** the overview renders from Thanos; a tenant row opens the tenant detail; a stopped cluster is marked stale; the token survives two hours without a 401; a gate 401 shows an error panel.
+- The proxy rejects dashboard-resource and query requests whose session lacks the `cloud-provider-admin` realm role.
+- The proxy fetches and caches the service-account token and reuses it until expiry.
+- The stale threshold computation marks a cluster stale when the last sample age exceeds the configured interval.
+
+### Integration Tests
+
+- In a kind cluster with MCO and the OSAC gates: the panel's query reaches the hub Thanos through the gate and returns series; the installer applies the three `PersesDashboard` resources and the datasource, and removes them on uninstall.
+- A tenant-role session cannot fetch dashboard resources through the proxy.
+
+### E2E Tests
+
+- The Provider Admin opens the OSAC UI, opens the Dashboards panel, and sees the tenant table grouped by organization and project.
+- A tenant row opens the tenant detail view filtered to that tenant.
+- A stopped reporting cluster is marked stale in the overview.
+- The token survives its rotation window without an error panel.
+- The Infrastructure Admin opens the built-in ACM dashboards in the ACM console and sees covered clusters.
 
 ## Graduation Criteria
 
-- Dev Preview: both dashboards render in the integration environment against UWM and Thanos.
-- Tech Preview: token rotation survives two hours without a 401.
-- GA: the five E2E scenarios pass on the pinned COO 1.5.5+ version.
+- Dev Preview: the panel renders the three dashboards in the integration environment against the MCO hub store.
+- Tech Preview: token rotation and stale marking survive an extended soak without error panels.
+- GA: the five E2E scenarios pass against the pinned `@perses-dev` version.
 
 ## Upgrade / Downgrade Strategy
 
-No OSAC CRD or API change. Upgrade server-side-applies the shared `UIPlugin` field and adds the `osac-observability` dashboards, datasource, credentials Secret, and OSAC UI link. Downgrade removes only OSAC-owned resources and the `perses.enabled` field; other COO consumers keep Perses.
-
-## Version Skew Strategy
-
-The COO, Perses operator, and OpenShift console must be compatible. The installer pins the COO channel and the Perses CRD API version. The OSAC UI link depends on the console's Perses page path; a console upgrade can change the path and break the link.
-
-## Support Procedures
-
-- Dashboard missing: check COO, the `UIPlugin`, the Perses operator, and the `PersesDashboard` status.
-- Panels return 401: check the perses-operator credential sync, the Keycloak client, the `osac-perses-credentials` Secret, and the Perses server system-trust mount.
-- Panels return no data or the user cannot see the dashboard: check the OSAC-6980 Thanos gate, the metric catalog queries, membership in `osac-cloud-provider-admins`, and the project RoleBindings.
+Upgrade applies the new dashboard resources and installer values; the panel appears for the `admin` role. Downgrade removes only OSAC-owned resources; MCOA's dashboards and the MCO backend are untouched. The `@perses-dev` pin moves only with an OSAC release.
