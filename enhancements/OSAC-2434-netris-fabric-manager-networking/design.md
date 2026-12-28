@@ -415,16 +415,16 @@ The provider prepares, before the first install:
   VTEP CIDR agreed with the Cloud Infrastructure Admin (contract §4.12). The
   hub side is the `evpn` values of the OSAC installation; the fabric side is
   manual provider work. With secondary interfaces, the same with
-  `openperouter_evpn`'s endpoint on every VM-capable node, with its own AS
-  and VTEP CIDR ([OpenPERouter — EVPN
+  `openperouter_evpn`'s endpoint on every VM-capable node, with the same
+  AS and its own VTEP CIDR ([OpenPERouter — EVPN
   endpoint](/enhancements/OSAC-6121-openperouter-evpn-k8s-manager-networking/design.md#evpn-endpoint)).
 - Route targets `0:<l2_vni>` and `0:<l3_vni>` imported and exported on the
   leaves and SoftGates for every VNI Netris assigns (contract §4.9). Netris
   exposes no route-target field, so this is fabric configuration outside the
   objects OSAC creates. For Subnets of secondary-role VirtualNetworks the
   leaves need not import the MAC-VRF routes of `openperouter_evpn`'s
-  endpoint, which carry OpenPERouter's default route targets derived from its
-  AS, but pass its type-2 and type-3 routes between the nodes unchanged
+  endpoint, which carry OpenPERouter's default route targets derived from the
+  cluster AS, but pass its type-2 and type-3 routes between the nodes unchanged
   (contract §4.9); they import its IP-VRF routes with `0:<l3_vni>`.
 - The other contract §4.9 duties, confirmed on the fabric: VXLAN on UDP 4789
   with ingress replication; MAC/IP advertisement of hosts behind physical
