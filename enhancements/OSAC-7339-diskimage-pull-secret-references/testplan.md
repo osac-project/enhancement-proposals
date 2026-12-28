@@ -68,14 +68,14 @@ The planned tiers and harnesses for each ID are mandatory in the evidence matrix
 **Steps:** 1. Run the implemented documented configure/change/clear CLI operations against a permitted tenant image. → 2. Read after each operation using structured and normal output.
 **Expected:** Both formats show the authorized current reference or its explicit absence after clear, matching API readback.
 
-#### TC-L1-03: UI reference lifecycle
+#### TC-L1-03: UI implementation — DiskImage pull-secret lifecycle
 
 | Interface Change | Priority | Automation |
 |---|---|---|
 | IC-1 | high | automated |
 
-**Steps:** 1. Select A, change to B, then clear in the DiskImage editor, saving each operation. → 2. Reload the editor after each save. → 3. As a caller that cannot discover a configured Secret, open the same DiskImage details.
-**Expected:** The persisted editor state matches each authorized selection and the final empty configuration. A redacted configured reference renders only a non-linking “configured” state; it exposes no Secret identity, does not prefill the editor, and does not grant selection permission.
+**Steps:** 1. Select A, change to B, then clear with the details-page pencil editor, saving each operation. → 2. Reload after each save. → 3. As a caller that cannot discover a configured Secret, open the same DiskImage details and editor. → 4. Open the `?` help content.
+**Expected:** The persisted UI state matches each authorized selection and the final empty configuration. A redacted configured reference renders only a non-linking “Configured” state; it exposes no Secret identity, does not prefill the editor, and does not grant selection permission. The help content explains credential use and new-VM-only behavior without a private-registry warning.
 
 ### L2: Immediate existence/type/authority validation
 
