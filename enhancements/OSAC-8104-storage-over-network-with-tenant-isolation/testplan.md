@@ -307,6 +307,9 @@ not throughput or connection-capacity evidence; R6 remains best effort with no n
 | Nine combinations and coexistence (TC-R1-01) | [QE] E2E, Storage QE | `tests/e2e` storage journey, new per-backend cases | real VAST, NetApp iSCSI with separate SVM routing contexts, qualified Pure profile, fabric, workloads | blocked (NetApp shared-SVM contexts; Pure FlashBlade unqualified for overlapping VirtualNetworks; lab not confirmed) |
 | Identical CIDRs, egress and management denial (TC-R2-01, TC-R4-01/02) | [QE] E2E, Networking QE | `tests/e2e/networking` + storage journey | Netris, real endpoints, NATGateway, array failover | planned |
 | VAST native return with overlapping client addresses (TC-R2-01 return-path check) | [LAB] loopback appliance, Networking | isolated client and router namespaces on the VAST 5.4.1 loopback appliance; NFSv4.1 and NVMe/TCP reads to two tagged VIP pools | none | partial pass — `release-5-4-1-sp3-2209349` loopback datapath only; physical CNode trunking, failover and deployed OSAC not tested |
+| VAST CSI node sessions on isolated worker paths | [LAB] loopback appliance, Storage/CSI | unmodified VAST CSI v2.6.8 block node plugin in two isolated worker namespaces; concurrent stage/publish, distinct markers, retry, path interruption/restore, unstage-one | pre-created volume mappings and test worker networking; no OSAC controllers | lab pass (node-session scope) — concurrent staging and publish, distinct capacities and markers, failure with A's path down while B remained readable, and fresh A sessions after restore; unstage left NVMe controllers connected; no automatic failover, physical CNode qualification, or full TC-R2-02/OSAC pass |
+| NetApp Trident iSCSI worker paths | [DESIGN] Storage confirmation, Storage | ONTAP IPspace documentation and Storage-team confirmation; no lab run | exact Trident configuration and qualified lab profile | confirmed for design feasibility — stock Trident supports separate iSCSI paths on one worker including reconnect; not lab-tested and the current shared-SVM profile is not qualified |
+| Pure FlashArray best-effort validation | [LAB] Storage/Networking | available FlashArray, stock PX-CSI, isolated clients/VNs; block and, if supported, NFS checks | access and firmware with separate NFS paths | pending — results apply only to tested protocol/firmware; a block pass does not prove NFS-backed disk isolation; FlashBlade equivalence remains an assumption pending confirmation |
 | Routed VM guest reachability (TC-R1-01 VMaaS rows) | [QE] lab check, Networking | Netris lab procedure with `cudn_evpn` | Netris, EVPN peering, VM hosting | planned (interop unverified) |
 | Shared-worker disk sessions (TC-R2-02) | [QE] E2E + manual inspection | `tests/e2e` VMaaS flow + node inspection | host-side mechanism (open) | blocked (IC-5 mechanism) |
 | Tenant-safe readiness surfaces (TC-R5-01/02) | [DEV] integration + [QE] UI/CLI check | Fulfillment/operator suites; CLI check | none | planned |
@@ -323,21 +326,33 @@ Commands and working directories belong with the owning suite guides (`docs/test
 - **Array return path for overlapping clients**: TC-R2-01 and TC-R2-02 depend on each backend profile
   returning traffic natively on the storage VLAN and gateway the request arrived through, with no
   storage translation or ordinary-egress fallback; only qualified profiles are enabled. VAST 5.4.1
-  loopback passed NFSv4.1 and NVMe/TCP with identical client addresses on that build and datapath, but
-  physical CNode trunking and failover remain unqualified. NetApp requires separate SVM routing
-  contexts; the current shared-SVM profile does not provide them. Pure FlashBlade is initially
-  unqualified for overlapping VirtualNetworks, leaving those PRD combinations as a gap; no
-  non-overlapping address mode is added.
+  loopback passed NFSv4.1 and NVMe/TCP with identical client addresses on that build and datapath, and
+  the VAST CSI node loopback fixture kept two tenants' NVMe/TCP sessions on isolated worker paths;
+  physical CNode trunking, failover and deployed OSAC remain unqualified. ONTAP IPspaces document
+  separate SVM routing contexts; the current shared-SVM profile does not provide them. Pure
+  qualification remains open: FlashArray may provide protocol-specific evidence, but FlashBlade NFS
+  return and PX-CSI same-worker isolation remain unconfirmed; no non-overlapping address mode is added.
+- **NetApp iSCSI worker-path feasibility**: Storage-team confirmation says stock Trident supports
+  separate iSCSI paths for two tenants on one worker, including reconnect. This is design feasibility
+  confirmation, not lab evidence or qualification of the current shared-SVM profile; exact Trident
+  configuration and verification are deferred to implementation.
+- **Pure validation pending**: FlashArray can provide best-effort lab evidence for the tested protocol
+  and firmware; a block pass does not prove NFS-backed disk isolation, and FlashBlade equivalence remains
+  a design assumption pending confirmation. Overlapping-IP NFS return and PX-CSI same-worker remount
+  isolation remain unverified.
 - **NetApp rows in TC-R1-01**: NetApp block iSCSI provides an IP data path (NetApp NFS is unsupported
-  by the current profile), but the current shared-SVM profile lacks the separate SVM routing contexts
-  needed for overlapping VirtualNetworks; these rows remain blocked on a qualified profile rather than
-  on absence of an IP path.
+  by the current profile), and ONTAP documents separate SVM routing contexts; the current shared-SVM
+  profile lacks those contexts, so these rows remain blocked on a qualified profile rather than on
+  absence of an IP path. Stock Trident worker-path isolation is confirmed for design feasibility, not
+  lab-tested.
 - **Endpoint entitlement source (IC-1)**: the cases assume Storage or the provider authorizes which
   prepared endpoint sets a tenant may attach to a VirtualNetwork with a stable identity. Until that
   source is confirmed, TC-R1-01, TC-R2-01 and TC-R2-05 cannot be automated against a stable contract.
 - **Native CSI provisioning gate**: OSAC CSI can gate through Fulfillment; the equivalent point for
   native vendor CSI is not confirmed, so the CaaS rows are not proven for that path.
 - **Shared-worker automation**: the outcome assertions are automatable, but the node-side mechanism
-  inspection remains manual until IC-5 is settled; live migration is not covered by reattach.
+  inspection remains manual until IC-5 is settled. The VAST loopback CSI fixture is scoped lab evidence
+  for isolated node sessions only; full deployed TC-R2-02, attachment selection/handoff, worker-context
+  lifecycle and live migration remain open. Live migration is not covered by reattach.
 - **Clustered native-client backends** (for example a POSIX client talking to every backend server) do
   not fit the endpoint-set model and are outside the PRD's current backend scope.
