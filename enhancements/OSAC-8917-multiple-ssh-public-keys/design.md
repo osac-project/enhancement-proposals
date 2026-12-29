@@ -3,7 +3,7 @@ title: multiple-ssh-public-keys
 authors:
   - ygalblum
 creation-date: 2026-12-14
-last-updated: 2026-12-14
+last-updated: 2026-12-29
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-8917
 prd: "prd.md"
@@ -14,7 +14,7 @@ see-also:
 # Support multiple SSH public keys at provisioning
 
 Fulfillment validates every SSH public-key line when a tenant registers a Secret.
-For VMaaS, Ansible Automation Platform retrieves the referenced Secret and copies its entry values into one KubeVirt access-credential Secret.
+For VMaaS, Ansible Automation Platform retrieves the referenced Secret and writes one Kubernetes Secret value per public key for KubeVirt.
 BMaaS renders validated lines as individual ConfigDrive keys.
 CaaS supplies the validated lines to Assisted Installer discovery and HyperShift worker provisioning.
 
@@ -30,7 +30,7 @@ flowchart LR
         VM[ComputeInstance Secret ID]
         BM[BareMetalInstance key list]
         C[ClusterOrder Secret ID]
-        VM --> AAP[AAP workload Secret copy]
+        VM --> AAP[AAP workload Secret]
         BM --> Ironic[Ironic ConfigDrive metadata]
         C --> I[Assisted Installer InfraEnv]
         C --> H[HyperShift worker Ignition]
@@ -46,7 +46,9 @@ Fulfillment resolves the tenant's reference to a canonical Secret ID using Secre
 
 On registration and data updates, Fulfillment requires a nonempty map and a key in every entry. It splits entries on LF, accepts CRLF, and ignores whitespace-only lines. It parses each nonblank line separately with `ssh.ParseAuthorizedKey` and verifies the full record. It accepts plain OpenSSH public-key records with optional trailing comments. It rejects standalone comments, authorization options, certificate records, and malformed lines in new writes. This keeps registration focused on public keys and avoids stripping restrictions from authorized-key records.
 
-Provisioning trusts the key syntax checked at the registered Secret's write boundary. VMaaS copies every stored value byte for byte into its existing ConfigDrive credential. BMaaS and CaaS split the values into lines, trim line edges, and skip blank lines. They sort entries by name and retain line order within each entry.
+Provisioning trusts the key syntax checked at the registered Secret's write boundary. Each path sorts source entries by name, splits their values into lines in order, trims line edges, and skips blank lines.
+
+For VMaaS, AAP writes each extracted line to its own workload Secret entry under a generated name such as `key-0`. The VM uses the existing `configDrive` access credential. KubeVirt maps each mounted Secret value to one ConfigDrive `public_keys` record, so cloud-init can apply the guest's SSH policy to each key. [KubeVirt ConfigDrive Secret reader](https://github.com/kubevirt/kubevirt/blob/v1.9.1/pkg/cloud-init/cloud-init.go#L170-L211)
 
 BMaaS writes the extracted records as `sshPublicKeys` in the BareMetalInstance template parameters. The Metal3 and OpenStack roles each put one record per `public_keys` value. CaaS joins extracted records with LF and omits the final LF. The operator supplies that string in `ssh_public_key` for HostedCluster `id_rsa.pub` and in `InfraEnv.spec.sshAuthorizedKey`. HyperShift supplies the installed worker keys through the NodePool Ignition payload. The InfraEnv serves the earlier discovery boot. [Ironic ConfigDrive](https://docs.openstack.org/ironic/latest/user/deploy.html#deploying-with-a-config-drive) · [HyperShift SSH key API](https://github.com/openshift/hypershift/blob/adc46abba51c/api/hypershift/v1beta1/hostedcluster_types.go#L734-L742) · [Assisted discovery renderer](https://github.com/openshift/assisted-service/blob/1661f69e95d5/internal/ignition/discovery.go#L534-L563)
 
@@ -64,6 +66,7 @@ BMaaS writes the extracted records as `sshPublicKeys` in the BareMetalInstance t
 4. A VM retry reuses the same workload copy after verifying the source ID, tenant, and owning ComputeInstance UID.
 5. BMaaS reuses the key material already written to the BareMetalInstance on subsequent reconciliations.
 6. Provisioning keeps Secret values out of errors and job logs.
+7. Each VM workload Secret value contains exactly one SSH public-key record.
 
 ## API and Access Changes
 
@@ -76,7 +79,7 @@ BMaaS writes the extracted records as `sshPublicKeys` in the BareMetalInstance t
 | IC-5 · `BareMetalInstances.Create` | Resolve an eligible multi-key `spec.ssh_key` reference. | Existing workload create and reference scope |
 | IC-6 · `Clusters.Create` | Resolve an eligible multi-key `spec.ssh_key` reference. | Existing workload create and reference scope |
 | IC-7 · Hub ComputeInstance | Add immutable optional `spec.sshKeyFulfillmentSecretRef.id` using `FulfillmentSecretReference`. | Fulfillment controller writes, VM provisioning job reads |
-| IC-8 · KubeVirt access-credential Secret | One `Opaque` Secret at `<compute-instance>-ssh-public-key` carries the source entry values. | AAP writes in the VM namespace, KubeVirt reads |
+| IC-8 · KubeVirt access-credential Secret | One `Opaque` Secret at `<compute-instance>-ssh-public-key` holds one SSH public-key record per data entry. | AAP writes in the VM namespace, KubeVirt reads |
 | IC-9 · BareMetalInstance `spec.templateParameters` | Add `sshPublicKeys` as a JSON array of strings. | Fulfillment writes, bare-metal operator forwards, AAP reads |
 | IC-10 · Metal3 BMH metadata Secret | `metaData.public_keys` contains one map value per key. | AAP writes, Metal3 reads |
 | IC-11 · OpenStack ConfigDrive | `meta_data.public_keys` contains one map value per key. | AAP passes metadata to Ironic |
@@ -95,7 +98,7 @@ A VM job fetches one canonical ID with the existing private API credential. It u
 
 ## Scale
 
-BMaaS and CaaS scan the Secret bytes to format provider input and sort the entry names. VM provisioning creates one Kubernetes Secret per VM. The workload copy remains subject to the Kubernetes Secret size limit, and AAP must report a rejected copy as a provisioning failure.
+Provisioning scans the Secret bytes and sorts the entry names to format provider input. AAP creates one Kubernetes Secret per VM, with one data entry per SSH public key. The workload Secret is subject to the Kubernetes Secret size limit. AAP reports a rejected write as a provisioning failure.
 
 ## Upgrade and Compatibility
 
@@ -111,7 +114,7 @@ Deploy the ComputeInstance CRD and updated AAP job roles with the matching Fulfi
 
 - **New** ComputeInstance Secret reference and BM template key list. Regenerate operator manifests, DeepCopy code, and chart CRDs.
 - **Changed** Fulfillment validates registered SSH data before storage. Workload and cluster-template admission use Secret metadata. Direct private reads of externally managed HUB-backed Secrets retain their separate validation path.
-- **Changed** VM role lookup and workload Secret copy, Metal3 and OpenStack ConfigDrive rendering, and both operator CaaS key readers. Preserve existing Linux user-data handling and the registered-key restriction for Windows.
+- **Changed** VM role lookup and workload Secret rendering, Metal3 and OpenStack ConfigDrive rendering, and both operator CaaS key readers. Preserve existing Linux user-data handling and the registered-key restriction for Windows.
 - **Changed** Secret guide and VM/BM developer guides. Document all three layouts, validation errors, optional `public_key`, and the supported single-key layout.
 
 ### Failure Handling and Recovery
@@ -126,7 +129,7 @@ Deploy the ComputeInstance CRD and updated AAP job roles with the matching Fulfi
 
 ### Gotchas
 
-- Reserve all eligible source names before assigning deterministic, unused names to entries with invalid Kubernetes data keys or names KubeVirt skips. Preserve every value and its grouping.
+- Generate stable, Kubernetes-safe names from the extracted record order. Tenant-chosen entry names and grouping are preserved in Fulfillment's registered Secret.
 - The public `data` map remains byte-preserving. Metadata-only edits and unrelated Secret types follow their existing validation paths.
 - The bare-metal disk-image flow supplies ConfigDrive metadata. CaaS discovery uses its existing Ignition flow. Child BareMetalInstances keep the cluster's canonical Secret reference.
 - The console's existing form supplies a single key in `public_key` and can add separate entries. The existing CLI forwards file bytes as supplied.
@@ -137,13 +140,13 @@ Fulfillment unit and component integration tests cover write validation, atomic 
 
 The deployed test baseline covers three environments.
 
-- VMaaS uses KubeVirt and the Fedora cloud-init image from the VM SSH regression.
+- VMaaS uses KubeVirt and the Fedora cloud-init image from the VM SSH regression. Check that the guest's `disable_root` policy applies to each registered key.
 - BMaaS uses Metal3/Ironic with the Fedora Cloud disk image. Include the OpenStack/Ironic path where that provider is supported.
 - CaaS uses OpenShift 4.22 with RHCOS and two NodeSets. Include 4.20 where it supports this provisioning path.
 
 ## Alternatives
 
-- Flatten VM entries before copying. This changes their grouping and discards the direct mapping to the registered values.
+- Copy VM Secret values as stored. A multiline value becomes one ConfigDrive metadata record, which prevents cloud-init from handling its keys independently.
 - Inject keys into guest user data. This ties key delivery to the caller's user-data document and duplicates the provider's first-boot path.
 - Add a separate NodePool MachineConfig for SSH. This creates a second owner for worker SSH configuration and leaves discovery to a separate path.
 
@@ -157,7 +160,9 @@ None.
 
 ## Provenance
 
-Authored: revise @ design 0.17.0 - 88d2544, workspace main @ 09ce83c6e
-Phases: draft, revise, revise, revise
+Authored: draft @ design 0.17.0 - 88d2544, workspace main @ 09ce83c6e
+Final: respond @ design 0.19.0 - 65f7773, workspace OSAC-8968-catalog-boot-disk-minimum @ fce9c47bc
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.17.0","ai_workflows":"88d2544","source_repo":"09ce83c6e","source_repo_branch":"main","commits_behind_main":0,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+> Context changed between draft and respond.
+
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"fce9c47bc","source_repo_branch":"OSAC-8968-catalog-boot-disk-minimum","commits_behind_main":0,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

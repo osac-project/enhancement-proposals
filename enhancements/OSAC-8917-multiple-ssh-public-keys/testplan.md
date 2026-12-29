@@ -49,17 +49,20 @@ For guest cases, generate independent test identities and register only their pu
 
 ##### Steps
 
-1. Register the parametrized Secret and provision a Linux VM that also uses separate user data.
-2. Wait for guest readiness and use the KubeVirt API tunnel to probe each identity.
-3. Check the workload Secret and the effect of the independent user data.
+1. Register the parametrized Secret and provision a Fedora VM with cloud-init `disable_root` enabled. Supply independent user data to verify that it still applies.
+2. Wait for guest readiness. Verify the workload Secret contains one data entry per public-key record and the VM references it through `configDrive`.
+3. Use the KubeVirt API tunnel to probe each submitted identity as the default guest user, then probe with unlisted Z.
+4. Inspect the guest's root authorized-key records. For each submitted key, verify that its record carries the restrictions set by cloud-init's `disable_root` policy.
 
 ##### Expected Results
 
 | Layout | Expected result |
 | --- | --- |
-| Separate entries | A and B each authenticate. Unlisted Z is denied. Each source value reaches the workload Secret byte for byte and user data still applies. |
-| One multiline entry | A and B each authenticate. Z is denied. One destination value contains both original lines and user data still applies. |
-| Mixed entries | A, B, and C each authenticate. Z is denied. The original grouping survives and user data still applies. |
+| Separate entries | The workload Secret has two values, one each for A and B. |
+| One multiline entry | Run once with a comment on A and once without one. Both runs produce two workload Secret values, one each for A and B. |
+| Mixed entries | The workload Secret has three values, one each for A, B, and C. |
+
+In every run, each listed key authenticates independently as the default guest user, Z is denied, and user data still applies. The guest's root SSH policy covers every listed key.
 
 #### TC-FR1-02 — Bare-metal first-boot login by provider
 
@@ -105,13 +108,13 @@ For guest cases, generate independent test identities and register only their pu
 
 ##### Steps
 
-1. Run the VM playbook with a Fulfillment-backed SSH reference and a fixture response containing mixed values. Include a mount-ineligible entry name and another entry whose eligible name resembles a generated name.
+1. Run the VM playbook with a Fulfillment-backed SSH reference and a fixture response containing single-key and multiline values. Include CRLF, a blank line, and a tenant entry name that cannot be used as a Kubernetes data key.
 2. Stop the first attempt after the workload Secret write and before VM creation. Change the fixture's data and retry the job.
 3. Inspect the workload Secret and the resulting VM access credential.
 
 ##### Expected Results
 
-- The lookup records a single GET for the selected ID on initial provisioning. The destination has one value per source entry and distinct mount-safe names.
+- The lookup records a single GET for the selected ID on initial provisioning. The workload Secret has one value for each nonblank key line after trimming. Its generated names are distinct and follow the sorted source entry order and line order within each entry.
 - Retry reuses the original Secret UID and bytes. The VM references that Secret through ConfigDrive and the source endpoint receives zero additional GETs.
 - The source ID, tenant and owner identity match the requesting ComputeInstance. Job output omits the fixture values.
 
@@ -373,7 +376,7 @@ The deployed test baseline covers three environments.
 | TC-FR1-06, TC-FR1-08 | Envtest and component integration · operator and AAP DEV | Extend [ClusterOrder](https://github.com/osac-project/osac/blob/09ce83c6edbe4ce3f419296e4f42ca8330978510/osac-operator/internal/controller/clusterorder_controller_test.go), [worker key flow](https://github.com/osac-project/osac/blob/09ce83c6edbe4ce3f419296e4f42ca8330978510/osac-operator/internal/controller/baremetalworker/sshkey_flow_test.go) and the [CaaS Kind suite](https://github.com/osac-project/osac/blob/09ce83c6edbe4ce3f419296e4f42ca8330978510/tests/integration/caas/README.md). Use `make test` from `osac-operator/`. From root run `make -C tests/integration/caas run` after that harness's documented setup. | Envtest uses real API/etcd and controlled Fulfillment and AAP clients. CaaS Kind runs real Fulfillment, operator, BMF and AWX with simulated external providers. AWX must fetch the tested playbook revision. No installed guest runs in either. |
 | TC-FR4-04 | Unit · Fulfillment DEV | Extend [BMI reconcile tests](https://github.com/osac-project/osac/blob/09ce83c6edbe4ce3f419296e4f42ca8330978510/fulfillment-service/internal/controllers/baremetalinstance/baremetalinstance_reconciler_function_test.go). From `fulfillment-service/` run `go test ./internal/controllers/baremetalinstance`. | Controlled Secret client and CR fixtures. Provider serialization and guest behavior use their own rows. |
 | TC-FR2-02 | E2E · QE | Manual console scenario as written. | Deployed console and Fulfillment API with a tenant identity, a compatible catalog and test key files. |
-| TC-FR1-01, TC-FR4-01 VM variants | E2E · VMaaS QE | Extend [guest access regression](https://github.com/osac-project/osac/blob/09ce83c6edbe4ce3f419296e4f42ca8330978510/tests/e2e/vmaas/regression/ssh_key_registry/test_guest_access.py). From root run `uv run pytest -n 0 tests/e2e/vmaas/regression/ssh_key_registry/`. | Deployed Fulfillment, AAP, KubeVirt, supported cloud-init image and a verified `OSAC_VM_KUBECONFIG`. Use the suite's virtctl tunnel. A skip of the guest assertion leaves this case unverified. |
+| TC-FR1-01, TC-FR4-01 VM variants | E2E · VMaaS QE | Extend [guest access regression](https://github.com/osac-project/osac/blob/09ce83c6edbe4ce3f419296e4f42ca8330978510/tests/e2e/vmaas/regression/ssh_key_registry/test_guest_access.py). From root run `uv run pytest -n 0 tests/e2e/vmaas/regression/ssh_key_registry/`. | Deployed Fulfillment, AAP, KubeVirt, supported cloud-init image and a verified `OSAC_VM_KUBECONFIG`. Use the suite's virtctl tunnel. TC-FR1-01 also needs authorized test access to inspect the guest's root SSH policy. A skip of the guest assertion leaves the case unverified. |
 | TC-FR1-02, TC-FR4-01 BM variants | E2E · BMaaS QE | Proposed extension to [BMaaS lifecycle](https://github.com/osac-project/osac/blob/09ce83c6edbe4ce3f419296e4f42ca8330978510/tests/e2e/bmaas/sanity/test_baremetal_instance_lifecycle.py), using a per-identity version of the [existing BM SSH helper](https://github.com/osac-project/osac/blob/09ce83c6edbe4ce3f419296e4f42ca8330978510/tests/e2e/networking/bmaas/bmi_ssh.py). From root the existing suite entry is `uv run pytest -n 0 tests/e2e/bmaas/sanity/test_baremetal_instance_lifecycle.py`. | Deployed Fulfillment, BMF, AAP and each supported real provisioning provider. Requires a cloud-init disk image, capacity and approved guest SSH routes. The suite currently lacks the per-identity guest assertions. |
 | TC-FR1-03, TC-FR4-01 CaaS variants | E2E · CaaS QE | Proposed extension to [two-NodeSet regression](https://github.com/osac-project/osac/blob/09ce83c6edbe4ce3f419296e4f42ca8330978510/tests/e2e/caas/regression/test_cluster_node_sets.py). From root the existing entry is `uv run pytest -n 0 tests/e2e/caas/regression/test_cluster_node_sets.py::test_cluster_create_with_two_node_sets`. | Deployed AAP, HyperShift, Assisted Installer and installed workers. Requires verified worker-to-management endpoint mapping and a route to SSH. The current worker readiness assertions do not exercise guest SSH. |
 
