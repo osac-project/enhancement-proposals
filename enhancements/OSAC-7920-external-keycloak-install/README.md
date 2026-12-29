@@ -209,8 +209,9 @@ Keycloak, following the external services guide.
    keys: client-id, client-secret) — create it before install` — is in
    the hook pod's logs. Helm does not stream hook logs into its own
    output; the hook carries `helm.sh/hook-delete-policy:
-   keep-before-hook-creation` so the pod and its logs survive the
-   failure for `kubectl logs` to read, and the guide's remediation step
+   before-hook-creation` so the failed pod and its logs survive for
+   `kubectl logs` to read (Helm removes the Job only when the next hook
+   run is about to start), and the guide's remediation step
    includes that one-liner. The release never reaches the workloads.
    Recovery is re-running the install: the installer's make target uses
    `helm upgrade --install`, which adopts the failed release in place,
@@ -303,7 +304,13 @@ response for that `get` includes the Secret's data values by design. The
 check script reads only the key names and exits without printing or
 persisting anything else; the hook integration test asserts that no
 Secret value appears in the job's logs. Both the ServiceAccount and the
-Role are part of the `osac` release, so Helm owns their lifecycle.
+Role are part of the `osac` release, so Helm owns their lifecycle. Both
+are also hook resources themselves — annotated for `pre-install` and
+`pre-upgrade` with a hook-weight ahead of the Job — so Helm provisions
+them before the Job runs on upgrades of existing releases too, and a
+`before-hook-creation` deletion policy recreates the `resourceNames`-scoped
+Role each run, keeping the permitted Secret name in step with the
+configured value across upgrades.
 
 Two more implementation notes:
 
