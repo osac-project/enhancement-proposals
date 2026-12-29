@@ -60,8 +60,8 @@ flowchart LR
         ACMC["ACM console"]
     end
     PANEL --> PROXY
-    PROXY --> GATE
-    DSH --> GATE
+    PROXY --> DSH
+    PANEL --> GATE
     GATE --> STORE
     KCM --> GATE
     ACMC --> ACMDSH
@@ -72,7 +72,7 @@ flowchart LR
 
 ### Workflow Description
 
-**Provider Admin.** The admin signs in to the OSAC UI with the Keycloak identity and opens the Dashboards panel. The panel lists the three OSAC dashboards: platform overview (with the tenant table), tenant detail, and services health. The admin opens one; the panel fetches the dashboard resource through the OSAC UI proxy and renders it with embedded Perses views. Every metrics query goes from the panel to the proxy, from the proxy to the `thanos-query-admin` gate, and from the gate to the hub Thanos. The admin changes the time range, filters the tenant table by organization and project, and opens one tenant's detail view from a row. A covered cluster whose last sample is older than the collection interval is marked stale in the overview.
+**Provider Admin.** The admin signs in to the OSAC UI with the Keycloak identity and opens the Dashboards panel. The panel lists the three OSAC dashboards: platform overview (with the tenant table), tenant detail, and services health. The admin opens one; the panel fetches the dashboard resource through the OSAC UI proxy, which reads the hub Perses, and renders it with embedded Perses views. Metrics queries do not use the proxy: the `PersesDatasource` points at the `thanos-query-admin` gate Route, so each query goes from the browser straight to the gate, and from the gate to the hub Thanos. The admin changes the time range, filters the tenant table by organization and project, and opens one tenant's detail view from a row. A covered cluster whose last sample is older than the collection interval is marked stale in the overview.
 
 **Infrastructure Admin.** The admin opens the ACM console and its built-in dashboards (nodes, etcd, API server, fleet). No OSAC component sits in this path; access is the ACM console's RBAC for the `osac-cloud-infrastructure-admins` group.
 
@@ -87,20 +87,20 @@ No `osac-ux/libs/ui-components/src/api/v1/` file matches: this enhancement adds 
 ### Implementation Details/Notes/Constraints
 
 - **Panel embedding.** The panel embeds Perses `ViewDashboard` components from the `@perses-dev` packages, pinned to the 0.56 beta line (first with React 19 peers; the OSAC UI is React 19). If the beta proves unstable, an iframe of the Perses page is the fallback; the panel's URL contract does not change.
-- **Query path.** The datasource points at the `thanos-query-admin` gate Route; the gate's upstream is the MCO hub query API. The gate stays the only path from the panel to the store; which MCO query endpoint the gate fronts is the metrics design's (OSAC-6980) decision.
-- **Authorization.** The panel uses the viewer's OSAC UI session; the proxy attaches a dedicated Keycloak service-account token with the `cloud-provider-admin` realm role, and the gate returns the full Provider Admin view, including provider-visibility (metering) series. The proxy rejects requests whose session lacks the `cloud-provider-admin` realm role, and the UI hides the panel for the same reason.
+- **Query path.** The `PersesDatasource` points at the `thanos-query-admin` gate Route; the gate's upstream is the MCO hub query API. The browser reaches the Route directly — not the OSAC UI proxy — and the gate stays the only path to the store; which MCO query endpoint the gate fronts is the metrics design's (OSAC-6980) decision.
+- **Authorization.** The panel uses the viewer's OSAC UI session: the datasource's `kubernetesAuth` (client.oauth) forwards the viewer's own Keycloak token to the gate, the gate requires the `cloud-provider-admin` realm role and returns the full Provider Admin view, including provider-visibility (metering) series. The UI proxy rejects dashboard-resource requests whose session lacks the role, and the UI hides the panel for the same reason.
 - **Tenant attribution.** The dashboards group by `osac_tenant` and `osac_project` on the attributed `osac:*` series produced by the OSAC-6980 work. Raw series without tenant labels appear only in ACM's dashboards, grouped by cluster and namespace. Missing or ambiguous ownership shows no data, not wrong-tenant data; the dashboards surface the gap as an empty panel.
 - **Stale detection.** The overview computes staleness in the panel query: `time() - timestamp(up)` per cluster and scrape job, compared against the configured collection interval.
 
 ### Security Considerations
 
-The metrics query identity is a shared Keycloak service account, not the viewer's console identity. Its credentials live in a Secret with restricted RBAC; a stolen credential sees exactly what the Provider Admin sees, no more. The gate remains the authorization boundary: the panel cannot bypass it, and the gate's NetworkPolicy accepts only the router and the OSAC UI proxy. Tenant identity never reaches the MCO store; attribution lives only on the derived `osac:*` series behind the gate.
+The gate authenticates the viewer's own Keycloak token — there is no shared service account — so a stolen credential is a stolen user session with its own expiry. The gate remains the authorization boundary: the datasource points only at the gate, and the gate's NetworkPolicy accepts only the router (the browser reaches the gate through the Route). Tenant identity never reaches the MCO store; attribution lives only on the derived `osac:*` series behind the gate.
 
 ### Failure Handling and Recovery
 
 | Situation | What the user sees | Recovery |
 |---|---|---|
-| Keycloak unavailable or the token expires | Panels show an error | The proxy re-fetches on its next request; the next success restores queries |
+| Keycloak unavailable or the token expires | Panels show an error | The panel re-authenticates on its next request; the next success restores queries |
 | Perses server or dashboard-resource fetch unreachable | The panel shows an error state, not a blank page | The proxy retries on the next panel open; MCOA reconciles the Perses server |
 | Gate rejects a query | The panel shows the gate's error | Fix the identity or scope; the gate is OSAC-6980's component |
 | Thanos returns no or partial series | Empty panels; the stale row marks missing clusters | The OSAC-6980 collection pipeline recovers; the stale mark clears on the next fresh sample |
@@ -108,7 +108,7 @@ The metrics query identity is a shared Keycloak service account, not the viewer'
 
 ### RBAC / Tenancy
 
-No new OSAC resource, tenant annotation, or OPA policy. The dashboards panel is visible only to the OSAC UI `admin` role (Keycloak `cloud-provider-admin`), and the proxy rejects unscoped sessions. No Tenant Admin or Tenant User can open the panel; the service account's scope matches the Provider Admin persona. The built-in ACM dashboards use the ACM console's own RBAC; the Infrastructure Admin sees only the platform/infrastructure series, never tenant annotations.
+No new OSAC resource, tenant annotation, or OPA policy. The dashboards panel is visible only to the OSAC UI `admin` role (Keycloak `cloud-provider-admin`); the proxy rejects unscoped dashboard-resource requests and the gate rejects unscoped queries. No Tenant Admin or Tenant User can open the panel or query the gate. The built-in ACM dashboards use the ACM console's own RBAC; the Infrastructure Admin sees only the platform/infrastructure series, never tenant annotations.
 
 ### Observability and Monitoring
 
@@ -126,24 +126,26 @@ No new observability changes. Existing monitoring mechanisms apply: the proxy an
 - **Perses 0.56 beta instability in React 19.** Mitigated by the iframe fallback (same panel contract) and a `@perses-dev` pin that moves only with an OSAC release.
 - **Gate or Thanos outage.** Mitigated by the stale mark and the panel error state; the OSAC-6980 pipeline recovers the data path.
 - **Installer drift on the dashboard resources.** Mitigated by the installer apply on every upgrade and re-install.
-- **Stolen service-account credential.** Mitigated by restricted Secret RBAC, the gate's NetworkPolicy scope, a one-hour token lifetime, and gate logs that record every query for audit.
+- **Stolen admin credential.** Mitigated by the gate's NetworkPolicy scope, short-lived Keycloak token lifetimes, and gate logs that record every query for audit.
 
 ## Drawbacks
 
 - Embedding a beta Perses line couples the OSAC UI release to the `@perses-dev` pin until Perses 0.56 reaches stable.
-- The shared service account means the panel cannot attribute queries to individual admins; auditability rests on the OSAC UI session logs and the gate logs.
+- Metrics queries bypass the OSAC UI proxy, so the panel depends on the gate Route's availability and the panel cannot add proxy-side caching.
 
 ## Test Plan
 
 ### Unit Tests
 
-- The proxy rejects dashboard-resource and query requests whose session lacks the `cloud-provider-admin` realm role.
-- The proxy fetches and caches the service-account token and reuses it until expiry.
+- The UI proxy rejects dashboard-resource requests whose session lacks the `cloud-provider-admin` realm role.
+- The datasource forwards the viewer's token to the gate and never sends a query outside the gate Route.
 - The stale threshold computation marks a cluster stale when the last sample age exceeds the configured interval.
 
 ### Integration Tests
 
 - In a kind cluster with MCO and the OSAC gates: the panel's query reaches the hub Thanos through the gate and returns series; the installer applies the three `PersesDashboard` resources and the datasource, and removes them on uninstall.
+- A direct query to the gate Route without a token fails with 401/403; with a tenant-role token it fails as well.
+- Every datasource query URL in the applied `PersesDatasource` is the gate Route — no dashboard query bypasses the gate.
 - A tenant-role session cannot fetch dashboard resources through the proxy.
 
 ### E2E Tests
@@ -151,13 +153,13 @@ No new observability changes. Existing monitoring mechanisms apply: the proxy an
 - The Provider Admin opens the OSAC UI, opens the Dashboards panel, and sees the tenant table grouped by organization and project.
 - A tenant row opens the tenant detail view filtered to that tenant.
 - A stopped reporting cluster is marked stale in the overview.
-- The token survives its rotation window without an error panel.
+- A refreshed Keycloak session continues queries without an error panel.
 - The Infrastructure Admin opens the built-in ACM dashboards in the ACM console and sees covered clusters.
 
 ## Graduation Criteria
 
 - Dev Preview: the panel renders the three dashboards in the integration environment against the MCO hub store.
-- Tech Preview: token rotation and stale marking survive an extended soak without error panels.
+- Tech Preview: session refresh and stale marking survive an extended soak without error panels.
 - GA: the five E2E scenarios pass against the pinned `@perses-dev` version.
 
 ## Upgrade / Downgrade Strategy
