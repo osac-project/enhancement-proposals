@@ -67,6 +67,7 @@ BMaaS writes the extracted records as `sshPublicKeys` in the BareMetalInstance t
 5. BMaaS reuses the key material already written to the BareMetalInstance on subsequent reconciliations.
 6. Provisioning keeps Secret values out of errors and job logs.
 7. Each VM workload Secret value contains exactly one SSH public-key record.
+8. AAP verifies the tenant and ComputeInstance UID before deleting a VM SSH workload Secret, and uses delete preconditions from the inspected Secret.
 
 ## API and Access Changes
 
@@ -79,7 +80,7 @@ BMaaS writes the extracted records as `sshPublicKeys` in the BareMetalInstance t
 | IC-5 · `BareMetalInstances.Create` | Resolve an eligible multi-key `spec.ssh_key` reference. | Existing workload create and reference scope |
 | IC-6 · `Clusters.Create` | Resolve an eligible multi-key `spec.ssh_key` reference. | Existing workload create and reference scope |
 | IC-7 · Hub ComputeInstance | Add immutable optional `spec.sshKeyFulfillmentSecretRef.id` using `FulfillmentSecretReference`. | Fulfillment controller writes, VM provisioning job reads |
-| IC-8 · KubeVirt access-credential Secret | One `Opaque` Secret at `<compute-instance>-ssh-public-key` holds one SSH public-key record per data entry. | AAP writes in the VM namespace, KubeVirt reads |
+| IC-8 · KubeVirt access-credential Secret | One `Opaque` Secret at `<compute-instance>-ssh-public-key` holds one SSH public-key record per data entry and carries workload ownership annotations. | AAP writes and deletes in the VM namespace, KubeVirt reads |
 | IC-9 · BareMetalInstance `spec.templateParameters` | Add `sshPublicKeys` as a JSON array of strings. | Fulfillment writes, bare-metal operator forwards, AAP reads |
 | IC-10 · Metal3 BMH metadata Secret | `metaData.public_keys` contains one map value per key. | AAP writes, Metal3 reads |
 | IC-11 · OpenStack ConfigDrive | `meta_data.public_keys` contains one map value per key. | AAP passes metadata to Ironic |
@@ -94,7 +95,9 @@ N/A: Existing API status, provisioning conditions, and AAP job results cover thi
 
 ## Security
 
-A VM job fetches one canonical ID with the existing private API credential. It uses the tenant from the ComputeInstance annotation. Store the copy in the VM namespace with source ID, tenant, and owner annotations. Suppress tasks that carry values with `no_log`. Return fixed error text, with an entry name and line number where useful. Use the existing role and namespace permissions. [AAP private REST lookup](https://github.com/osac-project/osac/blob/09ce83c6e/osac-aap/collections/ansible_collections/osac/service/plugins/lookup/fulfillment_secret_data.py)
+A VM job fetches one canonical ID with the existing private API credential. AAP uses the same ownership annotations for SSH workload Secrets as for user-data Secrets. It sets `osac.openshift.io/owner-reference` from the ComputeInstance's `metadata.uid` and copies `osac.openshift.io/tenant` from the ComputeInstance. Fulfillment-backed SSH copies also record the source ID. Suppress tasks that carry values with `no_log`. Return fixed error text, with an entry name and line number where useful. Use the existing role and namespace permissions. [AAP private REST lookup](https://github.com/osac-project/osac/blob/09ce83c6e/osac-aap/collections/ansible_collections/osac/service/plugins/lookup/fulfillment_secret_data.py) · [User-data ownership annotations](https://github.com/osac-project/osac/blob/09ce83c6e/osac-aap/collections/ansible_collections/osac/templates/roles/ocp_virt_vm/defaults/main.yaml#L15-L21)
+
+Cleanup reads the SSH workload Secret in the VM namespace and requires both ownership annotations to be present and match the ComputeInstance. An absent Secret is already cleaned up. A missing or mismatched annotation leaves the Secret in place. The API-ID label sweep sends SSH workload Secrets through the same check. AAP passes the inspected Secret's own `metadata.uid` and `metadata.resourceVersion` as Kubernetes delete preconditions. On a precondition conflict, AAP re-reads the Secret and checks ownership again before retrying.
 
 ## Scale
 
@@ -114,7 +117,7 @@ Deploy the ComputeInstance CRD and updated AAP job roles with the matching Fulfi
 
 - **New** ComputeInstance Secret reference and BM template key list. Regenerate operator manifests, DeepCopy code, and chart CRDs.
 - **Changed** Fulfillment validates registered SSH data before storage. Workload and cluster-template admission use Secret metadata. Direct private reads of externally managed HUB-backed Secrets retain their separate validation path.
-- **Changed** VM role lookup and workload Secret rendering, Metal3 and OpenStack ConfigDrive rendering, and both operator CaaS key readers. Preserve existing Linux user-data handling and the registered-key restriction for Windows.
+- **Changed** VM role lookup, workload Secret rendering and cleanup, Metal3 and OpenStack ConfigDrive rendering, and both operator CaaS key readers. Preserve existing Linux user-data handling and the registered-key restriction for Windows.
 - **Changed** Secret guide and VM/BM developer guides. Document all three layouts, validation errors, optional `public_key`, and the supported single-key layout.
 
 ### Failure Handling and Recovery
@@ -125,6 +128,7 @@ Deploy the ComputeInstance CRD and updated AAP job roles with the matching Fulfi
 | Reference is out of scope or is ineligible | Fulfillment rejects workload admission. | Select an eligible registered Secret in scope. | Existing scope or eligibility error. |
 | Referenced data is missing at provisioning | The provisioning step stops. The no-reference default applies to requests without a reference. | Restore the Secret data and retry through the existing provisioning path. | A sanitized provisioning failure or pending condition. |
 | Source read or workload copy fails before VM creation | AAP stops before it creates the VM. A copy owned by a different source or UID is left intact. | Restore access or resolve the destination conflict, then retry through the existing provisioning path. | Provisioning failure with a sanitized reason. |
+| SSH workload Secret ownership cannot be verified during cleanup | AAP leaves the Secret in place and continues cleanup of the ComputeInstance. | Inspect the retained Secret before removing it. | Sanitized skip reason in the job log. |
 | A CaaS read fails before launch or InfraEnv creation | The operator holds the affected creation step. | Restore the referenced Secret and let reconciliation retry. | `SSHKeyResolutionPending`. |
 
 ### Gotchas
@@ -136,7 +140,7 @@ Deploy the ComputeInstance CRD and updated AAP job roles with the matching Fulfi
 
 ## Validation Strategy
 
-Fulfillment unit and component integration tests cover write validation, atomic rejection, single-key compatibility, and reference scope. Operator Envtest and AAP component integration cover retries, workload ownership, and provider inputs. The deployed VMaaS, BMaaS, and CaaS tests require independent SSH authentication with each submitted key and rejection of an unlisted key. For CaaS, test the installed workers in every NodeSet. The detailed cases and environment gaps are in the companion test plan.
+Fulfillment unit and component integration tests cover write validation, atomic rejection, single-key compatibility, and reference scope. Operator Envtest and AAP component integration cover provider inputs, retries, and ownership-safe cleanup. The deployed VMaaS, BMaaS, and CaaS tests require independent SSH authentication with each submitted key and rejection of an unlisted key. For CaaS, test the installed workers in every NodeSet. The detailed cases and environment gaps are in the companion test plan.
 
 The deployed test baseline covers three environments.
 
@@ -165,4 +169,4 @@ Final: respond @ design 0.19.0 - 65f7773, workspace OSAC-8968-catalog-boot-disk-
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"fce9c47bc","source_repo_branch":"OSAC-8968-catalog-boot-disk-minimum","commits_behind_main":0,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"fce9c47bc","source_repo_branch":"OSAC-8968-catalog-boot-disk-minimum","commits_behind_main":0,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","revise","revise","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

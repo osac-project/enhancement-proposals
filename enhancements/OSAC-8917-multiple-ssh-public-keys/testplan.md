@@ -25,7 +25,7 @@ Each test case ID counts once in the totals. Parameter variations are documented
 | TC-FR1-07 | Cross-tenant reference denied | IC-4, IC-5, IC-6 | critical |
 | TC-FR1-08 | CaaS with no registered reference | IC-6, IC-12, IC-13, IC-14 | medium |
 | TC-FR1-09 | Multi-key cluster template default | IC-6, IC-15 | medium |
-| TC-FR1-10 | VM job rejects mismatched ownership or source | IC-3, IC-7, IC-8 | high |
+| TC-FR1-10 | VM provisioning and cleanup enforce workload Secret ownership | IC-3, IC-7, IC-8 | high |
 | TC-FR1-11 | Reference admission uses Secret metadata | IC-4, IC-5, IC-6, IC-15 | high |
 | TC-FR2-01 | CLI and API accept the same layouts | IC-1 | high |
 | TC-FR2-02 | Console registers separate key entries | IC-1 | medium |
@@ -198,7 +198,7 @@ In every run, each listed key authenticates independently as the default guest u
 - The template returns the updated canonical reference and the cluster uses that reference.
 - When the same write references an out-of-scope Secret, the operation returns `NotFound` and the prior default remains.
 
-#### TC-FR1-10 — VM job rejects mismatched ownership or source
+#### TC-FR1-10 — VM provisioning and cleanup enforce workload Secret ownership
 
 | Interface Change | Priority | Automation |
 | --- | --- | --- |
@@ -208,6 +208,8 @@ In every run, each listed key authenticates independently as the default guest u
 
 1. Run the VM provisioning role with a reference and introduce the fixture condition.
 2. Inspect the job result and namespace.
+3. For the cleanup variants, submit deletion of the ComputeInstance and check the workload Secret after cleanup. Include a conflicting Secret that carries the API-ID label the sweep selects.
+4. Exercise cleanup with a stale Secret read and verify the delete preconditions and subsequent ownership check.
 
 ##### Expected Results
 
@@ -215,7 +217,10 @@ In every run, each listed key authenticates independently as the default guest u
 | --- | --- |
 | The selected ID resolves to another tenant | Job returns a sanitized tenant mismatch. No VM or workload Secret appears. |
 | The selected ID resolves to another Secret type | Job returns a sanitized type mismatch. No VM or workload Secret appears. |
-| A same-named workload Secret has mismatched source or owner | Job reports a destination conflict. Existing Secret data and UID remain intact and no VM appears. |
+| A same-named Secret has a mismatched source | Provisioning reports a destination conflict, creates no VM, and leaves the Secret's UID and data intact. |
+| A same-named Secret has a different owner UID or tenant, or lacks either annotation | Provisioning reports a destination conflict and creates no VM. Deleting the failed ComputeInstance leaves the Secret's UID and data intact, including when the API-ID label matches. |
+| The workload Secret has matching owner and tenant annotations | Cleanup deletes it using its UID and resource version as preconditions. Repeating cleanup after deletion succeeds. |
+| The inspected Secret changes or is replaced, and its current ownership differs | The stale delete fails its preconditions. Cleanup re-reads the Secret, leaves it in place, and gives a sanitized skip reason. |
 
 #### TC-FR1-11 — Reference admission uses Secret metadata
 
@@ -355,7 +360,7 @@ In every run, each listed key authenticates independently as the default guest u
 
 **Steps** Run the VM role against an existing ComputeInstance with only the legacy inline `spec.sshKey` populated.
 
-**Expected** The VM receives the existing ConfigDrive credential with the single key, and the Fulfillment lookup is unused.
+**Expected** The VM receives the existing ConfigDrive credential with the single key, and the Fulfillment lookup is unused. The new workload Secret carries the ComputeInstance UID and tenant annotations.
 
 ## Required execution boundaries
 
