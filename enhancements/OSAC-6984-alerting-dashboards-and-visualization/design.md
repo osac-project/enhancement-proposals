@@ -35,9 +35,8 @@ The OSAC-6980 work gives the personas a PromQL endpoint but no way to see the pl
 
 - Tenant grouping inside ACM's dashboards; deferred to an upstream request to ACM.
 - Editing, forking, or copying MCOA's dashboard builders.
-- Alerting rules, alert delivery, and notification channels.
-- Tenant Admin and Tenant User dashboards (the tenant query authorizer work).
-- Collection, storage, the attributed catalog, and the gate upstream (the metrics design, OSAC-6980).
+- Alerting rules, alert delivery, and notification channels. The PRD title's "alerting" is legacy naming; the scope of both documents excludes alerting.
+- Tenant Admin and Tenant User dashboards (the tenant query authorizer work), and the collection, storage, attributed catalog, and gate upstream (the metrics design, OSAC-6980).
 
 ## Proposal
 
@@ -48,23 +47,17 @@ flowchart LR
             PANEL["Dashboards panel (new)"]
             PROXY["OSAC UI proxy"]
         end
-        subgraph MCON["MCO"]
-            STORE[("Hub Thanos")]
-            ACMDSH["ACM dashboards"]
-        end
-        subgraph OSACO["osac-observability"]
-            DSH["OSAC dashboards (new)"]
-            GATE["OSAC query gates"]
-        end
-        KCM["Keycloak"]
-        ACMC["ACM console"]
+        STORE[("Hub Thanos")]
+        ACMDSH["ACM dashboards"]
+        DSH["OSAC dashboards (new)"]
+        GATE["OSAC query gates"]
     end
     PANEL --> PROXY
     PROXY --> DSH
     PANEL --> GATE
     GATE --> STORE
-    KCM --> GATE
-    ACMC --> ACMDSH
+    KCM["Keycloak"] --> GATE
+    ACMC["ACM console"] --> ACMDSH
 
     classDef new fill:#d8f0df,stroke:#2e7d4f,color:#000
     class PANEL,DSH new
@@ -86,11 +79,12 @@ No `osac-ux/libs/ui-components/src/api/v1/` file matches: this enhancement adds 
 
 ### Implementation Details/Notes/Constraints
 
-- **Panel embedding.** The panel embeds Perses `ViewDashboard` components from the `@perses-dev` packages, pinned to the 0.56 beta line (first with React 19 peers; the OSAC UI is React 19). If the beta proves unstable, an iframe of the Perses page is the fallback; the panel's URL contract does not change.
+- **Panel embedding.** The panel embeds Perses `ViewDashboard` components from the `@perses-dev` packages, pinned to the 0.56 beta line (first with React 19 peers; the OSAC UI is React 19). Native embedding is the selected path. The iframe fallback applies only if the beta proves unstable at Dev Preview; switching swaps the render layer only — the panel's URL contract stays — and the fallback is validated by the same E2E rendering scenarios run against an iframe build.
 - **Query path.** The `PersesDatasource` points at the `thanos-query-admin` gate Route; the gate's upstream is the MCO hub query API. The browser reaches the Route directly — not the OSAC UI proxy — and the gate stays the only path to the store; which MCO query endpoint the gate fronts is the metrics design's (OSAC-6980) decision.
-- **Authorization.** The panel uses the viewer's OSAC UI session: the datasource's `kubernetesAuth` (client.oauth) forwards the viewer's own Keycloak token to the gate, the gate requires the `cloud-provider-admin` realm role and returns the full Provider Admin view, including provider-visibility (metering) series. The UI proxy rejects dashboard-resource requests whose session lacks the role, and the UI hides the panel for the same reason.
+- **Installer resources.** The installer chart applies three OSAC-native `PersesDashboard` resources — platform overview (tenant table), tenant detail, services health — plus one `PersesDatasource`, into a namespace it also creates; `observability.dashboards.{enabled,namespace}` gates them, and `observability.dashboards.acmMimics` additionally enables eight tenant-aware VM dashboards. The datasource and the dashboards must share that namespace: Perses resolves a dashboard's datasource only within the same project. Every panel query in the dashboards references that datasource by name, so no installer configuration beyond the resource values is needed.
+- **Authorization.** The panel uses the viewer's OSAC UI OIDC session: the browser holds a Keycloak access token, Perses's oauth guard attaches it, and the datasource's `client.oauth` sends it as the bearer token on every query to the gate Route. The `thanos-query-admin` gate (Keycloak mode) validates the OIDC token, checks its audience, and requires the `cloud-provider-admin` realm role — the exact audience value the gate accepts is OSAC-6980's decision. `client.kubernetesAuth` is not used here: it forwards OpenShift OAuth tokens and serves only the OpenShift-mode gate (`thanos-query-admin-openshift`), not this panel path. The UI proxy rejects dashboard-resource requests whose session lacks the role, and the UI hides the panel for the same reason.
 - **Tenant attribution.** The dashboards group by `osac_tenant` and `osac_project` on the attributed `osac:*` series produced by the OSAC-6980 work. Raw series without tenant labels appear only in ACM's dashboards, grouped by cluster and namespace. Missing or ambiguous ownership shows no data, not wrong-tenant data; the dashboards surface the gap as an empty panel.
-- **Stale detection.** The overview computes staleness in the panel query: `time() - timestamp(up)` per cluster and scrape job, compared against the configured collection interval.
+- **Stale detection.** The overview computes staleness in the panel query as `time() - max by (cluster) (timestamp(up))`: each cluster is one row, stale when its newest `up` sample across all of its scrape jobs is older than the configured collection interval (default: one scrape interval). A cluster with no `up` series at all is also stale, never healthy. The services-health dashboard shows one row per job (`fulfillment-*`, `osac-metering`, `echo-adapter`): `up == 0` is unhealthy, and a missing series for a job means not scraped — shown as stale/unknown, not healthy.
 
 ### Security Considerations
 
@@ -101,10 +95,8 @@ The gate authenticates the viewer's own Keycloak token — there is no shared se
 | Situation | What the user sees | Recovery |
 |---|---|---|
 | Keycloak unavailable or the token expires | Panels show an error | The panel re-authenticates on its next request; the next success restores queries |
-| Perses server or dashboard-resource fetch unreachable | The panel shows an error state, not a blank page | The proxy retries on the next panel open; MCOA reconciles the Perses server |
-| Gate rejects a query | The panel shows the gate's error | Fix the identity or scope; the gate is OSAC-6980's component |
-| Thanos returns no or partial series | Empty panels; the stale row marks missing clusters | The OSAC-6980 collection pipeline recovers; the stale mark clears on the next fresh sample |
-| A covered cluster stops reporting | The stale row marks it after the collection interval | The OSAC-6980 pipeline health signal identifies the cluster |
+| Perses server, dashboard-resource fetch, or a gate query fails | The panel shows an error state, not a blank page | The proxy retries on the next panel open; MCOA reconciles the Perses server; the gate is OSAC-6980's component |
+| Thanos returns no or partial series, or a covered cluster stops reporting | Empty panels; the stale row marks the cluster after the collection interval | The OSAC-6980 collection pipeline recovers; the stale mark clears on the next fresh sample |
 
 ### RBAC / Tenancy
 
@@ -116,8 +108,7 @@ No new observability changes. Existing monitoring mechanisms apply: the proxy an
 
 ## Alternatives (Not Implemented)
 
-- **Embed via iframe:** kept as the fallback if the Perses 0.56 beta proves unstable; native embedding is preferred and the panel's contract is the same.
-- **Link out to the hub console's Perses page:** superseded; the Provider Admin stays in the OSAC UI.
+- **Embed via iframe or link out to the hub console's Perses page:** not selected; native embedding is the chosen path, with the iframe only as the unstable-beta fallback (see Panel embedding) and the link-out superseded because the Provider Admin stays in the OSAC UI.
 - **Edit or fork ACM's dashboards or the MCOA builders:** rejected. MCOA builds and reconciles its own dashboards in its own projects; OSAC ships its own instead.
 - **Native PatternFly charts without Perses:** rejected. It duplicates Perses rendering and loses dashboard-as-code resources.
 
@@ -139,14 +130,12 @@ No new observability changes. Existing monitoring mechanisms apply: the proxy an
 
 - The UI proxy rejects dashboard-resource requests whose session lacks the `cloud-provider-admin` realm role.
 - The datasource forwards the viewer's token to the gate and never sends a query outside the gate Route.
-- The stale threshold computation marks a cluster stale when the last sample age exceeds the configured interval.
+- The stale threshold computation marks a cluster stale when the newest `up` sample age across its jobs exceeds the configured interval; a cluster with no `up` series, and a services-health job with a missing series, are stale/unknown, never healthy.
 
 ### Integration Tests
 
 - In a kind cluster with MCO and the OSAC gates: the panel's query reaches the hub Thanos through the gate and returns series; the installer applies the three `PersesDashboard` resources and the datasource, and removes them on uninstall.
-- A direct query to the gate Route without a token fails with 401/403; with a tenant-role token it fails as well.
-- Every datasource query URL in the applied `PersesDatasource` is the gate Route — no dashboard query bypasses the gate.
-- A tenant-role session cannot fetch dashboard resources through the proxy.
+- A direct query to the gate Route without a token fails with 401/403; with a tenant-role token it fails as well, and a tenant-role session cannot fetch dashboard resources through the proxy. Every datasource query URL in the applied `PersesDatasource` is the gate Route, and the datasource and dashboards share the installer namespace.
 
 ### E2E Tests
 
@@ -158,8 +147,7 @@ No new observability changes. Existing monitoring mechanisms apply: the proxy an
 
 ## Graduation Criteria
 
-- Dev Preview: the panel renders the three dashboards in the integration environment against the MCO hub store.
-- Tech Preview: session refresh and stale marking survive an extended soak without error panels.
+- Dev Preview: the panel renders the three dashboards in the integration environment against the MCO hub store; Tech Preview: session refresh and stale marking survive an extended soak without error panels.
 - GA: the five E2E scenarios pass against the pinned `@perses-dev` version.
 
 ## Upgrade / Downgrade Strategy
