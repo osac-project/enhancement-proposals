@@ -13,9 +13,9 @@ Cloud Provider Admins cannot see the health, usage, and tenancy of the platform 
 
 ## In Scope
 
-- A Cloud Provider Admin opens a dashboards panel in the OSAC UI that shows services health, collection health, and a tenant table grouped by organization and project, opens one tenant's detail view from a row, and changes the time range to see history within the retention window.
-- A Cloud Infrastructure Admin opens the built-in ACM dashboards in the ACM console, as provided by ACM, and sees the covered clusters' infrastructure health: nodes, control planes, and fleet status. OSAC ships no dashboard for this persona.
-- The dashboards mark a covered cluster (a cluster whose metrics OSAC collects) stale when its last sample is older than the collection interval.
+- A dashboards panel in the OSAC UI for the Cloud Provider Admin, covering platform health, per-tenant usage, and staleness of covered clusters (clusters whose metrics OSAC collects).
+- The built-in ACM dashboards in the ACM console for the Cloud Infrastructure Admin, as provided by ACM; OSAC ships no dashboard for this persona.
+- Historical views of the dashboards within the metrics retention window.
 
 ## Out of Scope
 
@@ -30,10 +30,14 @@ Cloud Provider Admins cannot see the health, usage, and tenancy of the platform 
 
 ### Cloud Provider Admin
 
-- As a Cloud Provider Admin, I want a dashboards panel in the OSAC UI that shows OSAC services health, collection health, and a tenant table grouped by organization and project, so that I can triage a tenant incident without leaving the OSAC UI.
+- As a Cloud Provider Admin, I want a dashboards panel in the OSAC UI that shows each OSAC service's up/down status, each covered cluster's last-sample freshness, and a tenant table grouped by organization and project, so that I can triage a tenant incident without leaving the OSAC UI.
 - As a Cloud Provider Admin, I want a tenant row to open that tenant's per-VM CPU, memory, and storage use and its volume claim state, so that I can investigate one tenant.
 - As a Cloud Provider Admin, I want the dashboard to mark a covered cluster stale when its last sample is older than the collection interval, so that I can spot a cluster that stopped reporting before a tenant does.
 - As a Cloud Provider Admin, I want to change the time range and see historical values within the retention window, so that I can compare an incident with the hours before it.
+
+### Cloud Infrastructure Admin
+
+- As a Cloud Infrastructure Admin, I want the ACM console's built-in dashboards to show the covered clusters' infrastructure health — fleet status, nodes, and control planes — so that I see it without OSAC-specific tooling.
 
 ## Assumptions
 
