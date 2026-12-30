@@ -20,17 +20,22 @@ Admins have no central control or visibility over storage attachment.
 
 ## In Scope
 
-This increment covers VM disk attach and detach for OSAC-managed tenants on
-VMaaS workload clusters: VAST-backed block disks (boot and data) attached
-through the VM lifecycle, whether the workload cluster is the hub itself or
-a separate remote cluster. The same behavior applies to all deployments of
-OSAC-managed storage, CaaS included; the transition path for existing
+This increment delivers OSAC's volume attachment management: a platform
+capability that attaches and detaches OSAC-managed volumes to the compute
+entities that use them and tracks which volume is attached where. The
+capability is storage-agnostic — VAST block is the first validated backend —
+and serves every OSAC service whose workloads consume OSAC CSI storage, CaaS
+included, with bare metal as a future consumer. This increment validates it
+for VM disks on VMaaS workload clusters: VAST-backed block disks (boot and
+data) attached through the VM lifecycle, whether the workload cluster is the
+hub itself or a separate remote cluster. The transition path for existing
 deployments is a design decision.
 
 ## Out of Scope
 
 - VM hot-plug (runtime attach/detach on a running VM) and attaching an
-  existing disk to a new VM at creation time
+  existing disk to a new VM at creation time — including attaching one
+  volume to several VMs simultaneously (multi-attach)
 - Public attach/detach API surface, UI, or CLI
 - NetApp or other storage vendors, CLaaS and BMaaS delivery, and standalone
   volumes
@@ -67,9 +72,14 @@ deployments is a design decision.
 - As a Tenant Admin, I want workloads on my tenant's VMs to use our
   configured VAST block tier through the normal VM workflow, so that tenants
   get storage without extra configuration.
-- As a Tenant Admin, I want attach and detach to honor tenant ownership, so
-  that my tenant's volumes cannot be attached or detached by another
-  tenant's components.
+- As a Tenant Admin, I want attach and detach to honor tenant and project
+  ownership, so that my tenant's volumes cannot be attached or detached by
+  another tenant's components, and a volume's attachments stay within its
+  project.
+- As a Tenant Admin, I want attach and detach to follow the same permissions
+  as volume operations — performable only by identities authorized to act on
+  my tenant's volumes, and readable by anyone who can already read those
+  volumes — so that attachment management introduces no new access surface.
 
 ### Cloud Infrastructure Admin
 
@@ -78,12 +88,21 @@ deployments is a design decision.
   workload clusters to storage arrays, so that attachment operations are
   centralized, observable, and consistent with the volume's lifecycle state.
 - As a Cloud Infrastructure Admin, I want a failed attach or detach recorded
-  as an explicit error state on the volume, visible when inspecting the
-  volume's status, so that I can always tell whether an attachment operation
-  worked and diagnose failures.
+  as an explicit error state on the attachment, with the volume's current
+  attachments still visible, so that I can tell whether the disk is attached
+  anywhere, whether the operation worked, and retry the operation — and I
+  want the failure reported to the VM workflow so the VM's storage status
+  shows it, not only the attachment record.
 - As a Cloud Infrastructure Admin, I want the same attach/detach behavior
   whether the CSI driver runs on the hub or on a remote workload cluster, so
   that deployment topology does not change storage behavior.
+- As a Cloud Infrastructure Admin, I want attach and detach to complete or
+  report failure within a bounded time, automatically retrying transient
+  failures, so that I do not need to intervene for temporary problems.
+- As a Cloud Infrastructure Admin, I want attach and detach delivered as a
+  platform capability that behaves identically for any authorized caller, so
+  that future consumers — other interfaces and services — get the same
+  behavior without re-implementation.
 
 ### Cloud Provider Admin
 
@@ -111,7 +130,9 @@ deployments is a design decision.
   with volume ownership attribution; must land before this epic's stories.
 - **Tenant-scoped CSI credentials (OSAC-9179/OSAC-4197):** the identity the
   CSI driver uses for Fulfillment requests; delivered with the parent
-  feature, not this epic.
+  feature, not this epic. Not a blocking dependency: the attach flow uses
+  the driver's existing tenant-scoped identity, which the credential work
+  refines.
 - **Remote workload-cluster CSI installation (in flight):** required for
   remote-topology acceptance.
 - **OSAC-8958 (CSI + backend installation):** OSAC CSI and backend
@@ -127,8 +148,8 @@ deployments is a design decision.
 ## Provenance
 
 Authored: draft @ prd 0.13.1 - 07beedd, workspace feat/OSAC-9178-design @ e78461f76
-Final: respond @ prd 0.13.1 - c7d2362, workspace feat/OSAC-9178-design @ e78461f76 (22 behind origin/main)
+Final: respond @ prd 0.13.1 - 65f7773, workspace feat/OSAC-9178-design @ e78461f76 (77 behind origin/main)
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"c7d2362","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":22,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":77,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
