@@ -748,7 +748,7 @@ Then, for a ComputeInstance, it applies the list rules, in this order, before an
 | 3 | More than one network attachment on primary-role VirtualNetworks | Rejected: `INVALID_ARGUMENT`, message "exactly one network attachment must use a VirtualNetwork with interface role primary". |
 | 4 | Two network attachments in one VirtualNetwork | Rejected: `INVALID_ARGUMENT`, message "at most one network attachment per VirtualNetwork". |
 | 5 | Two network attachments whose Subnet CIDRs overlap; the default primary Subnet added in step 2 counts | Rejected: `INVALID_ARGUMENT`, message "network attachments have overlapping Subnet CIDRs", also when the default primary Subnet is one of the two. |
-| 6 | More than 8 network attachments | Rejected: `INVALID_ARGUMENT`, message "at most 8 network attachments are supported". |
+| 6 | More than 8 network attachments | Rejected: `INVALID_ARGUMENT`, message "at most 8 network attachments are supported". A request that itself has more than 8 gets this error before step 1, whatever other rule it breaks: the API field's own limit rejects it before any Subnet or SecurityGroup is looked up. |
 | 7 | A network attachment for a secondary interface without SecurityGroups | Rejected: `INVALID_ARGUMENT`, already in step 1 (per-entry defaulting), before the list rules, by the table above: its Subnet is never in the tenant's default VirtualNetwork, which is primary-role, so its SecurityGroups are explicit and of its own VirtualNetwork. |
 | 8 | Otherwise | The [creation readiness gates](#creation-readiness-gates) apply to every resolved Subnet and SecurityGroup. |
 
