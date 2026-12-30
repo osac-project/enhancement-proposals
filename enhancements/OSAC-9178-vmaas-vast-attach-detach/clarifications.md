@@ -3,7 +3,7 @@
 ## Status
 
 - Rounds completed: 1 (clarification Q&A) + architect-review round
-  (2026-12-30)
+  (2026-12-30) + design-revision round (2026-12-30)
 - Open gaps: 0
 - Exit criteria met: Yes
 
@@ -496,3 +496,23 @@ validates it at accept time.
 #### Decision (D18)
 
 Attachment operations honor tenant and project boundaries.
+
+## Round 3 — Design revision (2026-12-30)
+
+### R3.1: D14 resolved — clean cutover
+
+#### Answer
+
+The direct vendor-proxy attach path is removed outright in one release; no
+transition flag ships. The design states the cutover explicitly. The
+storage architect may revisit the choice during design review.
+
+#### Impact
+
+The design's Upgrade and Compatibility section states the clean cutover and
+its Open questions section is empty. D14 is resolved.
+
+#### Decision (D19)
+
+Outright removal, no transition flag. The storage architect may revisit in
+review.
