@@ -14,7 +14,7 @@ Cloud Provider Admins cannot see the health, usage, and tenancy of the platform 
 ## In Scope
 
 - Cloud Provider Admin: a dashboards panel in the OSAC UI, signed in with the Keycloak admin identity.
-- Cloud Infrastructure Admin: the tenant-aware VM dashboards OSAC adds to the ACM console, signed in with the OpenShift identity that already opens the console.
+- Cloud Infrastructure Admin: the VM dashboards OSAC adds to the ACM console, signed in with the OpenShift identity that already opens the console.
 - Coverage: the covered clusters (clusters whose metrics OSAC collects), within the metrics retention window.
 
 ## Out of Scope
@@ -24,6 +24,7 @@ Cloud Provider Admins cannot see the health, usage, and tenancy of the platform 
 - Metrics OSAC does not collect, such as network saturation, GPU, and guest OS.
 - Logs, traces, audit, and operational runbooks.
 - Tenant grouping inside the built-in ACM dashboards.
+- Organization and project labels in the Infrastructure Admin's dashboards: a longer-term goal, blocked on an authorized data contract (see the design).
 - Deep observability pipeline health — OSAC-6990.
 
 ## User Stories
@@ -37,7 +38,7 @@ Cloud Provider Admins cannot see the health, usage, and tenancy of the platform 
 
 ### Cloud Infrastructure Admin
 
-- As a Cloud Infrastructure Admin, I want the VM dashboards OSAC adds to the ACM console to show each VM's organization and project alongside its resource use, so that I can tell which tenant's VM is degrading its neighbors without leaving the console I already use.
+- As a Cloud Infrastructure Admin, I want the VM dashboards OSAC adds to the ACM console to show each VM's resource use, so that I can spot a degrading VM without leaving the console I already use. Showing each VM's organization and project is a longer-term goal, not part of this increment.
 
 ## Assumptions
 
