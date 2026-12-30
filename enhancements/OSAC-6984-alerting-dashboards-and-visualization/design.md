@@ -74,7 +74,6 @@ flowchart LR
     end
     PANEL --> PROXY
     PROXY --> DSH
-    PANEL --> GATE
     ACMC["Infrastructure Admin"] --> ACMDSH
     ACMDSH -.queries.-> STORE
     OSGRP -.queries.-> GATE
