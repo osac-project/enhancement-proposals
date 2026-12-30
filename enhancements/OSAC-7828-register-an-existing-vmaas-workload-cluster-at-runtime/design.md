@@ -276,12 +276,16 @@ leader change, credential switch or newer observation.
 `VMaaSCredentialsReady` reflects the latest candidate check. Report availability
 per capability on combined records.
 
-The selected Hub's leader mirrors status from the runtime Secret to the Hub CR,
-then to Fulfillment. For each write, read the destination version first
-(`resourceVersion` on the CR or `metadata.version` in Fulfillment). Read the
-live source next and write using the captured version. On conflict, repeat
-both reads. Update runtime-owned fields and merge conditions by type to
-preserve MaaS status. Resync on Secret changes and periodically.
+The elected operator's `WorkloadClusterReconciler` owns all `.status` writes
+to the Hub WorkloadCluster CR. MaaS and VMaaS submit observations independently
+through its shared writer, including MaaS watch and outage updates. The writer
+reads the live CR, updates only the reporting capability's fields, merges
+conditions by type, and patches using the CR's `resourceVersion`.
+
+For VMaaS, the writer reads the live runtime Secret after reading the CR.
+Feedback reads Fulfillment's `metadata.version` before reading the live Hub CR
+and saves with that version. On conflict, repeat both reads. Resync on Secret
+changes and periodically.
 
 Include the observation time and a corrective message in status. Use
 `InvalidKubeconfig`, `ClusterUnreachable`, `InsufficientAccess`,
