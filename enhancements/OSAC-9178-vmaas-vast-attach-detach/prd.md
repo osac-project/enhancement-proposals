@@ -88,10 +88,10 @@ explicitly.
   ownership, so that my tenant's volumes cannot be attached or detached by
   another tenant's components, and a volume's attachments stay within its
   project.
-- As a Tenant Admin, I want attach and detach to follow the same permissions
-  as volume operations — performable only by identities authorized to act on
-  my tenant's volumes, and readable by anyone who can already read those
-  volumes — so that attachment management introduces no new access surface.
+- As a Tenant Admin, I want attach and detach to follow volume-like
+  permissions — readable by anyone who can already read those volumes, and
+  performed only by the tenant's authorized storage components (the CSI
+  driver) — so that attachment management introduces no new access surface.
 
 ### Cloud Infrastructure Admin
 
@@ -167,4 +167,4 @@ Final: respond @ prd 0.13.1 - 65f7773, workspace feat/OSAC-9178-design @ e78461f
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":77,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":77,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

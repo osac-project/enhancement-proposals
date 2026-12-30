@@ -516,3 +516,25 @@ its Open questions section is empty. D14 is resolved.
 
 Outright removal, no transition flag. The storage architect may revisit in
 review.
+
+### R3.2: Attachment mutation permissions are driver-only in this increment
+
+#### Answer
+
+Reads (Get, List) inherit volume reads: whoever can read a volume can read
+its attachments. Create and Delete are restricted to the CSI driver in this
+increment. When the attach-existing flow arrives (attaching a standalone
+disk to a VM or CLaaS workload), mutations widen to volume-create
+permissions.
+
+#### Impact
+
+The design's API table and Security section state the split. The tech debt
+table defers the widening (OSAC-5888). The PRD's Tenant Admin permission
+story says the operations are performed only by the tenant's authorized
+storage components.
+
+#### Decision (D20)
+
+Attachment reads inherit volume reads now. Mutations are CSI-driver-only
+this increment and widen to volume-create permissions with OSAC-5888.
