@@ -79,7 +79,7 @@ flowchart LR
     OSGRP -.queries.-> GATE
     DSH -.queries.-> GATE
     GATE -.proxied queries.-> STORE
-    KCM["Keycloak"] --> GATE
+    KCM["Keycloak"] -.tokens.-> DSH
     ACMC --> OSGRP
 
     classDef new fill:#d8f0df,stroke:#2e7d4f,color:#000
