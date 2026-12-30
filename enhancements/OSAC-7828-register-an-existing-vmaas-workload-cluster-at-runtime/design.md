@@ -170,11 +170,15 @@ console use the IC-4 bindings. Updates and deletion use the recorded Hub and
 target. The VM provisioning condition reports unavailability. OSAC-977 owns
 assignment storage.
 
-The operator engages a client and VM/VMI and storage watches per registration
-through multicluster-runtime. Events carry the registration ID, writer token
-and generation. Before processing an event or admitting VM work, match all three
-to the available live snapshot. Use the registered client for target work even
-when the endpoint serves the Hub.
+The operator resolves an explicit `WorkloadCluster` ID to that registration's
+active Kubernetes client, or reports the target as unavailable. Resolution
+works the same way with one or multiple registrations, including when the
+registered endpoint is the Hub.
+
+The operator engages VM/VMI and storage watches per registration through
+multicluster-runtime. Events carry the registration ID, writer token and
+generation. Before processing an event or admitting VM work, match all three
+to the available live snapshot.
 
 | Consumer | Hub and target responsibilities |
 |---|---|
