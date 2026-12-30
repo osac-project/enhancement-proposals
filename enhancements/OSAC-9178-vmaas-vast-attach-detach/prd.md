@@ -24,8 +24,9 @@ This increment delivers OSAC's volume attachment management: a platform
 capability that attaches and detaches OSAC-managed volumes to the compute
 entities that use them and tracks which volume is attached where. The
 capability is storage-agnostic — VAST block is the first validated backend —
-and serves every OSAC service whose workloads consume OSAC CSI storage, CaaS
-included, with bare metal as a future consumer. This increment validates it
+and serves every OSAC service whose workloads consume OSAC CSI storage, CLaaS
+(Cluster as a Service) included, with bare metal as a future consumer. This
+increment validates it
 for VM disks on VMaaS workload clusters: VAST-backed block disks (boot and
 data) attached through the VM lifecycle, whether the workload cluster is the
 hub itself or a separate remote cluster. The transition path for existing
@@ -37,8 +38,10 @@ deployments is a design decision.
   existing disk to a new VM at creation time — including attaching one
   volume to several VMs simultaneously (multi-attach)
 - Public attach/detach API surface, UI, or CLI
-- NetApp or other storage vendors, CLaaS and BMaaS delivery, and standalone
-  volumes
+- Validated delivery beyond this increment: the capability serves CLaaS and
+  bare-metal workloads and other storage vendors, but this increment
+  validates only VMaaS on VAST block — NetApp arrives via OSAC-8972
+- Standalone volumes — volumes with no VM lifecycle to drive attach/detach
 - VM-layer reaction policy to storage attach errors (how a VM behaves when a
   data disk fails to attach)
 - Credential issuance and tenant service account management for the CSI
@@ -152,4 +155,4 @@ Final: respond @ prd 0.13.1 - 65f7773, workspace feat/OSAC-9178-design @ e78461f
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":77,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":77,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
