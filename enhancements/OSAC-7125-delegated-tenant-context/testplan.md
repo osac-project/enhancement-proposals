@@ -3,8 +3,8 @@
 ## Overview
 
 FR-1 through FR-5 follow the five [PRD scope bullets](prd.md#in-scope) in order.
-The 29 IDs cover 31 scenarios and all five [interfaces](design.md#api-and-access-changes).
-The two browser cases are follow-ups, not release checks for the API and CLI.
+The 28 case IDs cover 30 API and CLI scenarios across four of the five [interfaces](design.md#api-and-access-changes).
+The [provider UI follow-up](#provider-ui-follow-up-out-of-scope) is excluded from these counts.
 
 ## Test Case Index
 
@@ -33,11 +33,10 @@ The two browser cases are follow-ups, not release checks for the API and CLI.
 | TC-FR3-11 | Enforce VM power policy | IC-1 | critical |
 | TC-FR3-12 | Enforce workload roles (parameterized) | IC-1 | critical |
 | TC-FR3-13 | Use the generic CLI for writes | IC-2 | critical |
+| TC-FR3-14 | Verify provider identity with real Keycloak logins | IC-1 | critical |
 | TC-FR4-01 | Show two views of each audited call | IC-4 | critical |
 | TC-FR4-02 | Audit publication failure does not change the API result | IC-4 | critical |
 | TC-FR4-03 | Require audit capture for writes | IC-4 | critical |
-| TC-FR5-01 | Discard an old response on UI switch | IC-3 | critical |
-| TC-FR5-02 | Refresh tenant-scoped permission previews | IC-3 | high |
 | TC-FR5-03 | Use the CLI target for access reviews | IC-2 | high |
 
 ## Test Cases
@@ -49,64 +48,55 @@ A and B are `tenant-a` and `tenant-b`. In A, Blue contains vm-a and Red contains
 ### Execution matrix
 
 **Evidence:** [OSAC-9658] in [OSAC PR #3530](https://github.com/osac-project/osac/pull/3530) proposes the
-[deployed test](https://github.com/osac-project/osac/blob/5ccf2e4e6eecbe33bc2ef978de6fc8349ec4df82/fulfillment-service/it/it_delegated_access_test.go)
-and [backend additions](https://github.com/osac-project/osac/blob/5ccf2e4e6eecbe33bc2ef978de6fc8349ec4df82/fulfillment-service/internal/servers/delegated_reads_test.go).
+[deployed test](https://github.com/osac-project/osac/blob/85a58aee8e5720b371ea40e6852268b633a2babd/fulfillment-service/it/it_delegated_access_test.go)
+and [backend additions](https://github.com/osac-project/osac/blob/85a58aee8e5720b371ea40e6852268b633a2babd/fulfillment-service/internal/servers/delegated_reads_test.go).
 The proposed Ginkgo case uses `delegatedLogin`, `delegatedGrants` and `checkDelegatedAudit`.
 See [grants](https://github.com/osac-project/osac/pull/3486), [API/CLI](https://github.com/osac-project/osac/pull/3525)
 and [audit and writes](https://github.com/osac-project/osac/pull/3529) for the implementation.
-Use the test PR’s checkout (`5ccf2e4e6`), not upstream `main`. The focused deployed run passed on
+Run from PR #3530, not upstream `main`. At `5ccf2e4e6`, the focused deployed run passed on
 `dev-full` using a local fixture adapter; the full installer suite was not run.
-The focused server and [storage tests](https://github.com/osac-project/osac/blob/5ccf2e4e6eecbe33bc2ef978de6fc8349ec4df82/fulfillment-service/internal/cmd/service/start/grpcserver/storage_tier_resolver_test.go#L174) passed (14 + 2 specs).
+At `85a58aee8`, the focused server and [storage tests](https://github.com/osac-project/osac/blob/85a58aee8e5720b371ea40e6852268b633a2babd/fulfillment-service/internal/cmd/service/start/grpcserver/storage_tier_resolver_test.go#L174) passed (29 + 2 specs).
 
-The case ID is the acceptance check. Each profile defines the command and dependencies.
+Run all profiles from `fulfillment-service/`. Each uses the [Component integration tier](https://github.com/osac-project/osac/blob/85a58aee8e5720b371ea40e6852268b633a2babd/docs/testing/fulfillment-service.md#test-tiers).
+Fulfillment [DEV] owns the cases below; [OSAC-9658] tracks the shared suite. Combined profiles require both boundaries.
 **Partial** means only the named checks ran. **Planned** means not verified in these runs.
-Fulfillment DEV owns component integration ([OSAC-9658]). Browser cases need UI QE.
 
-| Profile | Run from | Command and dependencies |
+| Profile | Suite and boundary | Command and prerequisites |
 |---|---|---|
-| Live | `fulfillment-service/` | `make -C ../osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` on an isolated deployment. Real CLI, gateway, Keycloak, PostgreSQL and audit delivery. No service mocks except the explicit missing-confirmation fixture in TC-FR3-05. Enable the audit producer and consumer unless stated otherwise. |
-| DB | `fulfillment-service/` | `go test -count=1 -p 1 ./internal/servers ./internal/cmd/service/start/grpcserver -ginkgo.focus='Delegated VM access with PostgreSQL\|resolves only shared storage backends for a delegated volume create'`. Real handlers and PostgreSQL. In-process gRPC, fixture identities, stubbed tier lookup for CRUD and simulated broker. Set `TMPDIR` to a directory Docker can mount. |
-| RPC | `fulfillment-service/` | Proposed failure fixture: `go test ./internal/servers -ginkgo.focus='Delegated grant lookup failures'`. Real gRPC and REST status mapping with injected lookup errors. No shared outage. |
-| Browser | `osac-ui/` | Manual deployed UI E2E, blocked. Real Chromium, UI, proxy, Keycloak, Fulfillment and two populated tenants. Delay real responses only; do not mock data or decisions. |
+| Live | `it/it_delegated_access_test.go`: deployed Fulfillment, CLI, gateway, Keycloak, PostgreSQL and audit delivery. No provider provisioning. Only TC-FR3-05 simulates a missing confirmation. | `make -C ../osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` on an isolated deployment. Enable delegation and both audit components unless stated otherwise. |
+| DB | `internal/servers/delegated_reads_test.go` and `internal/servers/service_account_create_test.go`: in-process gRPC and real PostgreSQL, fixture identities, stubbed CRUD tiers and simulated broker. TC-FR3-10 also uses `internal/cmd/service/start/grpcserver/storage_tier_resolver_test.go`. | Set `TMPDIR` to a Docker-mountable directory. Run `go test -count=1 -p 1 ./internal/servers ./internal/cmd/service/start/grpcserver -ginkgo.focus='Delegated VM access with PostgreSQL\|Service account creation\|resolves only shared storage backends for a delegated volume create'`. |
+| RPC | Proposed fixture in `internal/servers/delegated_reads_test.go`: real gRPC and REST endpoints, fixture identities and injected lookup errors. No shared outage. | Proposed: `go test ./internal/servers -ginkgo.focus='Delegated grant lookup failures'` with the DB prerequisites. |
 
-**Browser procedure (proposed):** Follow [harness setup](https://github.com/osac-project/osac/blob/5ccf2e4e6eecbe33bc2ef978de6fc8349ec4df82/osac-ui/apps/playwright/README.md#setup).
-Set `OSAC_UI_BASE_URL` and supply the test provider’s login through the harness.
-From `osac-ui/`, run `pnpm --filter @osac/playwright exec playwright install chromium`.
-Once `apps/playwright/playwright.config.ts` registers the proposed `delegated-tenant` project and specs, run
-`pnpm --filter @osac/playwright exec playwright test --project=delegated-tenant --reporter=line`.
-[OSAC-7130] covers UI design, not implementation or browser testing. No QE ticket is assigned.
-
-| Case | Run from | Profile | Task | Status | Boundary or evidence |
+| Case | Tier | Profile | Owner / task | Status | Boundary or evidence |
 |---|---|---|---|---|---|
-| TC-FR1-01 | `fulfillment-service/` | Live | [OSAC-8556] | Partial | CLI gRPC and REST list the granted project; direct header assertion pending. |
-| TC-FR1-02 | `fulfillment-service/` | Live | [OSAC-8556] | Partial | Verified CLI JSON; stderr and saved defaults pending. |
-| TC-FR1-03 | `fulfillment-service/` | Live | [OSAC-8556] | Planned | Compare ordinary calls with delegation off and on. |
-| TC-FR2-01 | `fulfillment-service/` | Live | [OSAC-8555] | Partial | Revoked the account role; full restore sequence pending. |
-| TC-FR2-02 | `fulfillment-service/` | Live | [OSAC-8555] | Planned | Retain a second sufficient binding. |
-| TC-FR2-03 | `fulfillment-service/` | Live | [OSAC-8555] | Partial | Verified retries and per-admin revocation; restoration pending. |
-| TC-FR2-04 | `fulfillment-service/` | Live+DB | [OSAC-8555] | Partial | Verified binding visibility and assignment limits; cross-admin revocation pending. |
-| TC-FR2-05 | `fulfillment-service/` | DB | [OSAC-8555] | Partial | Tested recipient and binding-form changes; full input matrix pending. |
-| TC-FR2-06 | `fulfillment-service/` | DB | [OSAC-8555] | Partial | Rejected a non-designated account and injected a conflicting grant; overlapping scopes pending. |
-| TC-FR2-07 | `fulfillment-service/` | Live+DB | [OSAC-8555] | Planned | Real provisioning plus simulated rollback, reply loss and restart. |
-| TC-FR3-01 | `fulfillment-service/` | Live | [OSAC-8556] | Partial | Checked totals and out-of-scope IDs; nonexistent-ID comparison pending. |
-| TC-FR3-02 | `fulfillment-service/` | Live | [OSAC-8556] | Partial | Checked missing grants; unknown tenant pending. |
-| TC-FR3-03 | `fulfillment-service/` | Live | [OSAC-8556] | Planned | Conflicting selectors on CLI and both transports. |
-| TC-FR3-04 | `fulfillment-service/` | DB | [OSAC-8556] | Partial | Verified live capability removal; full identity matrix pending. |
-| TC-FR3-05 | `fulfillment-service/` | Live | [OSAC-8556] | Planned | Disable the route; simulate missing confirmation only. |
-| TC-FR3-06 | `fulfillment-service/` | RPC | [OSAC-8556] | Planned | Fail each authorization dependency in turn. |
-| TC-FR3-07 | `fulfillment-service/` | Live | [OSAC-8555] | Planned | Replace account and project without inheriting access. |
-| TC-FR3-08 | `fulfillment-service/` | Live | [OSAC-8556] | Planned | Check excluded routes with an ordinary authorized control. |
-| TC-FR3-09 | `fulfillment-service/` | Live+DB | [OSAC-9723] | Partial | Verified CRUD, creator and revocation; full ownership matrix pending. |
-| TC-FR3-10 | `fulfillment-service/` | Live+DB | [OSAC-9723] | Partial | Verified image variants and tier resolution; full volume request pending. |
-| TC-FR3-11 | `fulfillment-service/` | DB | [OSAC-9724] | Partial | Verified power updates, catalog locks, revocation and audit; halted restart pending. |
-| TC-FR3-12 | `fulfillment-service/` | DB | [OSAC-9723] | Passed | All three role families, project boundaries and stale edits; fixture tiers. |
-| TC-FR3-13 | `fulfillment-service/` | Live | [OSAC-8556] | Planned | Exercise CLI writes, not just gRPC. |
-| TC-FR4-01 | `fulfillment-service/` | Live+DB | [OSAC-8558] | Partial | Verified audit views, filters and counts; unverified-target matrix pending. |
-| TC-FR4-02 | `fulfillment-service/` | DB | [OSAC-8558] | Passed | Real publisher and drop counter, stalled fake broker. |
-| TC-FR4-03 | `fulfillment-service/` | Live | [OSAC-8558] | Planned | Toggle producer; compare reads, writes and previews. |
-| TC-FR5-01 | `osac-ui/` | Browser | Unassigned | Blocked | Delay A’s List response until B loads. |
-| TC-FR5-02 | `osac-ui/` | Browser | Unassigned | Blocked | Delay A’s permission check while switching to B. |
-| TC-FR5-03 | `fulfillment-service/` | Live | [OSAC-8556] | Partial | Verified switching and List previews; Get preview pending. |
+| TC-FR1-01 | Component integration | Live | [DEV] [OSAC-8556] | Partial | CLI gRPC and REST list the granted project; direct header assertion pending. |
+| TC-FR1-02 | Component integration | Live | [DEV] [OSAC-8556] | Partial | Verified CLI JSON; stderr and saved defaults pending. |
+| TC-FR1-03 | Component integration | Live | [DEV] [OSAC-8556] | Planned | Compare ordinary calls with delegation off and on. |
+| TC-FR2-01 | Component integration | Live | [DEV] [OSAC-8555] | Partial | Revoked the account role; full restore sequence pending. |
+| TC-FR2-02 | Component integration | Live | [DEV] [OSAC-8555] | Planned | Retain a second sufficient binding. |
+| TC-FR2-03 | Component integration | Live | [DEV] [OSAC-8555] | Partial | Verified retries and per-admin revocation; restoration pending. |
+| TC-FR2-04 | Component integration | Live+DB | [DEV] [OSAC-8555] | Partial | Verified binding visibility and assignment limits; cross-admin revocation pending. |
+| TC-FR2-05 | Component integration | DB | [DEV] [OSAC-8555] | Partial | Tested recipient and binding-form changes; full input matrix pending. |
+| TC-FR2-06 | Component integration | DB | [DEV] [OSAC-8555] | Partial | Rejected a non-designated account and injected a conflicting grant; overlapping scopes pending. |
+| TC-FR2-07 | Component integration | Live+DB | [DEV] [OSAC-8555] | Partial | Verified rollback, concurrent setup and retry with a fresh handler. Deployed restart pending. |
+| TC-FR3-01 | Component integration | Live | [DEV] [OSAC-8556] | Partial | Checked totals and out-of-scope IDs; nonexistent-ID comparison pending. |
+| TC-FR3-02 | Component integration | Live | [DEV] [OSAC-8556] | Partial | Checked missing grants; unknown tenant pending. |
+| TC-FR3-03 | Component integration | Live | [DEV] [OSAC-8556] | Planned | Conflicting selectors on CLI and both transports. |
+| TC-FR3-04 | Component integration | DB | [DEV] [OSAC-8556] | Partial | Verified capability revocation with fixture identities; wildcard and tenant-only grants pending. |
+| TC-FR3-05 | Component integration | Live | [DEV] [OSAC-8556] | Planned | Disable the route; simulate missing confirmation only. |
+| TC-FR3-06 | Component integration | RPC | [DEV] [OSAC-8556] | Planned | Fail each authorization dependency in turn. |
+| TC-FR3-07 | Component integration | Live | [DEV] [OSAC-8555] | Planned | Replace account and project without inheriting access. |
+| TC-FR3-08 | Component integration | Live | [DEV] [OSAC-8556] | Planned | Check excluded routes with an ordinary authorized control. |
+| TC-FR3-09 | Component integration | Live+DB | [DEV] [OSAC-9723] | Partial | Verified CRUD, creator and revocation; full ownership matrix pending. |
+| TC-FR3-10 | Component integration | Live+DB | [DEV] [OSAC-9723] | Partial | Verified image variants and tier resolution; full volume request pending. |
+| TC-FR3-11 | Component integration | DB | [DEV] [OSAC-9724] | Partial | Verified power updates, catalog locks, revocation and audit; halted restart pending. |
+| TC-FR3-12 | Component integration | DB | [DEV] [OSAC-9723] | Partial | All three viewers: List allowed, Create and Delete denied. Viewer Get success and Update denial remain unverified. |
+| TC-FR3-13 | Component integration | Live | [DEV] [OSAC-8556] | Planned | Exercise CLI writes, not just gRPC. |
+| TC-FR3-14 | Component integration | Live | [DEV] [OSAC-8556] | Planned | Extend the deployed test with isolated Keycloak identities; no fixture JWTs. |
+| TC-FR4-01 | Component integration | Live+DB | [DEV] [OSAC-8558] | Partial | Verified audit views, filters and counts; unverified-target matrix pending. |
+| TC-FR4-02 | Component integration | DB | [DEV] [OSAC-8558] | Partial | Verified both results and the drop counter. RPC attempts were not counted, so replay is unverified. |
+| TC-FR4-03 | Component integration | Live | [DEV] [OSAC-8558] | Planned | Toggle producer; compare reads, writes and previews. |
+| TC-FR5-03 | Component integration | Live | [DEV] [OSAC-8556] | Partial | Verified switching and List previews; Get preview pending. |
 
 [OSAC-7130]: https://redhat.atlassian.net/browse/OSAC-7130
 [OSAC-8555]: https://redhat.atlassian.net/browse/OSAC-8555
@@ -261,7 +251,7 @@ Once `apps/playwright/playwright.config.ts` registers the proposed `delegated-te
 **Steps:**
 1. With SA-A’s viewer role unchanged, try List as a provider user with only a Blue use grant, then as a provider admin with only `impersonate`. Try a tenant-local role or an ordinary RPC wildcard instead of the explicit provider grant. Send P’s name or SA-A’s ID in metadata; neither substitutes for the caller’s identity.
 2. Confirm P can List in A and B with both grants. Remove P’s last provider binding granting `impersonate`. Without renewing the login or deleting either use grant, repeat both Lists and the List access review in A. Have the other authorized user list A as a control. Restore P’s provider binding and repeat P’s calls.
-3. Try as a Tenant Admin with ordinary VM List but no trusted provider identity. Also try a service token, the wrong client and the wrong group.
+3. Try as a Tenant Admin with ordinary VM List but no trusted provider identity. Use TC-FR3-14 for real login checks.
 
 **Expected:** Neither permission alone, a tenant-local binding nor an RPC wildcard authorizes impersonation. With both grants and a VM role, P sees only the permitted VMs. On revocation both Lists immediately return PermissionDenied/403, the review reports false, and the other authorized provider user still succeeds. Restoring the provider binding restores P’s scoped access. None of the untrusted callers receives data.
 
@@ -337,8 +327,8 @@ Once `apps/playwright/playwright.config.ts` registers the proposed `delegated-te
 |---|---|---|
 | IC-1 | critical | automated |
 
-**Steps:** Try each workload with only the VM editor role, then its own viewer and editor roles in turn. List and get objects, create in Blue and Red, update twice using the original version, then delete.
-**Expected:** The VM role grants nothing here. Each viewer can only read in Blue. Each editor can also write in Blue. Red stays hidden and stale updates return Aborted, even for an initial version of zero.
+**Steps:** Try each workload with only the VM editor role. Then grant its viewer role. Before adding the editor role, List and Get a Blue object and attempt Create, Update and Delete. As editor, create in Blue and Red, update twice using the original version, then delete.
+**Expected:** The VM role grants nothing here. Viewer List and Get succeed only in Blue; all three writes return PermissionDenied. Each editor can also write in Blue. Red stays hidden and stale updates return Aborted, even for an initial version of zero.
 
 | Workload | Expected result |
 |---|---|
@@ -354,6 +344,19 @@ Once `apps/playwright/playwright.config.ts` registers the proposed `delegated-te
 
 **Steps:** With an editor grant, run `osac create -f` with an explicit project, then `osac edit` and `osac delete`. Pass `--as-tenant tenant-a` each time. Inspect the result through the tenant API.
 **Expected:** Only A’s selected project changes. The edit sends the original version and changed fields. Saved tenant and project settings stay unchanged.
+
+#### TC-FR3-14: Verify provider identity with real Keycloak logins
+
+| Interface Change | Priority | Automation |
+|---|---|---|
+| IC-1 | critical | automated |
+
+**Steps:**
+1. On an isolated deployment, sign in as P through the configured interactive client. Use the trusted issuer, `osac-api` audience and provider group. Repeat the REST List from TC-FR1-01.
+2. Keep P’s grants unchanged. Repeat with fresh Keycloak logins, varying one condition at a time: untrusted issuer, missing API audience, different client or missing provider group. Also try a service-account token. Use real realms and clients, not locally signed test tokens.
+3. Restore P’s original login settings and repeat the control.
+
+**Expected:** Both controls return 200 and only vm-a. An untrusted issuer or invalid audience fails authentication (401). A valid API login with the wrong client, group or identity type fails delegation (403). No rejected call returns VM data.
 
 ### FR-4: Keep identity and audit
 
@@ -383,8 +386,8 @@ Neither tenant can read the other’s records or recover an identity through fil
 |---|---|---|
 | IC-4 | critical | automated |
 
-**Steps:** Stall the fixture broker and fill the publisher queue. List A’s VMs, revoke the viewer binding and Get vm-a with the same login. Keep grant lookup healthy.
-**Expected:** List succeeds, Get returns PermissionDenied and the drop counter increases. Neither request is replayed.
+**Steps:** Stall the fixture broker and fill the publisher queue. List A’s VMs, revoke the viewer binding and Get vm-a with the same login. Keep grant lookup healthy. Count RPC attempts by request ID from receipt through queue drain, including requests denied before the handler.
+**Expected:** List succeeds, Get returns PermissionDenied and the drop counter increases. Each request ID has exactly one attempt.
 
 #### TC-FR4-03: Require audit capture for writes
 
@@ -396,24 +399,6 @@ Neither tenant can read the other’s records or recover an identity through fil
 **Expected:** Without the producer, reads work but writes are unavailable and cannot receive a positive preview. With it, authorized writes succeed.
 
 ### FR-5: Switch correctly
-
-#### TC-FR5-01: Discard an old response on UI switch
-
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-3 | critical | manual |
-
-**Steps:** Leave an unsaved edit in A. Delay A’s List response and switch to B while it is outstanding. Release the A response after B loads.
-**Expected:** The header says B, vm-b is shown and vm-a never appears under B. Pending changes from A are never submitted in B.
-
-#### TC-FR5-02: Refresh tenant-scoped permission previews
-
-| Interface Change | Priority | Automation |
-|---|---|---|
-| IC-3 | high | manual |
-
-**Steps:** Remove SA-B’s viewer binding. Switch from A to B while permission checks are pending. Verify actions stay disabled until they finish.
-**Expected:** The UI does not present A’s Get decision as an allowance in B; B’s access review reports false for Get.
 
 #### TC-FR5-03: Use the CLI target for access reviews
 
@@ -428,22 +413,29 @@ Neither tenant can read the other’s records or recover an identity through fil
 
 ### Requirement Coverage Gaps
 
-Review the API/CLI instructions in `fulfillment-service/docs/AUTH.md` against the [design](design.md). No separate documentation task is assigned. UI guidance follows the provider UI.
+Review the API/CLI instructions in `fulfillment-service/docs/AUTH.md` against the [design](design.md). No separate documentation task is assigned. All five in-scope requirements have planned checks.
 
 ### Interface Change Coverage Gaps
 
 The deployed workflow uses the CLI and REST for reads and gRPC for writes. The execution matrix identifies unverified cases. The tests check API results, not the full workload lifecycle.
 
+### Provider UI follow-up (out of scope)
+
+The [PRD](prd.md#out-of-scope) defers IC-3. Reserve TC-FR5-01 (discard stale results and edits)
+and TC-FR5-02 (refresh permissions on switch) for a separate UI plan. Neither is an acceptance
+check here. The future Browser profile is deployed E2E owned by [QE]. [OSAC-7130] covers
+UI design only; no implementation or QE task is assigned.
+
 ## Summary
 
 | Metric | Count |
 |---|---|
-| Total test cases | 31 |
+| Total test cases | 30 |
 | Critical | 26 |
-| High | 5 |
+| High | 4 |
 | Medium | 0 |
 | Low | 0 |
-| Automated (planned) | 29 |
-| Manual | 2 |
+| Automated (planned) | 30 |
+| Manual | 0 |
 | Behavioral requirements | 5 / 5 |
-| Interface changes | 5 / 5 |
+| Interface changes | 4 / 5 |
