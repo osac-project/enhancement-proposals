@@ -14,8 +14,8 @@ prd:
 
 ## Summary
 
-An activated WorkloadCluster is the VM execution target for fresh OSAC
-installations. The elected Hub operator rotates credentials in place.
+An activated WorkloadCluster is the VM execution target.
+The elected Hub operator rotates credentials in place.
 Fulfillment resolves the VM target by tenant. The operator,
 AAP and console proxy use the selected Hub's approved connection to reach the
 registered cluster. See the [PRD](prd.md).
