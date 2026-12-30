@@ -94,8 +94,9 @@ deployments is a design decision.
   as an explicit error state on the attachment, with the volume's current
   attachments still visible, so that I can tell whether the disk is attached
   anywhere, whether the operation worked, and retry the operation — and I
-  want the failure reported to the VM workflow so the VM's storage status
-  shows it, not only the attachment record.
+  want the failure reported to the requesting caller and onward to the VM
+  workflow, so the VM's storage status shows it, not only the attachment
+  record.
 - As a Cloud Infrastructure Admin, I want the same attach/detach behavior
   whether the CSI driver runs on the hub or on a remote workload cluster, so
   that deployment topology does not change storage behavior.
@@ -156,4 +157,4 @@ Final: respond @ prd 0.13.1 - 65f7773, workspace feat/OSAC-9178-design @ e78461f
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":77,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":77,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
