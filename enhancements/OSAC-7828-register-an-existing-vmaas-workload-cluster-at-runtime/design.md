@@ -16,9 +16,9 @@ prd:
 
 An activated WorkloadCluster is the VM execution target.
 The elected Hub operator rotates credentials in place.
-Fulfillment resolves the VM target by tenant. The operator,
-AAP and console proxy use the selected Hub's approved connection to reach the
-registered cluster. See the [PRD](prd.md).
+Fulfillment resolves the VM target by tenant. The operator, AAP jobs and
+console proxy use the kubeconfig stored in the registered Fulfillment Secret.
+See the [PRD](prd.md).
 
 ## Motivation
 
@@ -51,13 +51,15 @@ OSAC-7305 owns provider networking for registered VM clusters.
    CLI or private API. Registration submits a capability, source Hub and
    Secret reference.
 2. Fulfillment projects the registration to that Hub's configured namespace.
-   The Hub operator verifies and activates it, then reports readiness.
+   The Hub operator connects using the referenced Secret and reports readiness
+   or the failure it encounters.
 3. A Tenant User creates and operates a VM through existing interfaces.
    Fulfillment resolves the tenant's VM target and projects the ComputeInstance
    to the registration's source Hub. The VM controller, its jobs and console
    requests use the recorded registration ID.
-4. The provider rotates the source Secret in place. New work uses the
-   replacement after the running operator activates it in the runtime Secret.
+4. The provider rotates the source Secret in place. The Hub operator switches
+   to the current revision. A broken connection stays unavailable until the
+   provider restores access.
 
 ### API Extensions
 
@@ -70,19 +72,18 @@ collection at `/api/private/v1/workload_clusters`.
 
 | Interface | Change |
 |---|---|
-| IC-1 · WorkloadClusters Create, Get, List and projection | Accept the existing `CLUSTER_TYPE_VMAAS` value alone or with one MaaS role. Use the required `spec.source_hub` and extend Secret validation in the API and CRD to require `spec.secret` for VMaaS or MaaS Hub registrations. Project the registration ID and resolved OSAC Secret ID. Add VMaaS conditions to validation and report them with the pinned identity and active revision in private status. |
-| IC-2 · Update, Delete and Hub feedback | Permit pre-activation cancellation and versioned in-place Secret rotation. A private Hub approval write checks the current source revision and records the approved staged credential. First approval also pins the UID. Reject stale writes with `Aborted`. Updates to protected fields return `InvalidArgument`. Delete outside the VMaaS-only pending case returns `PermissionDenied` for VMaaS records. |
+| IC-1 · WorkloadClusters Create, Get, List and projection | Accept `CLUSTER_TYPE_VMAAS` alone or with one MaaS role. Require `spec.source_hub` and a `spec.secret` reference for VMaaS and MaaS Hubs. Project the registration ID and resolved Secret ID. Report `VMaaSAvailable`, the observed source revision and the pinned target UID in private status. |
+| IC-2 · Update, Delete and Hub feedback | Permit pre-activation cancellation and in-place updates of the source Secret. The Hub reports the current connection through versioned status feedback. Reject stale status writes with `Aborted`. Edits to protected fields return `InvalidArgument`. Delete outside the VMaaS-only pending case returns `PermissionDenied`. |
 | IC-3 · Admin CLI and UI | Support create, describe/readiness, cancellation and rotation through the private service and Secret API. Extend the existing `--secret` flag to accept a provider kubeconfig Secret with `--types vmaas`. |
-| IC-4 · VM runtime | Project the resolved target as `osac.openshift.io/vm-cluster` on the Hub Tenant CR for VM-side onboarding. Record the same ID as an immutable annotation on ComputeInstance CRs. Target-side AAP jobs receive the recorded ID as `osac_job_vars.cluster.id`. Tenant VM and console APIs keep their existing request shape. |
+| IC-4 · VM runtime | Project the resolved target as `osac.openshift.io/vm-cluster` on the Hub Tenant CR for VM-side onboarding. Record the same ID as an immutable annotation on ComputeInstance CRs. AAP receives it as `osac_job_vars.cluster.id`. Grant the VM and cluster-storage jobs and Hub console proxy scoped private `Secrets.Get` access to the registered kubeconfig. Tenant VM and console APIs keep their existing request shape. |
 | IC-5 · Install | Replace legacy target configuration with runtime registration for fresh installs. Require provider networking disabled when VMaaS is enabled. Use the existing operator leader election and replica configuration. |
 
 ## UX Alignment
 
-The provider Workload Clusters view shows the registration, source Hub,
-target readiness and credential readiness. A failed check identifies the
-action the admin can take. The registration form submits a reference to an
-existing Secret. Tenant VM screens use existing VM conditions for target
-unavailability.
+The provider Workload Clusters view shows the registration, source Hub and
+target readiness with an actionable error on failure. The registration form
+submits a reference to an existing Secret. Tenant VM screens use existing VM
+conditions for target unavailability.
 
 ### Implementation Details/Notes/Constraints
 
@@ -100,81 +101,52 @@ typed provider kubeconfig Secret in `system`.
 - **MaaS.** A spoke binds to a MaaS Hub on the same OSAC Hub and observes ACM
   through that MaaS Hub's credential. A self-managed `local-cluster` uses a
   separate spoke record.
-- **First approval.** For a combined MaaS spoke and VMaaS registration, the
-  OSAC Hub reads the accepted spoke's `id.openshift.io` claim from its
-  configured MaaS Hub. It compares the claim with
-  `ClusterVersion/version.spec.clusterID` read through the candidate
-  kubeconfig. That credential needs `get` on `config.openshift.io` resource
-  `clusterversions` named `version`. A missing ID reports
-  `PrerequisitesMissing`. A mismatch reports `ClusterIdentityMismatch`.
-  Both leave the slot cancellable.
+- **Target identity.** On the first connection of a combined MaaS spoke and
+  VMaaS registration, compare the accepted spoke's ACM `id.openshift.io`
+  claim with `ClusterVersion/version.spec.clusterID` read through the
+  current kubeconfig. That credential needs `get` on the
+  `config.openshift.io` resource `clusterversions/version`.
+  Missing an OpenShift cluster ID reports `PrerequisitesMissing`. A mismatch
+  in the ACM identity or the pinned UID reports `ClusterIdentityMismatch`.
   [ACM claim generation](https://github.com/stolostron/multicloud-operators-foundation/blob/77302e5aad1dcce59d995b640b4ad389aaa8da35/pkg/klusterlet/clusterclaim/clusterclaimer.go#L187-L199)
 
-  Fulfillment pins the target UID after verification and locks the ready
-  canonical NetworkClass assignment through commit. A pending or incompatible
-  assignment leaves the slot cancellable. Each later approval requires the
-  same UID.
-- **Cancellation.** Before first approval, Delete a VMaaS-only record or remove
-  VMaaS from a combined record. Cancellation and first approval compete on the
-  same Fulfillment record version. Pin the UID only if approval wins.
-  Cancellation releases the slot and discards
-  staged VMaaS credentials. A surviving MaaS Hub keeps its last approved
-  credential. A surviving spoke keeps its binding and clears the VMaaS Secret
-  reference. After the pin commits, the registration, Secret reference and UID
-  are immutable, even with zero VMs.
+  First-ready feedback pins the target's `kube-system` UID and locks the ready
+  canonical NetworkClass assignment in Fulfillment. A pending or incompatible
+  assignment leaves the registration cancellable. Later connections to a
+  VMaaS registration require the pinned UID before opening watches or admitting
+  target work.
+- **Cancellation.** Before first readiness, delete a VMaaS-only registration
+  or remove VMaaS from a combined record. Cancellation and the first-ready
+  status write compete on the same Fulfillment record version. Cancellation
+  releases the slot. A surviving MaaS Hub keeps its Secret reference. A
+  surviving spoke keeps its Hub binding and clears the VMaaS Secret reference.
+  After first readiness, the registration and Secret reference stay fixed
+  even during an outage or with zero VMs.
 
-#### How do credentials change safely?
+#### How do credentials change?
 
-The elected operator runs one worker per registration. It records the source
-revision and queues newer ones until the attempt resolves. The runtime Secret
-stores the writer token and sanitized candidate results, even before activation.
+The elected operator calls private `Secrets.Get` at first reconcile and on
+each five-minute refresh. On a new revision or a source read failure, mark
+the connection unavailable and retire the previous client and watches.
+Connect with the current kubeconfig and start the watches needed by each
+enabled capability. Publish the current revision and mark a capability
+available when its connection and watches are ready. A kubeconfig, identity,
+connection or watch failure leaves that capability unavailable with its
+failure reason. Retry with the current Secret on refresh.
+Report operation-specific API failures through the affected workload's status.
 
-1. **Verify.** Read private `Secrets.Get` at first reconcile and every five
-   minutes. For any VMaaS record, verify TLS and check the `kube-system` UID
-   against any existing pin before opening watches. Report
-   `ClusterIdentityMismatch` on mismatch. For enabled VMaaS, check KubeVirt/CDI
-   discovery and target RBAC, including StorageClass read/watch and storage-job
-   permissions. Sync VM/VMI and StorageClass watches. For enabled MaaS Hubs, check ACM
-   get/list/watch and required label-patch access, sync ACM and refresh spokes.
-   Verification checks access without provisioning storage.
-2. **Approve.** Stage the kubeconfig in an immutable, registration-owned Secret
-   readable by the verifier. Send a versioned approval with the source version,
-   internal kubeconfig digest, target UID and stage identity. Fulfillment holds
-   the source Secret row lock shared with `Secrets.Update` through commit.
-   Check attempt eligibility and compare the submitted version and digest with
-   the live source version and Vault payload digest. Return `Aborted` on mismatch.
-   Committed approvals stand until superseded.
-3. **Activate.** Keep candidate watches passive while healthy access continues.
-   In one versioned write, publish the newer approval generation, source
-   revision, staged credential, UID, and per-capability availability and
-   verification time. Use the published generation's client and events.
-   Retire old watches and events and requeue affected work. Admitted jobs and
-   sessions keep their credential. The provider revokes the old credential
-   after the new generation reports ready.
+The referenced Fulfillment Secret is the only durable copy of the target
+kubeconfig. The operator keeps its client in memory and publishes connection
+status, including the observed revision, on the Hub CR.
 
-**Interrupted rotation.** On conflict or an ambiguous response, reread the
-committed approval and runtime Secret before proceeding. Cancel failed
-candidate watches and preserve healthy access. Keep committed stages until
-activation or supersession. Clean up applied, superseded and cancelled stages.
-
-**Leader handoff.** Run the worker and watches under manager leader election.
-Stop admitting work and cancel watches on loss of leadership. On graceful exit,
-try to mark the connection unavailable with the current token before stopping
-watches. On election, read the Secret, then verify live Lease ownership.
-In one `resourceVersion`-guarded write, claim it with a fresh token and mark it
-unavailable. Create it without credentials if absent. Repeat both reads on
-conflict. Later writes require a matching live token and observed `resourceVersion`.
-
-Recheck the saved UID and sync watches before restoring availability, even if
-the source is unreadable. After that attempt, resume any newer approval from
-its exact stage. If that stage is missing, reverify the current candidate
-against the pin and approve it again. After an unexpected stop, AAP and console
-can use a fresh, available snapshot until the leader claims it.
+On leadership loss, cancel the operator's watches and new work. The new
+leader marks the connection unavailable and rebuilds it from Fulfillment.
+Discard observations from previous leaders and replaced connections.
 
 #### How does VM work reach the cluster?
 
-After first approval, Fulfillment resolves the pinned registration and source
-Hub by tenant for onboarding and ComputeInstance projection. It updates existing
+After first readiness, Fulfillment resolves the registration and source Hub by
+tenant for onboarding and ComputeInstance projection. It updates existing
 Tenant CRs. VM namespace and cluster-storage work wait for placement. Jobs and
 console use the IC-4 bindings. Updates and deletion use the recorded Hub and
 target. The VM provisioning condition reports unavailability. OSAC-977 owns
@@ -186,9 +158,8 @@ works the same way with one or multiple registrations, including when the
 registered endpoint is the Hub.
 
 The operator engages VM/VMI and storage watches per registration through
-multicluster-runtime. Events carry the registration ID, writer token and
-generation. Before processing an event or admitting VM work, match all three
-to the available live snapshot.
+multicluster-runtime. Process events only from the current registration
+connection and leader. The operator dispatches work once its watches are ready.
 
 | Consumer | Hub and target responsibilities |
 |---|---|
@@ -203,12 +174,15 @@ CaaS ClusterOrder storage uses the guest `admin_kubeconfig`.
 
 **Jobs and console.** Before lookup, AAP validates `cluster.id` against the
 ComputeInstance or Tenant storage binding. The console uses the authorized
-ComputeInstance. Both use Hub identities to read the runtime Secret and verify
-its registration CR owner. Read the credential and verification time from the
-same live snapshot. Require availability, verification within 15 minutes and a
-target UID matching the pin. Return a retryable error for missing, unavailable
-or stale snapshots. Resolve one revision at startup for each job or session,
-including queued jobs and retries.
+ComputeInstance. Both resolve the bound WorkloadCluster on the selected Hub and
+fetch its referenced kubeconfig from private `Secrets.Get` at startup.
+Check the pinned target UID before target work. Return a retryable error if
+credential lookup, connection or the identity check fails.
+
+Queued jobs, retries and new sessions fetch the current credential. Running
+jobs and sessions retain the credential they opened with. The Hub CR's
+availability describes the operator's last observation. A job or session
+determines access from its own connection.
 
 **Job failures.** For target API `401` or `403` on a required operation, including
 revocation after startup, return sanitized `osac_error` with `retryable: true`.
@@ -226,55 +200,49 @@ Keep cleanup finalizers until target deletion is confirmed.
 - **Remove legacy settings.** Remove `operator.remoteClusterKubeconfig*`,
   `aap.configAsCode.remoteClusterKubeconfigSecret*`, operator and console target
   flags, static AAP mounts and `OSAC_REMOTE_CLUSTER_KUBECONFIG` target wiring.
-  Move target preflight to registration.
+  Report target access failures through workload cluster status.
 - **Mixed services and documentation.** Audit startup so CaaS and BMaaS
   controllers use their Hub paths alongside dynamic VM watches. Scope Hub
   credentials to Hub operations. Document the runtime workflow and supported
   topology.
+- **Credential access.** Configure the trusted AAP templates and Hub console
+  proxy with private Fulfillment API connectivity and scoped reader identities.
 
 ### Security Considerations
 
 Require embedded credentials and trust data. Reject kubeconfig exec and
 auth-provider plugins, file references and insecure TLS. Keep credentials
-out of job vars, API reads and logs. AAP uses `no_log` and keeps credential
-material inside the execution environment for the job's lifetime.
+out of job vars, WorkloadCluster responses and logs. AAP uses `no_log` and keeps
+credential material inside the execution environment for the job's lifetime.
 AAP puts any temporary kubeconfig files in job-private ephemeral storage and
 removes them on success or failure. Execution environment teardown discards
-that storage after an abrupt stop. Cleanup preserves the approved Hub runtime
-Secret for recovery.
+that storage after an abrupt stop.
 
 ### Failure Handling and Recovery
 
 | Failure | Behavior and recovery |
 |---|---|
-| Missing registration or first check fails | New ComputeInstances report target unavailable and wait. No VM jobs launch. Correct the prerequisite, rotate the source credential or cancel before activation. |
-| Candidate rejected or watch sync times out | Keep the approved client and credential if healthy. Report the failed check in `VMaaSCredentialsReady`. Retry on the same pinned target. |
+| Missing registration or initial connection fails | New ComputeInstances report target unavailable and wait. Correct the prerequisite, update the Secret or cancel before first readiness. |
+| Updated credential fails or points to a different cluster | The operator sets `VMaaSAvailable=False` with the reason. New jobs and sessions fail when using that revision. The admin restores access to the registered cluster. |
 | Target rejects a running job's credential | Job status shows the sanitized target authentication or authorization failure and the next retry time. |
-| The operator leader changes | The new leader restores the saved runtime credential. New target reconciles wait for watch recovery. |
+| The operator leader changes | The new leader reconnects with the current source credential. New target reconciles wait for watch recovery. |
 | Target becomes unavailable | Set `VMaaSAvailable=False`. Retain last observed VM state, job identity and cleanup finalizers. Retry and requeue after recovery. No management-cluster fallback. |
-| Feedback or approval interrupted | Status delivery failures delay displayed observations. The operator continues to admit work from a healthy runtime snapshot and repairs the mirrors after recovery. Approval failures hold the candidate. |
+| Status feedback interrupted | The operator continues to use the runtime connection and repairs the status mirrors after recovery. |
 
 ### RBAC / Tenancy
 
 Fulfillment writes the VM target annotations from the authorized tenant ID
 and preserves OSAC tenant and owner metadata on CRs and derived resources.
-Only the Hub credential controller writes runtime Secrets. The console proxy
-and trusted AAP VM and cluster-storage workers get read-only access to the
-named runtime Secret and its owning CR.
+Use dedicated read-only identities for the Hub console proxy and trusted AAP
+VM and cluster-storage jobs. Fulfillment authorizes `Secrets.Get` only for
+the kubeconfig referenced by a VMaaS registration on the caller's assigned
+Hub. Reuse AAP's private Secret lookup with this scoped grant.
 
 ### Observability and Monitoring
 
-Probe the active credential every five minutes, separately from candidate
-verification. Check identity, access and watch health. Apply the same watch
-sync rule when restoring or re-enabling a capability. A failed probe clears
-that capability's availability and retains its last successful verification time.
-Publish both fields together using the [runtime Secret write
-guard](#how-do-credentials-change-safely). Discard results superseded by a
-leader change, credential switch or newer observation.
-
-`VMaaSAvailable` reflects active availability and freshness.
-`VMaaSCredentialsReady` reflects the latest candidate check. Report availability
-per capability on combined records.
+`VMaaSAvailable` reports the current connection's observed availability.
+Report each capability independently on combined records. A failure in one
+capability can leave the other usable with the current credential.
 
 The elected operator's `WorkloadClusterReconciler` owns all `.status` writes
 to the Hub WorkloadCluster CR. MaaS and VMaaS submit observations independently
@@ -282,10 +250,11 @@ through its shared writer, including MaaS watch and outage updates. The writer
 reads the live CR, updates only the reporting capability's fields, merges
 conditions by type, and patches using the CR's `resourceVersion`.
 
-For VMaaS, the writer reads the live runtime Secret after reading the CR.
-Feedback reads Fulfillment's `metadata.version` before reading the live Hub CR
-and saves with that version. On conflict, repeat both reads. Resync on Secret
-changes and periodically.
+For VMaaS, read the current connection observation after reading the CR.
+Before writing, check live Lease ownership and discard observations of retired
+connections. Feedback reads Fulfillment's `metadata.version` before reading
+the live Hub CR and saves with that version. On conflict, repeat both reads.
+Retry failed status writes during reconciliation.
 
 Include the observation time and a corrective message in status. Use
 `InvalidKubeconfig`, `ClusterUnreachable`, `InsufficientAccess`,
@@ -294,16 +263,15 @@ or `TargetConnectionUnavailable`. Log the registration ID and failed check.
 
 ### Risks and Mitigations
 
-Test interrupted publication and leader handoff with real Fulfillment and
-Kubernetes writes. Validate target watch cutover and job credential use
-with distinct credential identities before allowing the old access to be
-revoked. Operator, AAP and Fulfillment owners review the credential boundary.
+Test status delivery, leader handoff and credential replacement with real
+Fulfillment and Kubernetes writes. Confirm recovery after the admin fixes a
+broken Secret and exercise an in-flight job whose old credential is revoked.
 
 ### Drawbacks
 
-VM provisioning waits for provider registration. VM operation admission
-requires a live Hub Secret read. Leader handoff pauses workload reconciliation
-while the new leader restores watches.
+VM provisioning waits for provider registration. Each new AAP job and console
+session needs access to Fulfillment. Leader handoff pauses operator
+reconciliation while the new leader restores watches.
 
 ## Alternatives (Not Implemented)
 
@@ -316,7 +284,7 @@ See the [test plan](testplan.md) for scenarios, suites and prerequisites.
 
 ### Unit Tests
 
-Check registration projection, dispatch identity and credential rejection.
+Check registration projection, dispatch identity and unsafe kubeconfig rejection.
 
 ### Integration Tests
 
@@ -349,10 +317,9 @@ The VM job dispatcher requires the target-aware templates at startup.
 
 ## Support Procedures
 
-Inspect the registration's target and credential conditions and the VM's
-provisioning condition. Correct the reported prerequisite or restore access
-to the pinned cluster. Re-enable VMaaS using the existing registration and
-wait for verification and watch synchronization before retrying work.
+Inspect the registration's availability and the VM's provisioning condition.
+Correct the reported issue or replace the broken kubeconfig in the existing
+Secret. Wait for the connection and watches to recover before retrying work.
 
 ---
 
