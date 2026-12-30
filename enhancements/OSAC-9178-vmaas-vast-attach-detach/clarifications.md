@@ -538,3 +538,24 @@ storage components.
 
 Attachment reads inherit volume reads now. Mutations are CSI-driver-only
 this increment and widen to volume-create permissions with OSAC-5888.
+
+### R3.3: The hub holds wide backend credentials; the driver holds tenant credentials
+
+#### Answer
+
+The hub is part of OSAC and authenticates to storage backends with one wide
+credential set per backend, serving all tenants. The CSI driver runs on the
+tenant's target cluster and authenticates to Fulfillment with tenant-scoped
+credentials (D20). Tenant separation is enforced at the OSAC layer.
+
+#### Impact
+
+The design's flow, diagrams and Security section say the operator reads
+backend credentials from the hub Secret. This supersedes the storage
+control plane design's per-tenant vendor-secret wording
+(`vast-tenant-config-{tenant}`).
+
+#### Decision (D21)
+
+Hub-side vendor interaction uses wide backend credentials for all tenants.
+The driver never holds storage credentials.
