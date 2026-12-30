@@ -79,6 +79,7 @@ flowchart LR
     ACMDSH -.queries.-> STORE
     OSGRP -.queries.-> GATE
     DSH -.queries.-> GATE
+    GATE -.proxied queries.-> STORE
     KCM["Keycloak"] --> GATE
     ACMC --> OSGRP
 
