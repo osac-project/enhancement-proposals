@@ -329,19 +329,20 @@ Each rejected request returns `InvalidArgument`. Its message identifies the cata
 
 ##### Preconditions
 
-- Use the private server's test PostgreSQL database and transaction fixtures. Seed a stored catalog candidate for each row with both policies configured and a resolvable 30 GiB minimum image. Seed the 20 GiB candidate directly to represent already-stored incompatible data. For the 30 GiB candidate, use an obsolete image that the owner can still resolve.
+- Use the private server's test PostgreSQL database and transaction fixtures. Seed each catalog item with `published: true`, both policies configured, and a resolvable image with a 30 GiB minimum. Seed the 20 GiB item directly to represent already-stored incompatible data. For the 30 GiB item, use an obsolete image that the owner can still resolve.
 
 ##### Steps
 
-1. Send a title-only Update, then a separate Update that unpublishes the item.
-2. Get the item after each Update in a readable transaction.
+1. Get each item and confirm it is published.
+2. Send a title-only Update and Get the item in a readable transaction. Confirm it is still published.
+3. Send a separate Update with `published: false` and Get the item again in a readable transaction.
 
 ##### Expected Results
 
 | Stored pair | Expected result |
 |---|---|
-| 20 GiB with available image | Both updates return `InvalidArgument` with 20 GiB actual, 30 GiB required and the catalog correction. The item retains its title, policies and published state. |
-| 30 GiB with obsolete image | Both updates succeed. The item has the updated title and is unpublished with its image and size policies intact. |
+| 20 GiB with available image | Both updates return `InvalidArgument` with 20 GiB actual, 30 GiB required and the catalog correction. Get confirms the item remains published and retains its original title and policies. |
+| 30 GiB with obsolete image | Both updates succeed. The title changes while the item is still published. After the unpublish Update, Get confirms publication changed from true to false and the image and size policies are intact. |
 
 ### FR-6: Show the VM boot-volume mismatch
 
