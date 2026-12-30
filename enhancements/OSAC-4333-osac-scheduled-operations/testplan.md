@@ -14,7 +14,7 @@ All locations below are proposed. No cases have been executed. DEV and QE identi
 | A | Contract [DEV], public Fulfillment API and CLI | `fulfillment-service/it/scheduled_operations_test.go`. From `fulfillment-service/`, run `go test ./it -ginkgo.focus=ScheduledOperations`. | Real deployed Fulfillment API, CLI, PostgreSQL and Events. Provision two test tenants, role fixtures and VM references. |
 | V | Deployed E2E [QE], VMaaS lifecycle | `tests/e2e/vmaas/sanity/test_scheduled_operations.py`. From the monorepo root, run `uv run pytest tests/e2e/vmaas/sanity/test_scheduled_operations.py`. | Fully deployed VMaaS, UI, CLI, Kafka and Events, with real VM reconciliation and feedback. VM UI steps are manual until a browser harness is assigned. |
 
-Scheduler component integration uses real scheduler persistence, an injected clock and a simulated Fulfillment API. Proposed command from the scheduler subproject is `go test ./internal/scheduler`. The new subproject path, storage engine and owning Jira ticket remain open. Suite C verifies the actual Fulfillment behavior supporting those tests.
+Scheduler component integration uses real scheduler tables in PostgreSQL, an injected clock and a simulated Fulfillment API. Proposed command from the scheduler subproject is `go test ./internal/scheduler`. The new subproject path and owning Jira ticket remain open. Suite C verifies the actual Fulfillment behavior supporting those tests.
 
 ### Shared fixtures
 

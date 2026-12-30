@@ -19,8 +19,12 @@ Fulfillment stores schedules and their reported results. A separate scheduler de
 flowchart LR
   Clients --> API["Fulfillment gRPC"]
   Worker["Scheduler pod"] <--> API
-  Worker <--> State[("Scheduler recovery state")]
-  API <--> DB[("Fulfillment PostgreSQL")]
+  Worker <--> State["Scheduler tables"]
+  API <--> DB["Fulfillment tables"]
+  subgraph Storage["Shared PostgreSQL instance"]
+    State
+    DB
+  end
   API --> VM["VM reconciliation"]
   VM --> API
   API --> Events["OSAC Events"]
@@ -36,7 +40,7 @@ flowchart LR
 2. Each schedule uses a five-field cron expression and an IANA time zone. If clocks skip a scheduled time, such as 02:30 on a spring-forward day, mark that run MISSED. It cannot block another action. If clocks repeat a scheduled time, run at its first occurrence. [Locked: D3]
 3. Use the schedule settings that were in effect when the run was due. If two edits take effect in the same minute, use the higher version. Keep old settings and grant references while a run can still use them.
 4. Group runs due for the same VM and tenant in the same UTC minute.
-5. The scheduler asks Fulfillment to check each service account through standard OSAC authorization. Only authorized runs count toward a conflict. A Stop without permission fails and leaves an authorized Start eligible. If authorized Starts and Stops are due together, mark them MISSED.
+5. Before deciding whether runs conflict, the scheduler asks Fulfillment whether each schedule’s service account may perform its action on the VM. Suppose a Start and a Stop are due at 10:00. If the Stop account lost permission, report FAILED for Stop and let Start proceed. If both are authorized, mark both MISSED.
 6. Save the group’s members and decisions before advancing schedule progress.
 7. Request VM power changes through ComputeInstances.Update. Fulfillment checks permission again when writing, in case it changed after the conflict check. Record the outcome from VM feedback. Fulfillment publishes the status update as an event.
 
@@ -97,7 +101,7 @@ Apply additive schedule migrations first. Enable dispatch after settling VM upda
 
 ## Deployment
 
-Deploy the scheduler alongside Fulfillment. It reads schedules over gRPC and watches for changes. A separate scheduler-owned database holds revisions, run decisions, progress, and recovery records. Agree on backup and restore before deployment. Restoring an older backup must not repeat a power action.
+Deploy the scheduler alongside Fulfillment. It reads schedules over gRPC and watches for changes. The scheduler stores revisions, run decisions, progress and recovery records in its own tables on the Fulfillment PostgreSQL instance. Its database role can access only those tables. It uses gRPC for Fulfillment records. Agree on backup and restore before deployment. Restoring an older backup must not repeat a power action.
 
 ## Implementation
 
@@ -222,8 +226,8 @@ AuditRecord captures API outcomes and omits payloads and error details. A succes
 ## Provenance
 
 Authored: draft @ design 0.17.0 - 3bf4464, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
-Final: respond @ design 0.19.0 - c7d2362, workspace OSAC-8171 @ 774d329a5 (102 behind origin/main)
+Final: respond @ design 0.19.0 - 65f7773, workspace main @ e0054bcab (2 behind origin/main)
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"c7d2362","source_repo":"774d329a5","source_repo_branch":"OSAC-8171","commits_behind_main":102,"commits_ahead_main":1,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond","respond","respond","respond","revise","revise","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"e0054bcab","source_repo_branch":"main","commits_behind_main":2,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond","revise","respond","respond","respond","respond","respond","revise","revise","respond","respond"],"authoring_modes":["manual","skill"],"context_changed":true,"origin_untracked":false} -->
