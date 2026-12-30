@@ -126,7 +126,7 @@ Live grant checks add read cost: look up bindings by tenant, issuer and subject,
 
 ## Upgrade and Compatibility
 
-Ordinary clients keep their routes. Deploy matching gateway, server and CLI versions. In-place upgrades are not supported. For earlier development builds, check role bindings and tenant default roles for `vm-lister` by name or ID. Migration stops on any reference. Remove those references and retry. Grant `compute-instance-viewer` only if Get is also intended; otherwise leave access revoked.
+Ordinary clients keep their routes. Deploy matching gateway, server and CLI versions. In-place upgrades are not supported.
 
 ## Deployment
 
@@ -134,7 +134,7 @@ Set `service.delegation.providerGroup` to the provider-only group from the trust
 
 Writes require the audit producer. Without it, only reads and their permission checks are available. Audit queries also need the consumer. Verify delivery, both audit views, isolation and revocation before production rollout.
 
-**Documentation:** The API/CLI delivery covers setup, use and revocation in [Fulfillment’s authorization guide](https://github.com/osac-project/osac/blob/5ccf2e4e6eecbe33bc2ef978de6fc8349ec4df82/fulfillment-service/docs/AUTH.md#delegated-tenant-access).
+**Documentation:** The API/CLI delivery covers setup, use and revocation in [Fulfillment’s authorization guide](https://github.com/osac-project/osac/blob/85a58aee8e5720b371ea40e6852268b633a2babd/fulfillment-service/docs/AUTH.md#delegated-tenant-access).
 
 ## Implementation
 
@@ -188,8 +188,8 @@ PostgreSQL-backed tests exercise all four workload types and cross-tenant refere
 ## Provenance
 
 Authored: draft @ design 0.15.0 - 760cf64, workspace codex/OSAC-7125-design @ 46531b8c4
-Final: revise @ design 0.19.0 - 65f7773, workspace codex/osac-9658-delegated-integration-tests @ 5ccf2e4e6
+Final: revise @ design 0.19.0 - 65f7773, workspace codex/osac-9658-delegated-integration-tests @ 85a58aee8
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"5ccf2e4e6","source_repo_branch":"codex/osac-9658-delegated-integration-tests","commits_behind_main":0,"commits_ahead_main":944,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"85a58aee8","source_repo_branch":"codex/osac-9658-delegated-integration-tests","commits_behind_main":0,"commits_ahead_main":944,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
