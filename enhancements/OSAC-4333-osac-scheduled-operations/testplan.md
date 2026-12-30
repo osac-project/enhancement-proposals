@@ -215,9 +215,9 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 
 **Expected results** A prevented occurrence is MISSED. An already accepted run with no qualifying evidence becomes FAILED according to the selected supersession policy. The newer intent remains authoritative and events explain supersession.
 
-#### TC-R6-02. Arbitrate only authorized opposite actions (IC-1, IC-4)
+#### TC-R6-02. Resolve conflicts before checking permissions (IC-1, IC-4)
 
-**Story/AC** R6 · Count only authorized same-minute conflicts. **Priority** High. **Automation** Automated. **Suite** C.
+**Story/AC** R6 · Mark conflicting same-minute runs as missed. **Priority** High. **Automation** Automated. **Suite** C.
 
 **Preconditions** Two Starts and one Stop are due for A1 at 10:00 with two worker replicas.
 
@@ -227,7 +227,7 @@ Use isolated tenants A and B, tenant A VMs A1 and A2, and tenant B VM B1. Use an
 2. Repeat after revoking the Stop grant. Include an unrelated due action for A2.
 3. With only the two Starts due, pause just before acceptance. In separate variants delete one schedule or revoke only its grant, then resume.
 
-**Expected results** All three authorized opposing occurrences become MISSED without a power-intent write. In the second run Stop is FAILED for authorization, both Starts can share one acceptance, and A2 dispatches independently. In each two-Start variant the remaining eligible Start produces one VM write. The deleted member has no acceptance. The revoked member reports FAILED for authorization.
+**Expected results** All three runs report MISSED in both conflict variants, even when the Stop grant is revoked. No permission check or VM update is requested for the conflicting runs. A2 dispatches independently. In each two-Start variant the remaining eligible Start produces one VM write. The deleted member has no acceptance. The revoked member reports FAILED for authorization.
 
 #### TC-R6-03. Recover across acceptance and deletion races (IC-1, IC-4)
 
