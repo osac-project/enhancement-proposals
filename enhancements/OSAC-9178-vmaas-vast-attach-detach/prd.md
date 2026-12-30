@@ -30,8 +30,11 @@ future consumer. This
 increment validates it
 for VM disks on VMaaS workload clusters: VAST-backed block disks (boot and
 data) attached through the VM lifecycle, whether the workload cluster is the
-hub itself or a separate remote cluster. The transition path for existing
-deployments is a design decision.
+hub itself or a separate remote cluster. This increment also delivers the
+Fulfillment attachment resource itself: a private-API record per
+attachment, with permissions following the volume permission model. Only
+its tenant-facing surface — public API, UI, and CLI — stays out of scope.
+The transition path for existing deployments is a design decision.
 
 ## Out of Scope
 
@@ -158,4 +161,4 @@ Final: respond @ prd 0.13.1 - 65f7773, workspace feat/OSAC-9178-design @ e78461f
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":77,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":77,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
