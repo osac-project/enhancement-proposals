@@ -42,7 +42,7 @@ OSAC-6980 gives the personas a PromQL endpoint but no at-a-glance view. The Prov
 
 ### Non-Goals
 
-- Tenant grouping inside ACM's own dashboards (deferred upstream to ACM). The eight VM dashboards here are OSAC-owned copies, not modifications of ACM's; their tenant attribution serves the Provider Admin's filtered views, not the Infrastructure Admin's console path.
+- Tenant grouping inside ACM's own dashboards (deferred upstream to ACM). The eight VM dashboards here are OSAC-owned copies, not modifications of ACM's; their tenant attribution serves the Provider Admin's filtered views, not the Infrastructure Admin's console path. Organization/project labels in the Infrastructure Admin's view are deferred to [OSAC-9744](https://redhat.atlassian.net/browse/OSAC-9744): the OpenShift gate is platform-only, and an authorized least-privilege attribution contract must be agreed with OSAC-6980 first.
 - Alerting rules, delivery, and channels — the PRD title's "alerting" is legacy naming.
 - Tenant Admin/User dashboards, and the collection, storage, attributed catalog, and gate upstream (OSAC-6980).
 
@@ -107,11 +107,11 @@ No `osac-ux/libs/ui-components/src/api/v1/` file matches: this enhancement adds 
 ## Implementation Details/Notes/Constraints
 
 - **Panel embedding.** The panel embeds Perses `ViewDashboard` from `@perses-dev`, pinned to the 0.56 beta line (first with React 19 peers). The iframe fallback applies only if the beta proves unstable at Dev Preview; it swaps the render layer only — the panel's URL contract stays.
-- **Query path.** The panel path uses `osac-thanos-keycloak` (`client.oauth`): Perses's oauth guard attaches the browser's Keycloak token, and the datasource sends it as the bearer token on every query to `thanos-query-admin`, which requires `cloud-provider-admin` — verified against the live gate, so the audience contract is answered, not open. `osac-thanos-admin` uses `kubernetesAuth` to forward the OpenShift token to `thanos-query-admin-openshift` (the ACM console path for the 8 VM dashboards, validated live); the OSAC UI panel does not use it. The Keycloak datasource ships disabled until its credentials Secret exists; the installer creates that Secret from the Keycloak admin credentials values (owner: OSAC installer, in the Deployment section) and rotates it on every install or upgrade where those values change — the Secret is reconciled on apply, so a changed clientSecret takes effect on the next apply without manual steps. The MCO query endpoint the gates front is OSAC-6980's decision.
+- **Query path.** The panel path uses `osac-thanos-keycloak` (`client.oauth`): Perses's oauth guard attaches the browser's Keycloak token, and the datasource sends it as the bearer token on every query to `thanos-query-admin`, which requires `cloud-provider-admin` — verified against the live gate, so the audience contract is answered, not open. `osac-thanos-admin` uses `kubernetesAuth` to forward the OpenShift token to `thanos-query-admin-openshift` (the ACM console path for the 8 VM dashboards, validated live); the OSAC UI panel does not use it. The Keycloak datasource ships disabled until its credentials Secret exists. The Secret holds the client ID and client secret of a dedicated Keycloak client — `osac-perses-datasource` — created with client-credentials flow and the `cloud-provider-admin` realm role assigned, nothing more: no admin console access, no offline tokens, and no other realm roles, so a leaked client secret cannot administer Keycloak or reach any API beyond the metrics gate. The OSAC installer owns the Secret: it reads the client credentials from the `observability.dashboards.datasource.keycloak` values, creates the Secret in the dashboards namespace, and reconciles it on every apply — a rotated client secret takes effect on the next apply without manual steps. If the values are unset, the datasource stays disabled and the panel shows its error state; nothing else degrades. The MCO query endpoint the gates front is OSAC-6980's decision.
 - **Installer resources (Deployment).** The installer chart (osac monorepo PR #3513) applies the 11 `PersesDashboard` CRs — 3 OSAC-native (platform overview, tenant detail, services health) plus 8 tenant-aware VM dashboards (vm-inventory, vm-utilization, vm-rightsizing, vm-overestimation, vm-underestimation, vm-top-consumers, vm-service-level, vm-time-in-status) — and the two datasources into one namespace (Perses resolves a datasource only within its project). `observability.dashboards.{enabled,namespace}` gate the resources, `acmMimics` additionally enables the 8 VM dashboards, and `observability.dashboards.datasource.{openshift.enabled, keycloak.{enabled,tokenURL,credentialsSecret}}` gate the datasources. Applied on upgrade and re-install (drift reconciles on the next apply); removed on uninstall or `enabled=false`.
 - **acmMimics scope.** The 8 VM dashboards are OSAC-owned copies rendered from ACM's MCOA builders, attributed via the recorded `osac:*` series; they live in the OSAC project as separate CRs beside ACM's, so the PRD's exclusion — "tenant grouping inside the built-in ACM dashboards" — is not violated.
 - **Tenant attribution.** The dashboards group by `osac_tenant` and `osac_project` on the recorded `osac:*` series (OSAC-6980's rules join ownership once at record time, fail-closed); the VM dashboards join resource series to `osac:vm_owner:unique` on `(name, namespace)`. Missing or ambiguous ownership shows no data, never wrong-tenant data.
-- **Stale detection.** The staleness panel computes, per cluster with at least one `up` series, `time() - max by (cluster) (timestamp(up{visibility=~"platform|provider"}))`: one row per cluster, stale when its newest `up` sample across all scrape jobs is older than the threshold chosen by the `stale_seconds` variable (30s default, selectable 30/60/300/900s). PromQL cannot produce a row for a cluster with no `up` series at all, so a never-reporting covered cluster produces no row — neither stale nor healthy here. Known limitation, stated as such: the compensating control is the collection-health panel's `absent()`-based alert, which fires when expected series are missing entirely; an expected-inventory join (`or <expected-clusters info metric>`) to make absent clusters render stale is future work. Services health shows one row per job matched by `up{job=~"fulfillment-.*|osac-metering|echo-adapter"}`: `up == 0` is unhealthy; a job whose series is missing produces no row (never shown healthy). An expected-job inventory is future work in the same pattern.
+- **Stale detection.** The staleness panel computes `time() - max by (cluster) (timestamp(up{visibility=~"platform|provider"}))`: one row per cluster, stale when its newest `up` sample across all scrape jobs is older than the threshold chosen by the `stale_seconds` variable (30s default, selectable 30/60/300/900s). Missing expected series always render a visible state, never silence. A covered cluster with no `up` series at all joins the expected-cluster inventory (`or <expected-clusters info metric>`, e.g. a `kubevirt_hco_system_health_status`-derived fleet list or the fulfillment ClusterOrder inventory once exposed) and shows **unknown**, not absent; a missing OSAC service job renders as `up=unknown` in the services table via the same `or` join over its expected job list. The collection-health panel keeps the `absent()`-based alert as the alerting path. Until the inventory metric lands (OSAC-6980 dependency), the panel renders the no-`up`-series case as **unknown** using the static expected-cluster list from the installer values. Services health shows one row per job matched by `up{job=~"fulfillment-.*|osac-metering|echo-adapter"}`: `up == 0` is unhealthy; a job whose expected series is missing renders `up=unknown` via the same expected-job inventory join, never silent and never shown healthy.
 
 ### Scale
 
@@ -128,7 +128,7 @@ The new installer values and their schema changes flow through the Enclave Wizar
 2. Enclave plugin uptake task (installer team) — depends on (1) landing.
 3. Wizard control + render verification task (installer team) — depends on (1) landing.
 
-The explicit uptake control is deferred to (2)/(3), tracked under the OSAC-6984 implementation task list; the plugin-uptake task will be filed by the installer team (no Jira key exists yet — none is invented here).
+The explicit uptake control is deferred to (2)/(3) and tracked as [OSAC-9746](https://redhat.atlassian.net/browse/OSAC-9746).
 
 ## Security Considerations
 
@@ -140,13 +140,13 @@ The gate authenticates the viewer's own token — a stolen credential is a stole
 |---|---|---|
 | Keycloak unavailable or token expires | Panels show an error | Panel re-authenticates on its next request |
 | Perses, resource fetch, or a gate query fails | Error state, not a blank page | Proxy retries on next panel open; MCOA reconciles Perses; the gate is OSAC-6980's |
-| No/partial series, or a covered cluster stops reporting | Empty panels; stale row after the threshold (never-reported clusters show only in the `absent()` alert) | OSAC-6980 pipeline recovers; the stale mark clears on the next fresh sample |
+| No/partial series, or a covered cluster stops reporting | Empty panels; stale row after the threshold; a covered cluster or expected service with no series shows **unknown**, never silence | OSAC-6980 pipeline recovers; unknown and stale marks clear on the next fresh sample |
 | Keycloak credentials Secret missing | Keycloak datasource stays disabled; panel queries fail | Creating the Secret and re-enabling the value lets the installer apply the datasource |
 | OSAC UI unavailable | Provider Admin has no dashboards surface; no data is lost (definitions are stateless CRs, history is in Thanos). The Infrastructure Admin's ACM console path is unaffected | Automatic on UI return; no re-provisioning. A Provider Admin who also holds an OpenShift identity can use the platform-only VM dashboards in the ACM console meanwhile |
 
 ## RBAC / Tenancy
 
-No new OSAC resource, tenant annotation, or OPA policy. The panel is visible only to the OSAC UI `admin` role; the proxy rejects unscoped resource requests and the gates reject unscoped queries. No Tenant Admin or User can open the panel or query the gates. The ACM dashboards use the console's RBAC; the Infrastructure Admin sees only platform series.
+No new OSAC resource, tenant annotation, or OPA policy. One role contract end to end: the Keycloak realm role `cloud-provider-admin`, which the OSAC UI maps to its internal `admin` role (the panel-visibility check) and the gate requires in `realm_access.roles` (the query check); both names refer to the same Keycloak role. The panel is visible only to sessions with that role; the proxy rejects unscoped resource requests and the gates reject unscoped queries. No Tenant Admin or User can open the panel or query the gates. The ACM dashboards use the console's RBAC; the Infrastructure Admin sees only platform series.
 
 ## Observability and Monitoring
 
@@ -163,7 +163,7 @@ No new observability changes. Existing monitoring applies: the proxy and gates a
 
 - Embedding a beta Perses line couples the OSAC UI release to the `@perses-dev` pin until 0.56 reaches stable.
 - Queries bypass the OSAC UI proxy, so the panel depends on gate Route availability and cannot add proxy-side caching.
-- Stale detection cannot render a row for a never-reporting cluster; the collection-health `absent()` alert is the compensating control.
+- Until the expected-inventory metric lands (OSAC-6980), the unknown state for never-reporting clusters and missing services comes from the static expected list in the installer values, so it can lag a newly added or removed cluster until the next apply.
 
 ## Alternatives (Not Implemented)
 
@@ -173,13 +173,13 @@ No new observability changes. Existing monitoring applies: the proxy and gates a
 
 ## Open Questions
 
-1. Tenant attribution for the Infrastructure Admin: the OpenShift gate is platform-only, and tenant-attributed `osac:*` series are provider-scope. A longer-term goal — requires an explicitly authorized least-privilege contract (a dedicated gate scope or a restricted attribution view) agreed with OSAC-6980; not part of this increment.
+None.
 
-## Test Plan
+## Validation Strategy
 
-Required scenarios, with preconditions, expected results, tiers, and owners assigned to the implementation tasks:
+Required scenarios, with preconditions, expected results, tiers, and owners, are elaborated in [testplan.md](testplan.md); the summary:
 
-- **Unit:** proxy rejects sessions without `cloud-provider-admin`; datasource queries go only to their gate Route; stale threshold computation, including the all-series-missing cluster and missing services job producing no row, never healthy.
+- **Unit:** proxy rejects sessions without `cloud-provider-admin`; datasource queries go only to their gate Route; stale threshold computation, and a missing expected cluster or service job renders `unknown`, never healthy and never silent.
 - **Integration:** installer applies/removes resources per values (`acmMimics` gates the 8 VM dashboards); gate token/audience/role acceptance and rejection on both gates and the proxy.
 - **E2E:** Provider Admin sees the tenant table; a tenant row opens filtered views; a stopped-reporting cluster is marked stale; session refresh continues queries; the Infrastructure Admin sees covered clusters in the ACM console.
 
@@ -190,7 +190,7 @@ Required scenarios, with preconditions, expected results, tiers, and owners assi
 
 ## Upgrade / Downgrade Strategy
 
-Upgrade applies the new resources and values; the panel appears for the `admin` role. Downgrade removes only OSAC-owned resources; MCOA's dashboards and the MCO backend are untouched.
+Upgrade applies the new resources and values; the panel appears for the `cloud-provider-admin` role. Downgrade removes only OSAC-owned resources; MCOA's dashboards and the MCO backend are untouched.
 
 ## Version Skew Strategy
 
