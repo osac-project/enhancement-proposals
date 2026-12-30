@@ -3,7 +3,7 @@ title: register-an-existing-vmaas-workload-cluster-at-runtime
 authors:
   - Ygal Blum
 creation-date: 2026-11-30
-last-updated: 2026-12-29
+last-updated: 2026-12-30
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-7828
 prd:
@@ -100,7 +100,17 @@ typed provider kubeconfig Secret in `system`.
 - **MaaS.** A spoke binds to a MaaS Hub on the same OSAC Hub and observes ACM
   through that MaaS Hub's credential. A self-managed `local-cluster` uses a
   separate spoke record.
-- **First approval.** Fulfillment pins the target UID and locks the ready
+- **First approval.** For a combined MaaS spoke and VMaaS registration, the
+  OSAC Hub reads the accepted spoke's `id.openshift.io` claim from its
+  configured MaaS Hub. It compares the claim with
+  `ClusterVersion/version.spec.clusterID` read through the candidate
+  kubeconfig. That credential needs `get` on `config.openshift.io` resource
+  `clusterversions` named `version`. A missing ID reports
+  `PrerequisitesMissing`. A mismatch reports `ClusterIdentityMismatch`.
+  Both leave the slot cancellable.
+  [ACM claim generation](https://github.com/stolostron/multicloud-operators-foundation/blob/77302e5aad1dcce59d995b640b4ad389aaa8da35/pkg/klusterlet/clusterclaim/clusterclaimer.go#L187-L199)
+
+  Fulfillment pins the target UID after verification and locks the ready
   canonical NetworkClass assignment through commit. A pending or incompatible
   assignment leaves the slot cancellable. Each later approval requires the
   same UID.
