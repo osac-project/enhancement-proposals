@@ -70,9 +70,17 @@ source of truth for its lifecycle and status. [User]
   to Kubernetes. The corresponding `VolumeSnapshot` reflects the readiness
   or failure reported by OSAC, including the reason for a failure.
   [Clarify: R2.Q1] [User]
-- **Deletion** — Deleting a `VolumeSnapshot` honors the snapshot class
-  policy. `Delete` removes the backend snapshot and its `VolumeSnapshotContent`.
-  `Retain` preserves both. [Clarify: R2.Q1]
+- **Deletion** — For each policy, verify through Fulfillment’s private API
+  that the OSAC snapshot is ready and record its ID. Delete the corresponding
+  Kubernetes `VolumeSnapshot`. Once deletion completes, query the same ID
+  again and independently check Kubernetes and the storage backend.
+  [Clarify: R2.Q1] [User]
+  - **`Delete`** — The API reports the OSAC snapshot as deleted or returns
+    “not found” for that ID. The `VolumeSnapshotContent` and backend snapshot
+    are gone.
+  - **`Retain`** — The API returns the same OSAC snapshot, still ready for
+    recovery. The `VolumeSnapshotContent` and the backend snapshot it
+    references both remain.
 
 ## Dependencies
 
@@ -91,6 +99,6 @@ source of truth for its lifecycle and status. [User]
 ## Provenance
 
 Authored: revise @ prd 0.13.1 - 65f7773, workspace OSAC-9185-vmaas-disk-registration @ 7e81224f9
-Phases: draft, revise, revise, revise
+Phases: draft, revise, revise, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
