@@ -65,7 +65,7 @@ Fulfillment [DEV] owns the cases below; [OSAC-9658] tracks the shared suite. Com
 |---|---|---|
 | Live | `it/it_delegated_access_test.go`: deployed Fulfillment, CLI, gateway, Keycloak, PostgreSQL and audit delivery. No provider provisioning. Only TC-FR3-05 simulates a missing confirmation. | `make -C ../osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment` on an isolated deployment. Enable delegation and both audit components unless stated otherwise. |
 | DB | `internal/servers/delegated_reads_test.go` and `internal/servers/service_account_create_test.go`: in-process gRPC and real PostgreSQL, fixture identities, stubbed CRUD tiers and simulated broker. TC-FR3-10 also uses `internal/cmd/service/start/grpcserver/storage_tier_resolver_test.go`. | Set `TMPDIR` to a Docker-mountable directory. Run `go test -count=1 -p 1 ./internal/servers ./internal/cmd/service/start/grpcserver -ginkgo.focus='Delegated VM access with PostgreSQL\|Service account creation\|resolves only shared storage backends for a delegated volume create'`. |
-| RPC | Proposed fixture in `internal/servers/delegated_reads_test.go`: real gRPC and REST endpoints, fixture identities and injected lookup errors. No shared outage. | Proposed: `go test ./internal/servers -ginkgo.focus='Delegated grant lookup failures'` with the DB prerequisites. |
+| RPC | Proposed in `internal/servers/delegated_reads_test.go`: real gRPC and REST endpoints and PostgreSQL-backed account and grant stores. Inject one lookup failure at a time; all other queries use PostgreSQL. Use fixture identities and a fake audit broker, not Keycloak or Kafka. | Proposed: `go test ./internal/servers -ginkgo.focus='Delegated grant lookup failures'` with the DB prerequisites. |
 
 | Case | Tier | Profile | Owner / task | Status | Boundary or evidence |
 |---|---|---|---|---|---|
@@ -300,8 +300,12 @@ Fulfillment [DEV] owns the cases below; [OSAC-9658] tracks the shared suite. Com
 |---|---|---|
 | IC-1 | critical | automated |
 
-**Steps:** Try creating a VM as a viewer. Add `compute-instance-editor`. Try creating without a project or for another tenant. Create in Blue, read back as the tenant and update labels. Try a project move and a stale version before deleting the VM. Revoke the editor and try deleting vm-a.
-**Expected:** Only the valid changes persist. The creator is the support account ID. Ownership never changes. A stale locked update returns Aborted. After revocation the viewer can still read but cannot delete.
+**Steps:**
+1. As a viewer, try creating vm-new in Blue. Add `compute-instance-editor` and retry without a project, then with Blue and `metadata.tenant=tenant-b` while acting for A. Check each result through the ordinary tenant APIs.
+2. Create vm-new in Blue. Save its version, set `metadata.labels.env` to `test`, then try moving it to Red. Retry the label update with `lock=true`, the saved version and value `stale`.
+3. Delete vm-new. Revoke the editor role, then Get and try to delete vm-a.
+
+**Expected:** The first three creates return `PermissionDenied`; neither tenant lists vm-new. After the valid create, Get shows A, Blue and SA-A’s ID as creator. The move returns `PermissionDenied` and the stale update returns `Aborted`. Get still shows the same owner, creator and `env=test`. After deletion, Get returns `NotFound` or a deletion timestamp. The viewer can Get vm-a but Delete returns `PermissionDenied` and vm-a remains active.
 
 #### TC-FR3-10: Reject foreign dependencies
 
@@ -309,8 +313,11 @@ Fulfillment [DEV] owns the cases below; [OSAC-9658] tracks the shared suite. Com
 |---|---|---|
 | IC-1 | critical | automated |
 
-**Steps:** As a VM and volume editor, try B’s private disk image in A by ID, by name, marked as shared and through a template default. Retry with an eligible shared image. Try a volume tier backed by a private backend in B, then a shared backend.
-**Expected:** Foreign references fail without creating a workload. The permitted shared dependencies succeed without granting access to change them.
+**Steps:**
+1. As a VM editor in A, create a VM using B’s private image by ID, by name with tenant B, falsely marked shared, then as a template default. Retry with an eligible shared image.
+2. As a volume editor in A, create a volume using a block tier backed by B’s private backend. Retry with a shared backend. After each attempt, check the requested name through A’s ordinary API.
+
+**Expected:** Direct foreign image references return `InvalidArgument` naming `disk_image`; the template default returns `NotFound`. The tier resolver returns `dao.ErrNotFound` and no provider for B’s backend. After each rejection, List by name returns zero VMs or volumes. For shared dependencies, Get returns the chosen `spec.disk_image.id` or `spec.storage_tier` in A’s Blue project. Neither editor gains permission to modify the dependency.
 
 #### TC-FR3-11: Enforce VM power policy
 
@@ -430,7 +437,8 @@ UI design only; no implementation or QE task is assigned.
 
 | Metric | Count |
 |---|---|
-| Total test cases | 30 |
+| Test case IDs | 28 |
+| Total scenarios | 30 |
 | Critical | 26 |
 | High | 4 |
 | Medium | 0 |
