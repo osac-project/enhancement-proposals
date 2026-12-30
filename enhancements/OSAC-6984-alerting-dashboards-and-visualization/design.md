@@ -142,6 +142,7 @@ The gate authenticates the viewer's own token — a stolen credential is a stole
 | Perses, resource fetch, or a gate query fails | Error state, not a blank page | Proxy retries on next panel open; MCOA reconciles Perses; the gate is OSAC-6980's |
 | No/partial series, or a covered cluster stops reporting | Empty panels; stale row after the threshold (never-reported clusters show only in the `absent()` alert) | OSAC-6980 pipeline recovers; the stale mark clears on the next fresh sample |
 | Keycloak credentials Secret missing | Keycloak datasource stays disabled; panel queries fail | Creating the Secret and re-enabling the value lets the installer apply the datasource |
+| OSAC UI unavailable | Provider Admin has no dashboards surface; no data is lost (definitions are stateless CRs, history is in Thanos). The Infrastructure Admin's ACM console path is unaffected | Automatic on UI return; no re-provisioning. A Provider Admin who also holds an OpenShift identity can use the platform-only VM dashboards in the ACM console meanwhile |
 
 ## RBAC / Tenancy
 
