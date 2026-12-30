@@ -88,4 +88,4 @@ Schedules can continue when the creator leaves the tenant. Run-time authorizatio
 
 #### Decision (D5)
 
-The tenant owns the schedule. OSAC runs on the tenant's behalf using a service identity explicitly authorized for the action and target. Only authorized users can configure the delegation. OSAC audits creators and editors and checks the service identity's current permission before each run. Removing the creator's tenant access alone does not stop a run. Revoking execution permission or deleting the target prevents the action and records why.
+The tenant owns the schedule. OSAC runs on the tenant's behalf using a service identity explicitly authorized for the action and target. Only authorized users can configure the delegation. OSAC audits creators and editors. Conflicting runs report MISSED before permission checks. For a non-conflicting run, Fulfillment checks the service identity's current permission before accepting the action. Removing the creator's tenant access alone does not stop a run. Revoked permission or a deleted target prevents an otherwise eligible action and records why.
