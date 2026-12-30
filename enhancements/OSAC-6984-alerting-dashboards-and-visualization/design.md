@@ -18,7 +18,7 @@ superseded-by: []
 
 ## Summary
 
-A new OSAC UI dashboards panel embeds three dashboards — platform overview with a tenant table, tenant detail, and services health — reading the MCO hub Thanos through the OSAC query gates. The installer also adds 8 tenant-aware VM dashboards to the ACM console's Perses project, beside ACM's built-in dashboards, for the Infrastructure Admin. See [PRD](prd.md) for detailed requirements.
+A new OSAC UI dashboards panel embeds three dashboards — platform overview with a tenant table, tenant detail, and services health — reading the MCO hub Thanos through the OSAC query gates. The installer also adds 8 VM dashboards to the ACM console's Perses project, beside ACM's built-in dashboards, for the Infrastructure Admin; those show resource use per VM, and organization/project attribution for that persona is a longer-term goal. See [PRD](prd.md) for detailed requirements.
 
 ## Motivation
 
@@ -42,7 +42,7 @@ OSAC-6980 gives the personas a PromQL endpoint but no at-a-glance view. The Prov
 
 ### Non-Goals
 
-- Tenant grouping inside ACM's own dashboards (deferred upstream to ACM). The eight tenant-aware VM dashboards here are OSAC-owned copies, not modifications of ACM's.
+- Tenant grouping inside ACM's own dashboards (deferred upstream to ACM). The eight VM dashboards here are OSAC-owned copies, not modifications of ACM's; their tenant attribution serves the Provider Admin's filtered views, not the Infrastructure Admin's console path.
 - Alerting rules, delivery, and channels — the PRD title's "alerting" is legacy naming.
 - Tenant Admin/User dashboards, and the collection, storage, attributed catalog, and gate upstream (OSAC-6980).
 
@@ -84,7 +84,7 @@ flowchart LR
 
 **Provider Admin.** The admin signs in to the OSAC UI with the Keycloak identity and opens the Dashboards panel, which lists the three OSAC dashboards. With `acmMimics` enabled, a tenant row opens vm-inventory and vm-utilization filtered to that tenant; the rest of the VM set is in the panel's list. Dashboard resources are fetched through the OSAC UI proxy; metrics queries bypass it — the `PersesDatasource` points at the `thanos-query-admin` gate Route, so each query goes browser → gate → Thanos. The admin changes the time range, filters the tenant table, and opens a tenant's detail view.
 
-**Infrastructure Admin.** The admin opens the ACM console's built-in dashboards (nodes, etcd, API server, fleet) and, beside them, OSAC's tenant-aware VM dashboards in the same console. Queries go through `osac-thanos-admin` with the console session token; access is the console's RBAC for `osac-cloud-infrastructure-admins`.
+**Infrastructure Admin.** The admin opens the ACM console's built-in dashboards (nodes, etcd, API server, fleet) and, beside them, OSAC's 8 VM dashboards in the same console. Queries go through `osac-thanos-admin` with the console session token; access is the console's RBAC for `osac-cloud-infrastructure-admins`. The gate is platform-only, so these dashboards show resource use without organization/project labels; tenant attribution for this persona is a longer-term goal (see Open Questions).
 
 ### API Extensions
 
@@ -107,7 +107,7 @@ No `osac-ux/libs/ui-components/src/api/v1/` file matches: this enhancement adds 
 ## Implementation Details/Notes/Constraints
 
 - **Panel embedding.** The panel embeds Perses `ViewDashboard` from `@perses-dev`, pinned to the 0.56 beta line (first with React 19 peers). The iframe fallback applies only if the beta proves unstable at Dev Preview; it swaps the render layer only — the panel's URL contract stays.
-- **Query path.** The panel path uses `osac-thanos-keycloak` (`client.oauth`): Perses's oauth guard attaches the browser's Keycloak token, and the datasource sends it as the bearer token on every query to `thanos-query-admin`, which requires `cloud-provider-admin` — verified against the live gate, so the audience contract is answered, not open. `osac-thanos-admin` uses `kubernetesAuth` to forward the OpenShift token to `thanos-query-admin-openshift` (the ACM console path for the 8 VM dashboards, validated live); the OSAC UI panel does not use it. The Keycloak datasource ships disabled until its credentials Secret exists. The MCO query endpoint the gates front is OSAC-6980's decision.
+- **Query path.** The panel path uses `osac-thanos-keycloak` (`client.oauth`): Perses's oauth guard attaches the browser's Keycloak token, and the datasource sends it as the bearer token on every query to `thanos-query-admin`, which requires `cloud-provider-admin` — verified against the live gate, so the audience contract is answered, not open. `osac-thanos-admin` uses `kubernetesAuth` to forward the OpenShift token to `thanos-query-admin-openshift` (the ACM console path for the 8 VM dashboards, validated live); the OSAC UI panel does not use it. The Keycloak datasource ships disabled until its credentials Secret exists; the installer creates that Secret from the Keycloak admin credentials values (owner: OSAC installer, in the Deployment section) and rotates it on every install or upgrade where those values change — the Secret is reconciled on apply, so a changed clientSecret takes effect on the next apply without manual steps. The MCO query endpoint the gates front is OSAC-6980's decision.
 - **Installer resources (Deployment).** The installer chart (osac monorepo PR #3513) applies the 11 `PersesDashboard` CRs — 3 OSAC-native (platform overview, tenant detail, services health) plus 8 tenant-aware VM dashboards (vm-inventory, vm-utilization, vm-rightsizing, vm-overestimation, vm-underestimation, vm-top-consumers, vm-service-level, vm-time-in-status) — and the two datasources into one namespace (Perses resolves a datasource only within its project). `observability.dashboards.{enabled,namespace}` gate the resources, `acmMimics` additionally enables the 8 VM dashboards, and `observability.dashboards.datasource.{openshift.enabled, keycloak.{enabled,tokenURL,credentialsSecret}}` gate the datasources. Applied on upgrade and re-install (drift reconciles on the next apply); removed on uninstall or `enabled=false`.
 - **acmMimics scope.** The 8 VM dashboards are OSAC-owned copies rendered from ACM's MCOA builders, attributed via the recorded `osac:*` series; they live in the OSAC project as separate CRs beside ACM's, so the PRD's exclusion — "tenant grouping inside the built-in ACM dashboards" — is not violated.
 - **Tenant attribution.** The dashboards group by `osac_tenant` and `osac_project` on the recorded `osac:*` series (OSAC-6980's rules join ownership once at record time, fail-closed); the VM dashboards join resource series to `osac:vm_owner:unique` on `(name, namespace)`. Missing or ambiguous ownership shows no data, never wrong-tenant data.
@@ -172,7 +172,7 @@ No new observability changes. Existing monitoring applies: the proxy and gates a
 
 ## Open Questions
 
-1. Who owns provisioning the Keycloak datasource's client-credentials Secret (clientID/clientSecret) — the installer team or the deploying operator? The datasource ships disabled until this is settled.
+1. Tenant attribution for the Infrastructure Admin: the OpenShift gate is platform-only, and tenant-attributed `osac:*` series are provider-scope. A longer-term goal — requires an explicitly authorized least-privilege contract (a dedicated gate scope or a restricted attribution view) agreed with OSAC-6980; not part of this increment.
 
 ## Test Plan
 
