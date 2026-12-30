@@ -2,7 +2,8 @@
 
 ## Status
 
-- Rounds completed: 1 (all Round 1 questions answered)
+- Rounds completed: 1 (clarification Q&A) + architect-review round
+  (2026-12-30)
 - Open gaps: 0
 - Exit criteria met: Yes
 
@@ -403,3 +404,95 @@ phase:
 - Idempotency and retry semantics for (volume, node) pairs — design phase
 - Kubevirt attach trigger details (VolumeAttachment lifecycle) — design
   phase, informed by D10's caller-agnostic contract
+
+## Round 2 — Architect review (2026-12-30)
+
+Decisions made while addressing the architect review on the PRD pull
+request. Where they supersede earlier positions, the earlier entries above
+remain as history.
+
+### R2.1: Attachment errors live on the attachment, not the volume
+
+#### Answer
+
+The volume's health and the attachment's health are separate notions: a
+volume can be perfectly healthy while an attach or detach fails. Each
+attachment is a first-class binding (its own database row and hub custom
+resource, following the ExternalIPAttachment pattern) and is the sole
+carrier of attachment state, including errors. The volume record stores
+nothing about attachments; the volume deletion guard is a live in-use check
+against the active bindings.
+
+#### Impact
+
+Supersedes the volume-side error-state wording of R1.Q2/D11. The PRD
+failure story records the error on the attachment, keeps the volume's
+current attachments visible, and requires propagation to the VM workflow.
+
+#### Decision (D15)
+
+The attachment binding is the sole carrier of attachment state and errors;
+the volume record carries no attachment state.
+
+### R2.2: Attachment management inherits the volume permission model
+
+#### Answer
+
+The CSI driver runs in the tenant workload cluster with tenant-scoped
+credentials — it is not a trusted hub component. Attachment operations
+follow the same permissions as volume operations: performable by identities
+authorized to act on the tenant's volumes, and readable by anyone who can
+already read them. Attachments stay within the volume's tenant and project.
+
+#### Impact
+
+Supersedes the trusted-component / CSP-admin-carve-out framing of D8 (from
+OSAC-3278's original scoping). The PRD carries a Tenant Admin authorization
+story; the design EP records the enforcement.
+
+#### Decision (D16)
+
+Attachment permissions inherit the volume permission model; the
+trusted-component / CSP-admin-carve-out framing is superseded.
+
+### R2.3: Attachments are a top-level resource, not an internal verb service
+
+#### Answer
+
+The attachment binding is a top-level private-API resource whose
+Create/Delete are publish/unpublish and whose Get/List serve polling and
+tracking, following the ExternalIPAttachments pattern. The internal
+StorageControlPlane verb service from OSAC-3278's original scoping is
+superseded. No CLI or REST surface ships in this increment; the CSI driver
+is the only caller, and future public exposure is additive on the existing
+resource.
+
+#### Impact
+
+The design EP replaces the internal verb service with the resource
+service. Multi-attach (several simultaneous attachments per volume, within
+one tenant and project) becomes a small future extension of the
+binding-per-row model rather than a redesign.
+
+#### Decision (D17)
+
+The attachment binding is a top-level private-API resource; OSAC-3278's
+internal verb-service framing is superseded. Multi-attach is future
+capability (Out of Scope in the PRD).
+
+### R2.4: Project scoping of attachments is current behavior
+
+#### Answer
+
+Attachment operations validate the caller's tenant and project against the
+volume's, the same way volume operations do today. A volume's attachments
+stay within its project.
+
+#### Impact
+
+The PRD tenant-ownership story carries the project boundary; the design
+validates it at accept time.
+
+#### Decision (D18)
+
+Attachment operations honor tenant and project boundaries.
