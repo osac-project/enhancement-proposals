@@ -101,20 +101,23 @@ typed provider kubeconfig Secret in `system`.
 - **MaaS.** A spoke binds to a MaaS Hub on the same OSAC Hub and observes ACM
   through that MaaS Hub's credential. A self-managed `local-cluster` uses a
   separate spoke record.
-- **Target identity.** On the first connection of a combined MaaS spoke and
-  VMaaS registration, compare the accepted spoke's ACM `id.openshift.io`
-  claim with `ClusterVersion/version.spec.clusterID` read through the
-  current kubeconfig. That credential needs `get` on the
+- **Target identity.** On the first VMaaS connection of a combined spoke
+  registration, read the accepted ACM ManagedCluster from its configured MaaS
+  Hub. Match its live `id.k8s.io` to the saved MaaS identity in Fulfillment's
+  `status.maas_spoke_status.managed_cluster.identity`. Match its live
+  `id.openshift.io` to `ClusterVersion/version.spec.clusterID` read through
+  the current kubeconfig. That credential needs `get` on the
   `config.openshift.io` resource `clusterversions/version`.
-  Missing an OpenShift cluster ID reports `PrerequisitesMissing`. A mismatch
-  in the ACM identity or the pinned UID reports `ClusterIdentityMismatch`.
+  A missing identity reports `PrerequisitesMissing`. A mismatch reports
+  `ClusterIdentityMismatch`. Either failure keeps VMaaS unavailable and its
+  target UID unpinned.
   [ACM claim generation](https://github.com/stolostron/multicloud-operators-foundation/blob/77302e5aad1dcce59d995b640b4ad389aaa8da35/pkg/klusterlet/clusterclaim/clusterclaimer.go#L187-L199)
 
   First-ready feedback pins the target's `kube-system` UID and locks the ready
   canonical NetworkClass assignment in Fulfillment. A pending or incompatible
   assignment leaves the registration cancellable. Later connections to a
   VMaaS registration require the pinned UID before opening watches or admitting
-  target work.
+  target work. A changed UID reports `ClusterIdentityMismatch`.
 - **Cancellation.** Before first readiness, delete a VMaaS-only registration
   or remove VMaaS from a combined record. Cancellation and the first-ready
   status write compete on the same Fulfillment record version. Cancellation
