@@ -117,9 +117,10 @@ deployments is a design decision.
 
 - DataVolume routing through OSAC CSI with volume ownership attribution
   (OSAC-9317) is complete before this epic's stories are implemented.
-- Tenant-scoped credentials for the CSI driver are available from the parent
-  feature's credential work; this increment consumes them but does not build
-  them.
+- The CSI driver authenticates with its existing identity, which is
+  sufficient for this increment's functionality. Right-sizing that identity
+  to least-privilege tenant credentials is a separate work track
+  (OSAC-9179), not a dependency of this increment.
 - Installing the OSAC CSI driver on a remote workload cluster is available
   for remote-topology validation (currently in review).
 - A VAST block tier is deployed and configured on the acceptance cluster.
@@ -134,8 +135,8 @@ deployments is a design decision.
 - **Tenant-scoped CSI credentials (OSAC-9179/OSAC-4197):** the identity the
   CSI driver uses for Fulfillment requests; delivered with the parent
   feature, not this epic. Not a blocking dependency: the attach flow uses
-  the driver's existing tenant-scoped identity, which the credential work
-  refines.
+  the driver's existing identity, which the credential work right-sizes to
+  least-privilege tenant credentials.
 - **Remote workload-cluster CSI installation (in flight):** required for
   remote-topology acceptance.
 - **OSAC-8958 (CSI + backend installation):** OSAC CSI and backend
@@ -155,4 +156,4 @@ Final: respond @ prd 0.13.1 - 65f7773, workspace feat/OSAC-9178-design @ e78461f
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":77,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"e78461f76","source_repo_branch":"feat/OSAC-9178-design","commits_behind_main":77,"commits_ahead_main":0,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
