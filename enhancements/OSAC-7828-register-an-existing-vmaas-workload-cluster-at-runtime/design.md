@@ -228,6 +228,10 @@ Require embedded credentials and trust data. Reject kubeconfig exec and
 auth-provider plugins, file references and insecure TLS. Keep credentials
 out of job vars, API reads and logs. AAP uses `no_log` and keeps credential
 material inside the execution environment for the job's lifetime.
+AAP puts any temporary kubeconfig files in job-private ephemeral storage and
+removes them on success or failure. Execution environment teardown discards
+that storage after an abrupt stop. Cleanup preserves the approved Hub runtime
+Secret for recovery.
 
 ### Failure Handling and Recovery
 
