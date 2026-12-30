@@ -14,7 +14,7 @@ see-also:
 
 # Delegated tenant context for Cloud Provider Admins
 
-A Cloud Provider Admin signs in as themselves and selects a tenant. Fulfillment checks three things: the provider permits the caller to impersonate, the caller has a grant to use that tenant’s support account in the relevant projects, and the account’s role permits the action. The provider can audit the individual; the tenant sees only “Cloud Provider Admin.” See the [PRD](prd.md).
+Fulfillment routes delegated calls at the existing public API address. It verifies the provider identity, resolves the tenant’s support account and restricts the existing workload handlers to the granted projects. Audit queries present two views of the same records. See the [PRD](prd.md).
 
 ## High-Level Design
 
@@ -23,9 +23,9 @@ A Cloud Provider Admin signs in as themselves and selects a tenant. Fulfillment 
 - **Support account:** The service account a tenant designates for delegation. Its roles determine what delegated admins can do.
 - **Use grant:** A RoleBinding that lets one provider identity use that account in specific projects. It grants no credentials or admin rights.
 
-**Who grants access?** A tenant or provider admin authorized to manage the relevant RoleBindings in the target tenant can grant or revoke access. To grant it, they must also be allowed to delegate the account’s permissions in every selected project. The recipient is a provider user identified by their existing login; receiving a grant gives them neither provider privileges nor the right to grant access to others.
+A Tenant Admin or Cloud Provider Admin can grant or revoke use if authorized to manage bindings in the target tenant. Granting use also requires authority to delegate the account’s permissions in every selected project. No second approval is required.
 
-**One CLI command, two tenant grants.** The CLI creates the account if needed, waits until it is ready, then calls `RoleBindings.Create` for each requested binding that is missing. Requesting only a use grant must not change the account’s role. The recipient needs `impersonate` on their provider role. The setup command does not grant it.
+**One CLI command, two tenant grants.** The CLI creates or reuses the account, waits for readiness and adds only missing bindings. It never grants the provider capability.
 
 To allow VM reads in Blue:
 
@@ -67,7 +67,11 @@ The CLI uses the usual public API address. No tenant user is required. The route
 | IC-4 · Audit | `AuditRecords.List` returns different views of the same records. | Existing platform or tenant audit permissions. |
 | IC-5 · Setup | `ServiceAccounts.Create` accepts `ensure_tenant_support`. `RoleBindingSpec.account_use` records issuer, subject, account ID and project IDs. | Manage bindings and selected projects; be able to delegate the account’s permissions. Setup also requires ServiceAccount Create/Get. |
 
-**API example: grant VM reads in Blue.** These are gRPC JSON requests with shortened IDs and response excerpts. On first setup, the management calls are:
+**IC-5 contract.** Public and private protos use the same fields. The public server forwards `ServiceAccountsCreateRequest.ensure_tenant_support` (`bool`, field 2, default false). Omitted or false preserves ordinary Create. `RoleBindingSpec.account_use` (`AccountUse`, field 4) is optional and mutually exclusive with `role`, `users` and `service_accounts` by validation, not a `oneof`.
+
+`AccountUse` requires `string issuer = 1`, `string subject = 2`, `ServiceAccountReference service_account = 3` and `repeated ProjectReference projects = 4`. References use IDs only. After applying the update mask, validate the resulting binding. Only the project list can change within the grant. Replace the binding to change its form, recipient or account.
+
+**API example: grant VM reads in Blue.** First setup, with shortened IDs:
 
 | Call | Request | Response |
 |---|---|---|
@@ -108,13 +112,13 @@ The audit producer captures authenticated delegated calls, including successful 
 | Authorized provider auditor | `actor.on_behalf` identifies the admin by issuer, subject and username. The completion adds the verified target and effective account ID once resolved, including when the workload role denies the action. |
 | Target tenant | Only the verified target sees the completion as **Cloud Provider Admin**. Hide the individual, account ID and identifying creator metadata before filtering, counting and paging, even if the actor’s home tenant is the target. |
 
-Delivery is asynchronous and best effort. No extra tenant record is published. Monitor `audit_records_dropped_total`.
+Delivery is asynchronous and best effort. No extra tenant record is published. If `audit_records_dropped_total` increases, Fulfillment operators should check publisher logs and broker availability.
 
 ## Security
 
 Verify the human JWT’s issuer, audience, interactive client and provider group. Reject service-account tokens. Never exchange the token or read the account’s secret. A delegated create records the support account ID as creator; the audit record identifies the human.
 
-A use grant cannot include `role`, `users` or `service_accounts`. Require distinct, live project IDs in the target tenant. To change the recipient or account, replace the grant. Restrict account-use Get/List, including filters and counts, to authorized grant administrators. No second approval is needed. Fulfillment excludes use grants from Keycloak sync and tenant change events.
+Require a trusted issuer, a nonblank subject other than `*` and a nonempty list of distinct, live project IDs in the target tenant. Restrict account-use Get/List, including filters and counts, to authorized grant administrators. Fulfillment excludes use grants from Keycloak sync and tenant change events.
 
 ## Scale
 
@@ -122,7 +126,7 @@ Live grant checks add read cost: look up bindings by tenant, issuer and subject,
 
 ## Upgrade and Compatibility
 
-Ordinary clients keep their routes. Deploy matching gateway, server and CLI versions. In-place upgrades are not supported. Migration stops if an earlier development deployment still references `vm-lister`: review those grants before replacing them because the viewer role also grants Get.
+Ordinary clients keep their routes. Deploy matching gateway, server and CLI versions. In-place upgrades are not supported. For earlier development builds, check role bindings and tenant default roles for `vm-lister` by name or ID. Migration stops on any reference. Remove those references and retry. Grant `compute-instance-viewer` only if Get is also intended; otherwise leave access revoked.
 
 ## Deployment
 
@@ -130,13 +134,15 @@ Set `service.delegation.providerGroup` to the provider-only group from the trust
 
 Writes require the audit producer. Without it, only reads and their permission checks are available. Audit queries also need the consumer. Verify delivery, both audit views, isolation and revocation before production rollout.
 
+**Documentation:** The API/CLI delivery covers setup, use and revocation in [Fulfillment’s authorization guide](https://github.com/osac-project/osac/blob/5ccf2e4e6eecbe33bc2ef978de6fc8349ec4df82/fulfillment-service/docs/AUTH.md#delegated-tenant-access).
+
 ## Implementation
 
 Fulfillment verifies each delegated request at the public API and passes the verified context to its private handlers. It stores no active-tenant session. Workload controllers, operators, AAP, workload annotations and provider credentials stay unchanged.
 
 - **Setup:** Lock the tenant and commit the account and its ID mapping in `tenant_support_accounts` together. Retries return that ID. Never adopt a same-name account or transfer grants to a replacement. Store `impersonate` separately from RPC permissions in `role_capabilities`.
 - **Routing:** Use a dedicated internal gRPC listener so a lost selector cannot turn a delegated call into an ordinary one. Reject duplicate selectors (including gateway aliases) and conflicts between explicit flags, metadata or access reviews. The CLI and gateway check the returned `x-osac-delegated-tenant` on success. Reuse enabled public List, Get, Create, Update and Delete handlers. Permission checks use `SelfSubjectAccessReviews.Create`. Exclude streams, private methods, Secrets, console tickets and administrative APIs.
-- **Roles:** Match registered services to the predefined `compute-instance`, `volume`, `cluster` and `bare-metal-instance` role families. Viewers get List and Get. Writes require the matching editor, such as `compute-instance-editor`. Neither role grants direct service-account access.
+- **Roles:** Match registered services to the predefined `compute-instance`, `volume`, `cluster` and `bare-metal-instance` role families. Viewers get List and Get. Writes require the matching editor, such as `compute-instance-editor`. Only the designated support account can receive these roles as a service account. They do not authorize direct service-account logins.
 - **Reads:** Apply tenant and project restrictions in the database before filters, totals and pagination. Get uses the stored owner.
 - **Writes:** Create requires an explicit project and takes the selected tenant. Update and Delete use the stored tenant and project. Restrict updates to masked spec fields, labels, annotations and description. CLI edits lock the original version. Normal validation and billing apply.
 - **References:** Resolve dependencies within the owning project, allowing eligible tenant-wide and shared resources. A VM in tenant A cannot use tenant B’s private disk image, even by ID or through a template default. Unsupported dependencies and writes to other resource types are denied.
@@ -173,7 +179,7 @@ PostgreSQL-backed tests exercise all four workload types and cross-tenant refere
 
 | Deferred item | Jira | Reason |
 |---|---|---|
-| Provider UI and browser tests | [OSAC-7125](https://redhat.atlassian.net/browse/OSAC-7125) | The first delivery covers the API and CLI. |
+| Provider UI, guidance and browser tests | [OSAC-7130](https://redhat.atlassian.net/browse/OSAC-7130) (UI design only) | Implementation and QE tasks are not yet assigned. |
 
 ## Open questions
 
@@ -186,4 +192,4 @@ Final: revise @ design 0.19.0 - 65f7773, workspace codex/osac-9658-delegated-int
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"5ccf2e4e6","source_repo_branch":"codex/osac-9658-delegated-integration-tests","commits_behind_main":0,"commits_ahead_main":944,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"5ccf2e4e6","source_repo_branch":"codex/osac-9658-delegated-integration-tests","commits_behind_main":0,"commits_ahead_main":944,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

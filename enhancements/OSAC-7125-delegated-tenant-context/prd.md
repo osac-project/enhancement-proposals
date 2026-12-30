@@ -9,36 +9,34 @@
 
 ## Problem Statement
 
-Cloud Provider Admins need to support tenants using their own credentials, with
-records showing who did what. OSAC does not yet provide an explicit, auditable
-tenant-context workflow across API, CLI, and UI. This feature adds that workflow
-using existing roles and permissions, without adding new tenant operations.
+Cloud Provider Admins can already select a tenant and manage its workloads
+using their provider permissions. Selecting a tenant does not limit those
+permissions. An admin helping tenant A can accidentally choose tenant B’s
+private disk image or change a VM outside the project they support.
 
 ## In Scope
 
-- **Choose tenant:** Choose which tenant requests apply to through API, CLI, and UI. Clearly show
-  the selected tenant in CLI and UI. The provider UI is planned separately.
-- **Grant/revoke access:** Use existing roles and permissions to grant and revoke a Cloud Provider Admin's
-  access to projects in each tenant. Selecting a tenant does not grant access.
-  Admins supporting the same tenant share the permitted actions. Grant changes
-  apply on the next request without a new login.
-- **Enforce permissions:** Allow requests only when the admin's current permissions
-  authorize them in the selected tenant, preserving existing project restrictions.
-  This covers listing, viewing, creating, updating and deleting VMs, volumes, clusters
-  and bare metal instances. VM updates include power requests. Reject references to
-  another tenant’s private resources while allowing eligible shared resources.
-- **Keep identity and audit:** Preserve the Cloud Provider Admin's identity. Record the original admin, target
-  tenant, and action in the audit log. Authorized provider staff can see which admin acted.
-  Tenants see the action and outcome under “Cloud Provider Admin,” even when filtering by actor.
-- **Switch correctly:** Ensure tenant data and existing permission checks reflect the selected tenant
-  after switching, without changing the saved login or tenant.
-- **Test:** Add automated tests for allowed and denied requests, tenant isolation,
-  revocation, context switching, and audit attribution. Use existing VMaaS
-  operations where needed.
-- **Document:** Document how to grant access and use tenant context through API, CLI, and UI.
+This increment lets an admin use delegated permissions instead of their
+broader provider permissions. A Tenant Admin grants access to one project.
+A Cloud Provider Admin lists its VMs, then retries after revocation. The
+provider can audit both the successful list and the denial.
+
+- **Choose tenant:** Select one tenant per API or CLI request. Show the target in the CLI.
+- **Grant/revoke access:** Each admin has their own project grants. Admins
+  supporting the same tenant share the permitted actions. Changes apply on the next request.
+- **Enforce permissions:** The same project limits apply to existing reads
+  and writes for VMs (VMaaS), volumes (Storage), clusters (CaaS) and bare
+  metal instances (BMaaS). Admins can list, view, create, update or
+  delete as granted. VM updates include power requests. Reject references
+  to another tenant’s private resources while allowing eligible shared resources.
+- **Keep identity and audit:** Record the admin, tenant, action and outcome.
+  Only authorized provider staff can identify the individual, even through filters.
+- **Switch correctly:** Switching changes visible resources and permissions,
+  not the saved login or tenant.
 
 ## Out of Scope
 
+- Provider UI selection, target display and UI guidance are a follow-up.
 - Acting as a tenant user or using their credentials.
 - Accessing tenants or performing actions without explicit permissions.
 - Redesigning authorization already covered by OSAC-6936.
@@ -48,9 +46,8 @@ using existing roles and permissions, without adding new tenant operations.
 
 ### Cloud Provider Admin
 
-- As a Cloud Provider Admin, I want to choose which tenant my requests apply to
-  through the API, CLI, or UI so that I can support that tenant using my own
-  identity and granted permissions.
+- As a Cloud Provider Admin, I want to list a tenant’s VMs with my own
+  login so I can troubleshoot without access to unrelated projects.
 - As a Cloud Provider Admin, I want OSAC to reject tenant B’s private disk
   image when I create a VM for tenant A so I cannot mix their resources.
 
@@ -58,9 +55,8 @@ using existing roles and permissions, without adding new tenant operations.
 
 - As a Tenant Admin, I want Cloud Provider Admins to act in my tenant only with
   explicitly granted permissions so that my tenant's resources stay protected.
-- As a Tenant Admin, I want to see which actions a Cloud Provider Admin performed
-  in my tenant, without seeing the individual admin's identity, so that I can
-  distinguish provider activity from tenant activity.
+- As a Tenant Admin, I want to see the action and outcome under “Cloud Provider Admin”
+  so I can distinguish provider activity without seeing individual identities.
 
 ## Dependencies
 
@@ -85,4 +81,4 @@ Final: revise @ prd 0.13.1 - 65f7773, workspace codex/osac-9658-delegated-integr
 
 > Context changed between draft and revise.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"5ccf2e4e6","source_repo_branch":"codex/osac-9658-delegated-integration-tests","commits_behind_main":0,"commits_ahead_main":944,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"5ccf2e4e6","source_repo_branch":"codex/osac-9658-delegated-integration-tests","commits_behind_main":0,"commits_ahead_main":944,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
