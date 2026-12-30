@@ -76,8 +76,9 @@ flowchart LR
     PROXY --> DSH
     PANEL --> GATE
     ACMC["Infrastructure Admin"] --> ACMDSH
-    ACMDSH --> STORE
-    OSGRP --> GATE
+    ACMDSH -.queries.-> STORE
+    OSGRP -.queries.-> GATE
+    DSH -.queries.-> GATE
     KCM["Keycloak"] --> GATE
     ACMC --> OSGRP
 
