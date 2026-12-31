@@ -24,11 +24,45 @@ Changes table and Deployment/Implementation sections):
 - [Acceptance scenarios](#test-case-index)
 - [Qualification gates](#qualification-gates)
 
+### PRD crosswalk
+
+The PRD carries no numbered FR/NFR labels, so this table fixes what each
+testplan requirement label means. Every TC ID below inherits this
+mapping; the 8/8 coverage claim is checked against this crosswalk.
+
+| Label | PRD source (story / acceptance criterion) |
+|-------|-------------------------------------------|
+| FR-1 | In Scope "What CI must show" + Cloud Infrastructure Admin story 1 — published floor statement, every exception with reason, actual minimum and owner |
+| FR-2 | In Scope "What CI must show" + Cloud Infrastructure Admin story 2 — retained, version-specific pass/fail scan evidence; below-floor without a published exception fails the run |
+| FR-3 | In Scope — the documented TLS 1.3 floor is fixed; a stricter cluster profile governs, exceptions express what the cluster profile cannot |
+| FR-4 | In Scope — floor across all OSAC-owned endpoints and clients on fresh installs; bundled services held to the floor |
+| FR-5 | Cloud Infrastructure Admin story 3 — customer-managed Keycloak/OpenBao/Postgres/Kafka TLS requirements stated in the deployment documentation |
+| FR-6 | Cloud Infrastructure Admin story 4 — BMC enumerated exception, TLS 1.2 minimum, below-minimum fails provisioning with the firmware-upgrade message |
+| FR-7 | Cloud Infrastructure Admin story 5 — NetBox meets the floor or carries its own documented exception, decided separately from BMC |
+| NFR-1 | Cloud Provider Admin story 1 + Tenant User story — the floor is invisible to TLS 1.3-capable tooling; TLS 1.2-only integrations must upgrade before adoption |
+
 ## Evidence Matrix
 
 Every required endpoint and client path maps to a deployment flavor, the
 test that proves it, and the CI job that produces the evidence. Paths whose
 deployed code is identical across flavors reuse the same evidence.
+
+**Canonical evidence fields** (per row, and per stable ID in
+`tools/tls-scan/required_evidence.json`): *tier* — server-endpoint rows
+are E2E (scan job against a full install), client-path rows are
+unit/integration (component jobs); *owner* — [DEV] owns the producing job
+and test code, [QE] owns the gate's pass/fail call; *suite/location* —
+the named CI workflow plus the test IDs in the Test column; *command* —
+the workflow's run command from the repository root (no ad-hoc local
+commands), i.e. the linked CI job invoked by its normal trigger;
+*prerequisites* — a fresh install of the flavor with the scanned build
+and policy revision, plus the row's real dependencies below;
+*dependencies* — all real: real TLS termination at the probed hostname
+for server rows, adversarial TLS 1.2-only peers over the real client
+construction path for client rows (nothing faked or mocked at the TLS
+layer); *status* — `verified` once the job has retained a pass and a
+fail result for the build and policy revision, otherwise `blocked` with
+the owning ticket.
 
 | Path (server endpoints) | Flavor | Test | CI job |
 |---|---|---|---|
@@ -40,9 +74,9 @@ deployed code is identical across flavors reuse the same evidence.
 |---|---|---|---|
 | operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, `createGrpcConn`, gateway path), operator → AAP, operator → Assisted Service ignition, CSI → fulfillment (vendor proxy: scope decision — plaintext gRPC over unix sockets, inherently secure), metering/notifications → Kafka, notifications gRPC/HTTP/webhook, fulfillment m360/MCP/kafka_tool, bare-metal nico/secretapi/installation_setting | all flavors (clients are compiled into shared binaries) | TC-FR4-03 | component unit/integration jobs (PR CI) |
 | BMC client, NetBox client | BMaaS full install | TC-FR6-*, TC-FR7-* | `e2e-bmaas-full-install.yml` |
-| Frontend: Route edge/reencrypt hops (UI edge, Keycloak reencrypt when configured) | per flavor | TC-FR3-02 | **Pending** — CI owner and job per path unconfirmed until the ingress-profile-ownership decision lands [Open: §1] |
-| Frontend: Gateway API entry (actual terminator: bundled Envoy or the CIO Gateway) | per flavor | TC-FR3-02 | **Pending** — same decision gate [Open: §1] |
-| ai-grid BFF clients (vendored third-party, `ai-grid-cloud/ai-grid-provider-console`) | — | — | **Scope decision** — not OSAC-owned code; reviewers decide between documenting the TLS requirement and an exception entry. No OSAC-owned test covers it either way; the cell stays visible so the gap cannot be silently dropped |
+| Frontend: Route edge/reencrypt hops (UI edge, Keycloak reencrypt when configured) | per flavor | TC-FR3-02 | **Blocked** — OSAC CI owns the gate (design, Validation Strategy); the per-path producing job is confirmed under [OSAC-9595](https://redhat.atlassian.net/browse/OSAC-9595). Tier: E2E. Owner: [QE] gate / [DEV] OSAC CI job. Prereq: fresh install in the flavor. Real TLS termination at the probed hostname. |
+| Frontend: Gateway API entry (actual terminator: bundled Envoy or the CIO Gateway) | per flavor | TC-FR3-02 | **Blocked** — same owner and confirmation path under OSAC-9595. Tier: E2E. Owner: [QE] gate / [DEV] OSAC CI job. Real terminator probed at the entry hostname, never the router's profile assumed. |
+| ai-grid BFF clients (vendored third-party, `ai-grid-cloud/ai-grid-provider-console`) | — | — | **Out of scope (decided)** — vendored third-party code outside the OSAC-owned floor; its TLS termination belongs to the vendoring AI Grid deployment and is documented as a deployment-guide prerequisite. No OSAC exception entry, no OSAC-owned test; the cell stays visible so the boundary is explicit |
 
 The gate (QG-02) fails when a required matrix cell has no retained result
 for the deployed build and policy revision, or the result is inconclusive.
@@ -239,10 +273,10 @@ passing check on one hop is never accepted as proof of another.
 
 | Hop | Terminator | Control | Expected minimum | CI owner/job |
 |---|---|---|---|---|
-| Tenant-facing hostname via OpenShift Route (edge) | OpenShift router | ingress `tlsSecurityProfile` | Set by the profile — OSAC does not lower it | Pending [Open: §1] |
-| Tenant-facing hostname via Route (reencrypt) | OpenShift router (public hop) + backend pod (backend hop) | Router: `tlsSecurityProfile`; backend: OSAC chart settings | Public: profile; backend: TLS 1.3 floor | Pending [Open: §1] |
-| Tenant-facing hostname via Gateway API (passthrough) | Backend pod (the Gateway forwards TLS, terminates nothing) | OSAC chart settings only | TLS 1.3 floor (the backend is the terminator) | Pending [Open: §1] |
-| Kubernetes API server / control plane | API server | `apiserver` `tlsSecurityProfile` | Set by the profile | Pending [Open: §1] |
+| Tenant-facing hostname via OpenShift Route (edge) | OpenShift router | ingress `tlsSecurityProfile` | Set by the profile — OSAC does not lower it | Blocked — OSAC-9595 |
+| Tenant-facing hostname via Route (reencrypt) | OpenShift router (public hop) + backend pod (backend hop) | Router: `tlsSecurityProfile`; backend: OSAC chart settings | Public: profile; backend: TLS 1.3 floor | Blocked — OSAC-9595 |
+| Tenant-facing hostname via Gateway API (passthrough) | Backend pod (the Gateway forwards TLS, terminates nothing) | OSAC chart settings only | TLS 1.3 floor (the backend is the terminator) | Blocked — OSAC-9595 |
+| Kubernetes API server / control plane | API server | `apiserver` `tlsSecurityProfile` | Set by the profile | Blocked — OSAC-9595 |
 
 ##### Steps
 
@@ -397,7 +431,7 @@ passing check on one hop is never accepted as proof of another.
 | ID | Requirements | Interfaces | Required evidence and acceptance criterion | Owner |
 |----|--------------|------------|--------------------------------------------|-------|
 | QG-01 | FR-4 | — | Retained evidence, for every configuration in the approved OSAC 0.7 AAP support matrix (bundled and external), of the OSAC client negotiating TLS 1.3 at its configured endpoint, launching an AAP job, and polling it to success; a passing single version does not cover untested versions, and missing evidence is neither a pass nor grounds for an exception | osac-operator team |
-| QG-02 | FR-2, FR-4 | IC-3 | Every cell in `required_evidence.json` (stable ID, expected outcome, producing job) has a retained pass *and* fail result for the deployed build and `tls-policy.yaml` revision. A browser/CLI smoke test or provisioning success is not TLS evidence. Evidence is reused across flavors only where the deployed TLS settings and termination path are equivalent. Frontend Route and Gateway rows are **pending** [Open: §1]; the gate cannot pass while a required row has no confirmed producer. NetBox's code default does not close the support decision [Open: §2]; ai-grid is a scope decision, not covered evidence | OSAC CI owner |
+| QG-02 | FR-2, FR-4 | IC-3 | Every cell in `required_evidence.json` (stable ID, expected outcome, producing job) has a retained pass *and* fail result for the deployed build and `tls-policy.yaml` revision. A browser/CLI smoke test or provisioning success is not TLS evidence. Evidence is reused across flavors only where the deployed TLS settings and termination path are equivalent. Frontend Route and Gateway rows are **blocked** pending the OSAC-9595 producer confirmation (the gate's owner is decided: OSAC CI); the gate cannot pass while a required row has no confirmed producer. NetBox is at the floor by design decision — no exception without a release-supported deployment evidencing a TLS 1.2-only terminator; ai-grid is outside the OSAC-owned floor, not covered evidence | OSAC CI owner |
 
 ## Gaps
 

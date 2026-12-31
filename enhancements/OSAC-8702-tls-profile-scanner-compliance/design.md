@@ -134,10 +134,16 @@ installs only (upgrade enforcement deferred until upgrade support lands).
   (fulfillment stragglers, operator clients and servers, CSI,
   metering/notifications, bare-metal
   `nico`/`secretapi`/`installation_setting`). The ai-grid BFF is vendored
-  third-party code and is not edited; reviewers decide between
-  documenting its TLS requirement or an exception entry. The BMC client
+  third-party code, is not edited, and sits **outside the OSAC-owned
+  floor**: its TLS termination belongs to its vendoring AI Grid
+  deployment and is documented as a deployment-guide prerequisite, not
+  carried as an OSAC exception entry. The BMC client
   keeps a TLS 1.2 exception (failure surface in the table below); the
-  NetBox client moves to the floor (see Open questions). The
+  NetBox client moves to the floor — TLS 1.3, no exception: an
+  exception requires a release-supported deployment whose configured
+  NetBox HTTPS endpoint cannot offer TLS 1.3, evidenced from the
+  endpoint's actual TLS terminator (an application-version requirement
+  is not a TLS 1.2 commitment). The
   `osac-tls-floor` pre-commit hook is the explicit-literal regression
   guard — gosec G402's floor is hard-coded to TLS 1.2 and cannot be
   raised — with a same-line nolint escape for registered exception
@@ -162,8 +168,8 @@ installs only (upgrade enforcement deferred until upgrade support lands).
 ### Gotchas
 
 - The AAP client moves to the floor on the PRD's assumption that
-  supported AAP negotiates TLS 1.3; failures enter exception review (see
-  Open questions). Strimzi forbids `ssl.*` in broker config *except* the
+  supported AAP negotiates TLS 1.3; failures enter exception review
+  (qualification tracked at OSAC-9592). Strimzi forbids `ssl.*` in broker config *except* the
   TLS-version keys — documented, not obvious.
 
 ## Validation Strategy
@@ -172,6 +178,20 @@ Unit: shared package and adversarial TLS 1.2-only peers per client.
 Integration: webhook/metrics floors, chart configs via `helm template`.
 E2E/CI: the scan job against a full install — details in
 [testplan.md](testplan.md).
+
+**Frontend evidence ownership (decided):** OSAC CI owns the frontend
+TLS evidence gate for every in-scope entry point on supported fresh
+installs (sign-in and API/CLI access ride these paths; OpenShift
+enforcement alone leaves them unverified). Edge/reencrypt Routes are
+probed at the Route hostname with the router's effective profile
+recorded, router→backend TLS recorded separately (UI edge, Keycloak
+reencrypt); passthrough/Gateway API entries verify, at the real entry
+hostname, the component that actually terminates TLS (bundled Envoy or
+the CIO Gateway) — never assuming the router's profile. Route and
+Gateway maintainers confirm their deployment settings; the
+per-entry-point CI producer confirmation in the flavor matrix is
+tracked at OSAC-9595. Until that lands, frontend coverage is missing,
+not out of scope.
 
 ## Alternatives
 
@@ -190,37 +210,11 @@ E2E/CI: the scan job against a full install — details in
 
 ## Tech debt management
 
-None.
+| Deferred item | Jira | Reason |
+|---|---|---|
+| Frontend Route/Gateway CI-producer confirmation per entry point in the flavor matrix | [OSAC-9595](https://redhat.atlassian.net/browse/OSAC-9595) | OSAC CI owns the shared frontend evidence gate (decided above); the per-Route/Gateway producing job is confirmed there. Until it lands, frontend coverage is missing, not out of scope, and QG-02 cannot pass. |
+| AAP 0.7 support matrix (bundled vs. external, patch boundaries) and QG-01 qualification evidence | [OSAC-9592](https://redhat.atlassian.net/browse/OSAC-9592) | The approved matrix is maintained by osac-aap; the bundled pin and OSAC-5663 do not establish it. QG-01 stays open until every required configuration has retained evidence of the OSAC client negotiating TLS 1.3 at its configured endpoint, launching a job, and polling it to success; a confirmed incompatibility triggers separate exception review. |
 
 ## Open questions
 
-1. **Ingress profile ownership.** Proposed: OSAC CI retains frontend TLS
-   evidence per in-scope entry point on supported fresh installs (PRD
-   sign-in and API/CLI access ride these paths; OpenShift enforcement
-   alone leaves them unverified). Edge/reencrypt Routes: probe the Route
-   hostname, record the router's effective profile; reencrypt
-   router→backend TLS recorded separately (inventory: UI edge, Keycloak
-   reencrypt). Passthrough/Gateway API: verify at the real entry
-   hostname the component that actually terminates TLS (bundled Envoy
-   or the CIO Gateway) — never assume the router's profile. Close when
-   osac-operator confirms a CI owner and job per
-   Route/Gateway path in the flavor matrix (proposed: one OSAC CI owner
-   for the shared gate; Route and Gateway maintainers confirm their
-   settings); until then frontend coverage is missing, not out of scope.
-   *Owner: osac-operator team.* *Impact: scan scope, CI matrix, FR-2.*
-2. **NetBox exception.** Default: TLS 1.3, no exception; the BMC
-   exception does not cover NetBox. An exception requires a
-   release-supported deployment whose configured NetBox HTTPS endpoint
-   cannot offer TLS 1.3, evidenced from the endpoint's actual TLS
-   terminator — the application-version requirement is not a TLS 1.2
-   commitment. *Owner: bare-metal team.* *Impact: NetBox client
-   minimum and exception list (FR-7).*
-3. **AAP support scope.** Requires a maintained, approved OSAC 0.7
-   support matrix distinguishing bundled and external AAP and stating
-   patch boundaries — the bundled pin and OSAC-5663 do not establish it;
-   closes when maintainers link the approved scope. QG-01 stays open
-   until every required configuration has retained evidence of the OSAC
-   client negotiating TLS 1.3 at its configured endpoint, launching a
-   job, and polling it to success. A confirmed incompatibility triggers
-   separate exception review; missing evidence is neither a pass nor
-   grounds for an exception. *Owner: osac-aap team.* *Impact: QG-01.*
+None.
