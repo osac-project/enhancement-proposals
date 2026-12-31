@@ -36,6 +36,11 @@ its ComputeInstance alone leaves a ready snapshot available for recovery.
 Deleting the Kubernetes `VolumeSnapshot`, including during whole-VM
 cleanup, removes the underlying storage snapshot. [User]
 
+Volume snapshots inherit the source volume's tenant and project. Only
+authorized users and services within that scope can view, use, or delete
+them. Snapshots retain this scope after the source volume or ComputeInstance
+is deleted. [User]
+
 ## Out of Scope
 
 - Whole-VM snapshot and restore orchestration, including VM power state and
@@ -106,9 +111,10 @@ cleanup, removes the underlying storage snapshot. [User]
 
 ## Dependencies
 
-- A Cloud Infrastructure Admin provides the `VolumeSnapshotClass` for the
-  OSAC CSI driver on the VMaaS workload cluster with the deletion policy
-  set to `Delete`. [User]
+- OSAC automatically provisions and manages a matching `VolumeSnapshotClass`
+  with the `Delete` policy for supported storage tiers on VMaaS workload
+  clusters. Snapshot class provisioning and cleanup follow the tenant
+  storage lifecycle. [User]
 - The storage backend must support snapshots of disks in use and provisioning
   new volumes from snapshots. [Clarify: R1.Q1]
 - OSAC-Storage coordinates shared snapshot support with the CaaS effort.
@@ -123,6 +129,6 @@ cleanup, removes the underlying storage snapshot. [User]
 ## Provenance
 
 Authored: respond @ prd 0.13.1 - 65f7773, workspace OSAC-9185-vmaas-disk-registration @ 7e81224f9
-Phases: draft, revise, revise, revise, revise, respond, respond, respond
+Phases: draft, revise, revise, revise, revise, respond, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
