@@ -115,8 +115,13 @@ installs only (upgrade enforcement deferred until upgrade support lands).
 
 ## Deployment
 
-- `osac-infra` chart: TLS-floor settings for Keycloak, Postgres, OpenBao,
-  and Kafka (exact keys per service are recorded in the design research).
+- `osac-infra` chart, fresh installs serve TLS 1.3 only: Keycloak
+  `KC_HTTPS_PROTOCOLS=TLSv1.3`, PostgreSQL
+  `ssl_min_protocol_version = 'TLSv1.3'`, OpenBao
+  `tls_min_version = "tls13"` in the listener HCL, and Strimzi Kafka
+  `ssl.enabled.protocols`/`ssl.protocol: TLSv1.3` in `spec.kafka.config`
+  (Strimzi's allowed `ssl.*` exception). Asserted by the offline render
+  check (`scripts/test-tls-floor-render.py`).
 - Customer-managed Keycloak/OpenBao/Postgres/Kafka: the floor is a
   documented deployment-guide prerequisite — instances must offer TLS 1.3
   (customer-hardware exceptions are out of scope).
@@ -129,7 +134,12 @@ installs only (upgrade enforcement deferred until upgrade support lands).
   `MinTLSVersion`/`NewServerTLSConfig`/`NewClientTLSConfig` plus
   `RegisterException` and `NewExceptionTLSConfig(targetID)`: the minimum
   comes from the registered entry and an unregistered target panics, so
-  drift surfaces in tests. `tls-policy.yaml`; `tls-compliance.md`; the
+  drift surfaces in tests. Binding: the exception site's owning
+  component calls `RegisterException(targetID, minimum, reason, owner)`
+  from package init (the BMC client first) and dials via
+  `NewExceptionTLSConfig(targetID)`; the drift check compares runtime
+  registrations against `tls-policy.yaml` and the published table, so
+  a one-sided entry fails the gate. `tls-policy.yaml`; `tls-compliance.md`; the
   CI TLS-scan job (OSAC CI owner) with per-target evaluation and drift
   checks.
 - **Changed:** every component replaces hand-rolled `tls.Config` with the
@@ -137,15 +147,12 @@ installs only (upgrade enforcement deferred until upgrade support lands).
   (fulfillment stragglers, operator clients and servers, CSI,
   metering/notifications, bare-metal
   `nico`/`secretapi`/`installation_setting`).
-- **Storage endpoints (in scope: protocol floor only, cert validation
-  stays with OSAC-8236):** the TLS-terminating storage surfaces are the
-  csi-backends VAST NFS HAProxy listener (`:8443`,
-  `ssl-min-ver TLSv1.3` already pinned in the chart) and the
-  `csi-grpc-tls` Service; the node-side vendor path is plaintext gRPC
-  over unix sockets (inherently secure, no TLS to floor), and the
-  operator's `vast/nfs` vendor-controller routes ride the operator's
-  already-floored client configs. The scan probes the TLS-terminating
-  storage endpoints; storage certificate validation is not touched. The ai-grid BFF is vendored
+- **Storage endpoints (protocol floor only; cert validation stays with
+  OSAC-8236):** the TLS-terminating surfaces are the csi-backends VAST
+  NFS HAProxy (`:8443`, `ssl-min-ver TLSv1.3` pinned in the chart) and
+  the `csi-grpc-tls` Service — the scan probes both. The node-side
+  vendor path is plaintext gRPC over unix sockets (no TLS to floor);
+  the operator's `vast/nfs` routes ride the floored client configs. The ai-grid BFF is vendored
   third-party code, is not edited, and sits **outside the OSAC-owned
   floor**: its TLS termination belongs to its vendoring AI Grid
   deployment and is documented as a deployment-guide prerequisite, not
@@ -192,30 +199,26 @@ E2E/CI: the scan job against a full install — details in
 [testplan.md](testplan.md).
 
 **Frontend evidence ownership (decided):** OSAC CI owns the frontend
-TLS evidence gate for every in-scope entry point (sign-in and API/CLI
-access ride these paths; OpenShift enforcement alone leaves them
-unverified). Edge/reencrypt Routes are probed at the Route hostname
-(router's effective profile recorded; router→backend TLS recorded
-separately); passthrough/Gateway API entries verify, at the real entry
-hostname, the component that actually terminates TLS — never assuming
-the router's profile. The per-entry-point CI producer confirmation is
-tracked at OSAC-9595; until it lands, frontend coverage is missing,
-not out of scope.
+TLS evidence gate for every in-scope entry point (OpenShift enforcement
+alone leaves them unverified). Edge/reencrypt Routes are probed at the
+Route hostname (router→backend TLS recorded separately);
+passthrough/Gateway API entries verify the component that actually
+terminates TLS at the real entry hostname — never assuming the
+router's profile. Producer confirmation is tracked at OSAC-9595; until
+it lands, frontend coverage is missing, not out of scope.
 
 ## Alternatives
 
-- **Do nothing.** Rejected: a regression that silently lowers a TLS floor
-  would ship unnoticed, and the platform cannot answer basic compliance
-  questions about its endpoints and clients.
+- **Do nothing.** Rejected: a silent TLS-floor regression would ship
+  unnoticed, and compliance questions go unanswered.
 - **testssl.sh as the scanner.** Rejected: exit codes signal run
   completion, not compliance — OSAC would own the gating logic.
-- **Per-component TLS configs, no shared package.** Rejected: ~40 sites to
-  keep in sync and no single choke point. Related shapes rejected with
-  it: relying on the OpenShift cluster TLS profile (it governs only
-  ingress, control plane, and kubelet — never OSAC workloads) and
-  expressing exceptions as Helm values (the list is a published
-  compliance statement consumed by CI, best kept in a reviewable repo
-  file).
+- **Per-component TLS configs, no shared package.** Rejected: ~40 sites
+  to keep in sync, no single choke point. Rejected with it: relying on
+  the OpenShift cluster TLS profile (governs only ingress, control
+  plane and kubelet — never OSAC workloads) and exceptions as Helm
+  values (the list is a published compliance statement consumed by CI,
+  best kept in a reviewable repo file).
 
 ## Tech debt management
 

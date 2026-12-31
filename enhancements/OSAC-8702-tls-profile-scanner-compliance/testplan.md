@@ -3,10 +3,10 @@
 ## Overview
 
 - **Feature:** OSAC-8702 — TLS profile and scanner compliance
-- **Total test cases:** 29 (parameterized rows counted individually; see
+- **Total test cases:** 31 (parameterized rows counted individually; see
   the note under the Test Case Index)
 - **Requirements covered:** 8 of 8
-- **Interface changes covered:** 3 of 3
+- **Interface changes covered:** 4 of 4
 
 Interface Change identifiers (surfaced in the design's API and Access
 Changes table and Deployment/Implementation sections):
@@ -80,7 +80,7 @@ the owning ticket.
 | Path (outbound clients) | Flavor | Test | CI job |
 |---|---|---|---|
 | operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, `createGrpcConn`, gateway path), operator → AAP, operator → Assisted Service ignition, CSI → fulfillment (vendor proxy: scope decision — plaintext gRPC over unix sockets, inherently secure), metering/notifications → Kafka, notifications gRPC/HTTP/webhook, fulfillment m360/MCP/kafka_tool, bare-metal nico/secretapi/installation_setting | all flavors (clients are compiled into shared binaries) | TC-FR4-03 | **Canonical tier: unit + component integration.** Suite: each component's existing Go test suite (`go test ./...` per module from its directory; the operator's TLS/trust paths additionally run Kind integration per operator guidance). Command: the component PR-CI jobs that already exist; the TLS-scan jobs are *proposed* and created with OSAC-9594. Deps: adversarial TLS 1.2-only peers over the real construction path (nothing faked at the TLS layer); metering Kafka paths also run against the real bundled Kafka in the component integration suite per metering guidance. Owner: [DEV] OSAC-9583/9584/9585. Status: proposed (cases land with each migration story) |
-| BMC client, NetBox client | BMaaS full install | TC-FR6-* (E2E), TC-FR7-* (unit/integration) | `e2e-bmaas-full-install.yml` for TC-FR6-01/02 (contract tier: client test double with a real TLS terminator per BMF guidance); TC-FR7-* in the BMF component suite. Owner: [DEV] OSAC-9586 (BMC) / OSAC-9585 (NetBox); [QE] gate on the bmaas run. Status: proposed |
+| BMC client, NetBox client | BMaaS full install / component suites | TC-FR6-01 (E2E), TC-FR6-02 (contract: client test double with a real TLS terminator), TC-FR6-03 (E2E: below-floor BMC double deployed in the bmaas flavor, real projection chain), TC-FR7-* (component integration: NetBox double with a real TLS terminator) | `e2e-bmaas-full-install.yml` for TC-FR6-01/03 (proposed extension with the BMC-failure fixture); TC-FR6-02 and TC-FR7-* in the BMF component suite (`go test ./...`). Owner: [DEV] OSAC-9586 (BMC) / OSAC-9585 (NetBox); [QE] gate on the bmaas run. Status: proposed |
 | Frontend: Route edge/reencrypt hops (UI edge, Keycloak reencrypt when configured) | per flavor | TC-FR3-02 | **Blocked** — OSAC CI owns the gate (design, Validation Strategy); the per-path producing job is confirmed under [OSAC-9595](https://redhat.atlassian.net/browse/OSAC-9595). Tier: E2E. Owner: [QE] gate / [DEV] OSAC CI job. Prereq: fresh install in the flavor. Real TLS termination at the probed hostname. |
 | Frontend: Gateway API entry (actual terminator: bundled Envoy or the CIO Gateway) | per flavor | TC-FR3-02 | **Blocked** — same owner and confirmation path under OSAC-9595. Tier: E2E. Owner: [QE] gate / [DEV] OSAC CI job. Real terminator probed at the entry hostname, never the router's profile assumed. |
 | ai-grid BFF clients (vendored third-party, `ai-grid-cloud/ai-grid-provider-console`) | — | — | **Out of scope (decided)** — vendored third-party code outside the OSAC-owned floor; its TLS termination belongs to the vendoring AI Grid deployment and is documented as a deployment-guide prerequisite. No OSAC exception entry, no OSAC-owned test; the cell stays visible so the boundary is explicit |
@@ -126,6 +126,7 @@ toward the total and the priority/automation counts.
 | TC-FR5-02 | Connectivity to supported external services succeeds at TLS 1.3 | — | high | E2E | [QE] gate; [DEV] connectivity fixtures |
 | TC-FR6-01 | BMC at TLS 1.2 provisions; exception entry complete | — | high | E2E (bmaas full install) | [QE] gate; [DEV] BMC exception story (OSAC-9586) |
 | TC-FR6-02 | BMC below TLS 1.2 fails with actionable firmware message | — | critical | contract (client test double with a real TLS terminator) | [DEV] BMC exception story (OSAC-9586) |
+| TC-FR6-03 | Below-floor BMC failure projects to BareMetalInstance and ClusterOrder conditions (E2E) | — | critical | E2E (bmaas full install) | [QE] gate; [DEV] fixture (OSAC-9586) |
 | TC-FR7-01 | NetBox client connects at TLS 1.3 | — | high | component integration | [DEV] BMF migration story (OSAC-9585) |
 | TC-FR7-02 | NetBox client refuses TLS 1.2-only peers | — | medium | unit | [DEV] BMF migration story (OSAC-9585) |
 | TC-NFR1-01 | Tenant login and CLI access unaffected by the floor | — | critical | E2E | [QE] gate (non-regression, OSAC-9589) |
@@ -410,8 +411,25 @@ validation stays with OSAC-8236.
 |-----------------|----------|------------|
 | — | high | automated |
 
-**Steps:** 1. Configure OSAC against an external (non-bundled) instance of each supported service offering TLS 1.3 → 2. Exercise the integration (login, secret read, DB query, Kafka produce/consume)
-**Expected:** Each integration succeeds with the OSAC client at the TLS 1.3 floor; no TLS-version errors in logs
+**Suite:** the external-services lab profile (the edge-16 fixture
+pack: containerized Keycloak 8443, OpenBao 8200, PostgreSQL 5432,
+Kafka 9092 on the bridge host; values from the external-services
+support guide, §2.2 option-1 CA alignment). **Command:** the vmaas
+full-install workflow with the external values file (proposed
+extension carrying the fixture; lands with OSAC-9589's non-regression
+journey). **Dependencies:** all real — real external instances,
+real OSAC clients; only the instances' placement (test host) is
+lab-local.
+
+**Steps:** 1. Install with `keycloak.enabled=false` and the
+external-instance values (Keycloak, OpenBao, PostgreSQL, Kafka) →
+2. Exercise: UI login (browser OIDC code flow against external
+Keycloak), tenant secret read (controller → external OpenBao), a
+fulfillment API request backed by external PostgreSQL, and an event
+produce/consume through external Kafka
+**Expected:** Each integration succeeds with the OSAC client at the
+TLS 1.3 floor; no TLS-version errors in component logs; the scan
+records the external-facing client evidence
 
 ### FR-6: BMC exception with actionable failure
 
@@ -432,22 +450,45 @@ validation stays with OSAC-8236.
 
 **Steps:** 1. Provision against a BMC offering only TLS 1.0/1.1
 
-**Harness boundary (contract tier):** the client-level test drives the
-bare-metal client against a BMC test double with a real TLS terminator;
-it asserts the client's error surface — the TLS handshake failure is
-wrapped into the provision error that feeds the BareMetalInstance
-`Allocated` condition. The **cross-component ClusterOrder projection**
-(the condition and its wrapping ClusterOrder surface) is asserted by
-the E2E companion run in TC-FR6-01's bmaas full-install flavor, where
-the real projection chain runs.
+**Harness boundary (canonical tier: contract):** the client-level test
+drives the bare-metal client against a BMC test double with a real TLS
+terminator. It asserts only the client's error surface — the TLS
+handshake failure wrapped into the provision error that feeds the
+`Allocated` condition. The cross-component projection is TC-FR6-03's
+boundary, not this one's.
 
 **Expected (contract tier):** the client fails with an error carrying
 the BMC address, the TLS 1.2 minimum, and the firmware-upgrade
-guidance; the error surface is exactly what the `Allocated` condition
-(reason `Retrying`) renders. **Expected (E2E, with TC-FR6-01):** both
-surfaces show the message — the BareMetalInstance condition and its
-ClusterOrder projection. The BareMetalHost status is never the
-asserted surface (the BMH does not exist when assignment fails).
+guidance — exactly the surface the `Allocated` condition (reason
+`Retrying`) renders. The BareMetalHost status is never asserted (the
+BMH does not exist when assignment fails).
+
+#### TC-FR6-03: Below-floor BMC failure projects to both conditions (E2E)
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| — | critical | automated |
+
+**Suite:** `e2e-bmaas-full-install.yml` (proposed extension carrying
+the BMC-failure fixture; lands with OSAC-9586).
+**Command:** the bmaas full-install workflow's standard run (repo
+root, normal trigger).
+**Prerequisites:** fresh bmaas full install; a deployed **test BMC
+double offering only TLS 1.0/1.1** (a small TLS server fixture in the
+test namespace with a pinned below-floor `ssl-min-ver`), registered as
+the target host's BMC address; **real** projection chain (BMF
+operator, BareMetalInstance controller, ClusterOrder controller) —
+faked only at the BMC endpoint itself.
+
+**Steps:** 1. Create a ClusterOrder whose target host resolves to the
+below-floor BMC double → 2. Wait for the provision attempt to fail →
+3. Read the BareMetalInstance `Allocated` condition and the wrapping
+ClusterOrder condition
+**Expected:** the `Allocated` condition (reason `Retrying`) carries the
+BMC address, the TLS 1.2 minimum, and the firmware-upgrade guidance;
+the **ClusterOrder condition projects the same message**; the
+BareMetalHost status is absent. This is the only case asserting the
+cross-component projection.
 
 ### FR-7: NetBox at the floor
 
@@ -457,8 +498,17 @@ asserted surface (the BMH does not exist when assignment fails).
 |-----------------|----------|------------|
 | — | high | automated |
 
-**Steps:** 1. Point the NetBox client at a TLS 1.3-capable NetBox
-**Expected:** Inventory operations succeed with the client at the floor; no NetBox exception entry exists in `tls-policy.yaml`
+**Suite:** the BMF component integration suite against the NetBox
+test double (a TLS 1.3-capable NetBox API double in the component
+test harness). **Command:** `go test ./...` from the
+bare-metal-fulfillment-operator directory. **Dependencies:** real
+client construction path; the NetBox endpoint is a controlled double
+with a real TLS terminator.
+
+**Steps:** 1. Start the NetBox double serving TLS 1.3 → 2. Configure
+the NetBox client (endpoint, token, CA) → 3. Run an inventory sync
+**Expected:** Inventory operations succeed with the client at the
+floor; no NetBox exception entry exists in `tls-policy.yaml`
 
 #### TC-FR7-02: NetBox client refuses TLS 1.2-only peers
 
@@ -466,8 +516,14 @@ asserted surface (the BMH does not exist when assignment fails).
 |-----------------|----------|------------|
 | — | medium | automated |
 
-**Steps:** 1. Point the NetBox client at a TLS 1.2-only peer
-**Expected:** The client refuses the handshake; the inventory sync fails with a TLS-version error, not a generic timeout. A deployment that requires TLS 1.2 NetBox goes through exception review with its own evidence
+**Suite:** same component suite; the double reconfigured with
+`ssl-min-ver TLSv1.2`. **Command:** `go test ./...` (same workdir).
+**Steps:** 1. Restart the NetBox double offering only TLS 1.2 → 2. Run
+the inventory sync
+**Expected:** The client refuses the handshake; the inventory sync
+fails with a TLS-version error, not a generic timeout. A deployment
+that requires TLS 1.2 NetBox goes through exception review with its
+own evidence
 
 ### NFR-1: Floor invisible to TLS 1.3-capable tenants
 
@@ -503,12 +559,12 @@ All interface changes are exercised by test cases.
 
 | Metric | Count |
 |--------|-------|
-| Total test cases | 30 |
+| Total test cases | 31 |
 | Critical | 8 |
 | High | 17 |
 | Medium | 4 |
 | Low | 0 |
-| Automated | 27 |
+| Automated | 29 |
 | Manual | 2 |
 | Requirements with test cases | 8 / 8 |
-| Interface changes with test cases | 3 / 3 |
+| Interface changes with test cases | 4 / 4 |
