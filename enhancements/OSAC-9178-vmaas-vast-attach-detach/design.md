@@ -19,7 +19,7 @@ This design adds volume attachment management to Fulfillment. A new `VolumeAttac
 
 kubevirt starts a VM by scheduling its launcher pod. Kubernetes creates a VolumeAttachment object for that node. external-attacher calls the driver's `ControllerPublishVolume`. The driver calls `VolumeAttachments.Create`, then polls `Get` until the binding is terminal.
 
-Fulfillment validates the request and writes the binding row in PENDING state. Its reconciler projects the row to a hub `VolumeAttachment` CR. The operator's attachment controller moves the binding to ATTACHING, reads backend credentials and calls the vendor `ControllerPublishVolume`. Its feedback controller writes the result back through the `VolumeAttachments` service. The publish context comes from the vendor publish response. The operator writes it into the binding status, and Get returns it at READY. When the vendor returns none, the volume's vendor context is the fallback. Node staging reads it from the response. Unpublish runs the same flow, driven by `VolumeAttachments.Delete`.
+Fulfillment validates the request and writes the binding row in PENDING state. Its reconciler projects the row to a hub `VolumeAttachment` CR. The operator's attachment controller moves the binding to ATTACHING, reads backend credentials and calls the vendor `ControllerPublishVolume`. Its feedback controller writes the result back through the `VolumeAttachments` service. The publish context comes from the vendor publish response. The operator writes it into the binding status, Get returns it at READY, and node staging reads it from the response. When the vendor returns none, the volume's vendor context is the fallback. Unpublish runs the same flow, driven by `VolumeAttachments.Delete`.
 
 ```mermaid
 flowchart LR
@@ -44,7 +44,7 @@ flowchart LR
     DRV -->|"attach done"| ATT
 ```
 
-The diagram shows the main attach flow. The Fulfillment call completes in milliseconds.
+The Fulfillment call completes in milliseconds.
 
 The sequence below numbers each call in the attach flow. The CSI call stays open until the binding is READY or FAILED. A FAILED poll returns a CSI error for that call. The operator keeps retrying, and the next attacher retry observes the newer state.
 
@@ -122,7 +122,7 @@ sequenceDiagram
 
 The binding state machine is PENDING → ATTACHING → READY → DELETING, mirroring the volume lifecycle. PENDING means the work has not started. ATTACHING and DELETING mean the operator is working. FAILED is retryable and re-enters the in-progress state. The volume record keeps its provisioning-only state machine and stores no attachment data. This replaces the publish-on-Volume-CR workflow of the storage control plane design (see see-also), following the `ExternalIPAttachment` pattern instead.
 
-The flow is identical on the hub and on a remote workload cluster. CLaaS pods drive the same flow — the trigger is pod scheduling rather than VM scheduling. Tracking composes two records: the binding holds volume-to-node state, and `ComputeInstance.status.volumes` holds volume-to-VM mapping. Queries join at the API layer.
+The flow is identical on the hub and on a remote workload cluster. CLaaS pods drive the same flow — the trigger is pod scheduling rather than VM scheduling. The binding holds volume-to-node state. `ComputeInstance.status.volumes` holds the VM-to-volume mapping. Each answers its own queries independently.
 
 ### Definitions
 
@@ -139,8 +139,8 @@ The flow is identical on the hub and on a remote workload cluster. CLaaS pods dr
 3. The volume record stores no attachment state. Attachment queries read the binding table.
 4. A volume with live bindings cannot be deleted. The guard rejects with `FailedPrecondition`.
 5. Binding operations validate tenant, project and node: the caller's project must match the volume's, and the node must belong to the volume's tenant.
-6. Create and Delete return after the row write. Binding rows survive restarts, and the operator re-reconciles.
-7. Unpublish never deletes the vendor volume. Only the volume deletion flow removes backing storage.
+6. Create and Delete return after the row write. Binding rows survive restarts.
+7. Unpublish never deletes the vendor volume. Only volume deletion removes backing storage.
 8. A binding in FAILED state is retried with exponential backoff.
 9. Create validates and inserts under a shared lock on the volume row. A concurrent delete cannot interleave.
 10. The operator serializes vendor operations per binding. Unpublish waits for in-flight publish.
@@ -165,7 +165,7 @@ Binding state transitions emit events through the new payload field. FAILED carr
 
 ## Security
 
-Requests validate IDs, capability, and volume state. Reads inherit volume reads, and mutations are restricted to the CSI driver this increment, so no new access surface appears. Admins read attachments through the private `VolumeAttachments` API, inheriting volume read permissions. Any authorized caller gets identical behavior, so future consumers reuse it unchanged. Tenant and project come from the caller identity, never from request fields. The publish context is opaque and credential-free. The operator reads backend credentials from the hub Secret, as the volume controller does. The hub holds one wide credential set per backend for all tenants.
+Requests validate IDs, capability, and volume state. Reads inherit volume reads, mutations are restricted to the CSI driver this increment. Admins read attachments through the private `VolumeAttachments` API, inheriting volume read permissions. The caller's identity authorizes against the volume's tenant. The binding inherits tenant and project from the volume_context. The publish context is opaque and credential-free. The operator reads backend credentials from the hub Secret. The hub holds one wide credential set per backend for all tenants.
 
 ## Scale
 
@@ -173,18 +173,18 @@ N/A: attach and detach run at VM lifecycle frequency. Each is a row write plus a
 
 ## Upgrade and Compatibility
 
-The schema changes are additive: three new tables, one CRD, one event payload field. Deploy fulfillment-service before the driver. Until then publish returns `Unimplemented` and the attacher retries. The driver's direct vendor-proxy attach path is removed outright — clean cutover in one release, no transition flag.
+Schema changes are additive. Deploy fulfillment-service before the driver. Until then publish returns `Unimplemented` and the attacher retries. The driver's direct vendor-proxy attach path is removed outright — clean cutover in one release, no transition flag.
 
 Pre-cutover attachments have no binding rows. Their unpublish resolves to a missing binding and succeeds (Guard Rail 12). A vendor attachment can remain. The runbook stops VMs first or cleans orphans afterwards. No backfill.
 
 ## Deployment
 
-The driver chart sets the csi-attacher timeout and drops the vendor endpoint map. The acceptance environment provides the VAST prerequisites: NVMe driver and `nvme-cli` per node, storage-network reachability, a preconfigured subsystem, view and VIP pool.
+The driver chart sets the csi-attacher timeout and drops the vendor endpoint map. The acceptance environment provides NVMe driver, `nvme-cli`, storage-network reachability, a preconfigured subsystem, view and VIP pool.
 
 ## Implementation
 
 - New: the `VolumeAttachments` proto service, the `volume_attachments` tables with archived and active twins, a fulfillment reconciler that projects rows to CRs, the `VolumeAttachment` CRD with its attachment controller and feedback controller in the operator, and the event payload field.
-- Changed: the driver controller calls the new service and polls instead of proxying, the driver chart values, and the OPA policy entries for the new service, which follow the `Volumes` rules.
+- Changed: the driver controller calls the new service and polls instead of proxying, the driver chart values, and the OPA policy entries, which follow the `Volumes` rules. During CreateVolume, the driver stores `osac.tenant` and `osac.project` in the volumeContext. Kubernetes persists them on the PV and passes them back at publish time.
 
 Binding schema and errors:
 
@@ -200,7 +200,7 @@ service VolumeAttachments {
 }
 ```
 
-The driver derives the binding ID as `{volume-id}-{node-id}`. `Delete` and `Get` take this derived ID. `List` filters on volume and node ID via expression indexes. The uniqueness predicate is Guard Rail 1's partial unique index.
+The driver derives the binding ID as `{volume-id}-{node-id}`. `Delete` and `Get` take this derived ID. `List` filters on volume and node ID via expression indexes. The driver reads tenant and project from the CSI `volume_context`, stored on the PV during CreateVolume. Fulfillment validates them against the volume record.
 
 ```protobuf
 message VolumeAttachmentSpec {
@@ -266,19 +266,21 @@ status:
 - The CSI call stays open until the binding is terminal. external-attacher treats a timeout as "may be attached" and retries. Each retry resolves the existing binding.
 - A pending publish is cancelled by Delete, per the CSI negation rule. No cancel API exists.
 - VAST raw block supports RWX. The single-binding index is conditional on access mode, unlike the unconditional external-IP index.
+- StorageClass parameters carrying tenant and project are unavailable at publish time. The volume_context is the transport.
 - The driver runs on its current identity, authorized for the tenant's volume operations (Guard Rail 5). OSAC-9179 right-sizes this identity but does not gate this flow.
+- The reverse query (volume → VMs) is a ComputeInstance concern, not a binding concern.
 
 ## Validation Strategy
 
-- **Unit** — OPA allow and deny, binding validation including project match and the access-mode constraint, and controller projections.
-- **Contract** — The CSI sanity suite gains a fulfillment stub for publish and unpublish.
+- **Unit** — OPA allow/deny, binding validation including project match and the access-mode constraint, controller projections.
+- **Contract** — CSI sanity suite with a fulfillment stub for publish and unpublish.
 - **E2E** — One deployed VMaaS cluster with a real VAST block tier, both topologies: attach at VM start, read and write, detach on stop and delete, explicit delete cleanup, induced failure visibility, cross-tenant refusal, CSP-path regression. See [the test plan](testplan.md).
 
 ## Alternatives
 
-- **Internal StorageControlPlane verb service.** Fulfillment has no verb-service pattern. The resource reuses the GenericServer machinery and the driver's existing create dance.
-- **Publish state on the Volume CR.** Binding rows would need merge and split logic in the reconciler. Both existing attachment kinds use per-binding CRs.
-- **Do nothing (keep the direct vendor proxy).** Attach stays invisible to Fulfillment and fails on remote workload clusters.
+- **Internal verb service.** Fulfillment has no verb-service pattern. The resource reuses the GenericServer machinery.
+- **Publish state on the Volume CR.** Binding rows would need merge/split logic. Both existing attachment kinds use per-binding CRs.
+- **Do nothing.** Attach stays invisible to Fulfillment and fails on remote clusters.
 
 ## Tech debt management
 
@@ -297,8 +299,8 @@ None.
 
 ## Provenance
 
-Committed: commit @ design 0.19.0 - 65f7773, workspace design/OSAC-9178 @ 4945a7e (2 behind origin/main, dirty)
+Committed: commit @ design 0.19.0 - 65f7773, workspace design/OSAC-9178 @ a203228 (2 behind origin/main, dirty)
 
 > Authoring phases not recorded this session (commit-time snapshot only).
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"commit_only","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"4945a7e (dirty)","source_repo_branch":"design/OSAC-9178","commits_behind_main":2,"commits_ahead_main":19,"main_ref":"main","phases":["commit","commit","commit","commit"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"commit_only","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"a203228 (dirty)","source_repo_branch":"design/OSAC-9178","commits_behind_main":2,"commits_ahead_main":20,"main_ref":"main","phases":["commit","commit","commit","commit","commit"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->

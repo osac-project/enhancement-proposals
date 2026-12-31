@@ -4,10 +4,10 @@
 
 - **Feature:** OSAC-9178 — Volume attachment management (design:
   `vmaas-vast-attach-detach`)
-- **Total test cases:** 30
+- **Total test cases:** 31
 - **Requirements covered:** 14 of 14 (all PRD user stories)
 - **Interface changes covered:** 6 of 6
-- **Counting:** the index lists 25 test cases. Four are parameterized (TC-USTU1-01, TC-USTA2-01, TC-USTA3-01, TC-USCIA3-01) and expand to 30 executed cases.
+- **Counting:** the index lists 26 test cases. Four are parameterized (TC-USTU1-01, TC-USTA2-01, TC-USTA3-01, TC-USCIA3-01) and expand to 31 executed cases.
 
 Requirements are the PRD user stories: US-TU-1…5 (Tenant User), US-TA-1…3
 (Tenant Admin), US-CIA-1…5 (Cloud Infrastructure Admin), US-CPA-1 (Cloud
@@ -29,7 +29,7 @@ record carries no attachment data.
 |---|---|---|---|---|---|---|
 | Unit, fulfillment | TC-USTU1-02, TC-USTA2-01, TC-USTA2-02, TC-USTA3-01, TC-GRAIL-01 through TC-GRAIL-05 (binding validation, OPA, guard rails) | fulfillment-service team | `ginkgo run --timeout 10m internal/...` (focused suites) | `fulfillment-service/` | fakes | proposed |
 | Unit, operator | TC-USCIA1-01 (controller and feedback projection) | osac-operator team | `make test` (envtest) | `osac-operator/` | envtest hub | proposed |
-| Contract, CSI | TC-USTU1-02, TC-USTU4-02 (publish idempotency and missing-node unpublish against a fulfillment stub) | osac-csi-driver team | `make test` (CSI sanity) | `osac-csi-driver/` | fake vendor, fulfillment stub | proposed |
+| Contract, CSI | TC-USTU1-02, TC-USTU1-04, TC-USTU4-02 (volumeContext transport, publish idempotency, missing-node unpublish against a fulfillment stub) | osac-csi-driver team | `make test` (CSI sanity) | `osac-csi-driver/` | fake vendor, fulfillment stub | proposed |
 | E2E, deployed | TC-USTU1-01 through TC-USCPA1-01 (all remaining cases) | Storage QE team | `pytest tests/e2e/storage/test_volume_attachments.py -v` (proposed file) | `tests/e2e/` | real Fulfillment, real CSI, real VAST array | proposed |
 
 The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisioning but not the CSI-to-mounted-workload attach path, so this plan adds `test_volume_attachments.py` to that directory. Prerequisites for the deployed tier are QG-02 and QG-03. No case uses a faked storage backend.
@@ -40,6 +40,7 @@ The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisi
 |----|----------|----|----------|
 | TC-USTU1-01 | VM with VAST-backed boot or data disk attaches through Fulfillment (parameterized) | IC-4 | critical |
 | TC-USTU1-02 | Repeated publish for the same volume and node is idempotent | IC-1 | high |
+| TC-USTU1-04 | CreateVolume stores tenant and project in the volumeContext | IC-4 | high |
 | TC-USTU2-01 | Data written in the VM survives stop/start | IC-4 | critical |
 | TC-USTU3-01 | Stopping the VM unpublishes without data loss | IC-4 | critical |
 | TC-USTU4-01 | Deleting the VM leaves no binding behind | IC-4 | critical |
@@ -97,6 +98,15 @@ The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisi
 
 **Steps:** 1. Call `VolumeAttachments.Create` twice for the same volume and node with the same capability → 2. List the bindings for the volume
 **Expected:** The second Create returns the binding's current state with no error. The list shows exactly one live binding for the volume.
+
+#### TC-USTU1-04: CreateVolume stores tenant and project in the volumeContext
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-4 | high | automated |
+
+**Steps:** 1. Call CreateVolume with a StorageClass carrying tenant and project
+**Expected:** The response's volumeContext contains `osac.tenant` and `osac.project` with the correct values.
 
 ### US-TU-2: VM can write to and read from an attached VAST-backed disk
 
@@ -381,12 +391,12 @@ All interface changes are exercised by test cases.
 
 | Metric | Count |
 |--------|-------|
-| Total test cases | 30 |
+| Total test cases | 31 |
 | Critical | 14 |
-| High | 10 |
+| High | 11 |
 | Medium | 6 |
 | Low | 0 |
-| Automated | 30 |
+| Automated | 31 |
 | Manual | 0 |
 | Requirements with test cases | 14 / 14 |
 | Interface changes with test cases | 6 / 6 |
