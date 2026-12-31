@@ -197,7 +197,7 @@ This is an installation qualification test; the no-Fabric test-infra profile and
 |---|---|---|---|
 | IC-4 | critical | automated | [DEV] osac-operator — Envtest; [QE] VMaaS networking — E2E |
 
-**Steps:** 1. Create a VM with a valid K8S-only Subnet (`10.20.0.0/24`) and SecurityGroup → 2. Make the VM's NetworkAttachment Ready while its running VMI `status.interfaces` has no valid IPv4 on the `tenant` interface → 3. Reconcile the ComputeInstance and inspect `status.conditions[type=NetworkReady]` → 4. Add `10.20.0.10` to the VMI tenant interface's reported IPs and reconcile again.
+**Steps:** 1. Create a VM with a valid K8S-only Subnet (`10.20.0.0/24`) and SecurityGroup → 2. Make the VM's NetworkAttachment Ready while its running VMI `status.interfaces` has no valid IPv4 on the `primary` interface → 3. Reconcile the ComputeInstance and inspect `status.conditions[type=NetworkReady]` → 4. Add `10.20.0.10` to the VMI `primary` interface's reported IPs and reconcile again.
 **Expected:** After NetworkAttachment Ready but before address discovery, `ComputeInstance.status.conditions[type=NetworkReady].status` is not `True` and its reason is `WaitingForIPAddress`. Once `10.20.0.10` is reported within the Subnet CIDR, `NetworkReady=True` with reason `IPDiscovered`; the VMI has exactly one primary `l2bridge` interface.
 
 #### TC-IS6-02: Attachment failure is visible and deletion removes owned resources
