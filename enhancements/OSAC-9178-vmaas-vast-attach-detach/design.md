@@ -138,13 +138,13 @@ The flow is identical on the hub and on a remote workload cluster. CLaaS pods dr
 2. Create is idempotent. A repeated Create for the same volume and node returns the current binding state.
 3. The volume record stores no attachment state. Attachment queries read the binding table.
 4. A volume with live bindings cannot be deleted. The guard rejects with `FailedPrecondition`.
-5. Binding operations validate tenant, project and node: the caller's project must match the volume's, and the node must belong to the volume's tenant.
+5. Binding operations validate tenant, project, cluster and node: the project must match the volume's, and the node must belong to the volume's cluster.
 6. Create and Delete return after the row write. Binding rows survive restarts.
 7. Unpublish never deletes the vendor volume. Only volume deletion removes backing storage.
 8. A binding in FAILED state is retried with exponential backoff.
 9. Create validates and inserts under a shared lock on the volume row. A concurrent delete cannot interleave.
 10. The operator serializes vendor operations per binding. Unpublish waits for in-flight publish.
-11. A vendor call that exceeds its deadline moves the binding to FAILED with a timeout reason.
+11. A vendor call past its 5-minute deadline moves the binding to FAILED with a timeout reason.
 12. Delete of a missing binding succeeds, per CSI idempotency.
 
 
@@ -152,7 +152,7 @@ The flow is identical on the hub and on a remote workload cluster. CLaaS pods dr
 
 | Interface | Change | Permissions |
 |---|---|---|
-| IC-1 · `osac.private.v1.VolumeAttachments` service | Added. Create is publish, Delete is unpublish, Get polls and returns the publish context once READY, List filters by volume or node. | Reads for anyone who can read the volume. Create and Delete restricted to the CSI driver this increment. |
+| IC-1 · `osac.private.v1.VolumeAttachments` service | Added. Create is publish, Delete is unpublish, Get polls and returns the publish context at READY, List filters by volume or node. | Reads for anyone who can read the volume. Create and Delete restricted to the CSI driver this increment. |
 | IC-2 · `VolumeAttachment` CRD | Added. One CR per binding, with tenant and owner-reference annotations. | The operator reconciles it. No other writer. |
 | IC-3 · Event payload `volume_attachment` | Added. Transitions emit events. | Existing consumers. |
 | IC-4 · osac-csi-driver `ControllerPublishVolume` / `ControllerUnpublishVolume` | Changed. They call the new service and poll `Get` until terminal. Vendor proxy code and endpoint map are removed. | Unchanged. |
@@ -201,14 +201,15 @@ service VolumeAttachments {
 }
 ```
 
-The driver derives the binding ID as `{volume-id}-{node-id}`. `Delete` and `Get` take this derived ID. `List` filters on volume and node ID via expression indexes. The driver reads tenant and project from the CSI `volume_context`, stored on the PV during CreateVolume. Fulfillment validates them against the volume record. `VolumeCapability` and error codes are OSAC platform types defined in the fulfillment proto. The driver maps them to CSI at its own boundary.
+The driver derives the binding ID as `{volume-id}-{node-id}`. `Delete` and `Get` take this derived ID. `List` filters on volume, cluster and node ID. Fulfillment inherits the cluster from `volume.spec.cluster` and validates the node belongs to it. The driver reads tenant and project from the CSI `volume_context`, stored on the PV during CreateVolume. Fulfillment validates them against the volume record. `VolumeCapability` and error codes are OSAC platform types defined in the fulfillment proto. The driver maps them to CSI at its own boundary.
 
 ```protobuf
 message VolumeAttachmentSpec {
   VolumeLocalReference volume = 1;          // required, immutable
-  string node_id = 2;                       // required, immutable
-  VolumeCapability capability = 3;          // required, immutable
-  bool readonly = 4;                        // required, immutable
+  ClusterLocalReference cluster = 2;        // inherited from volume.spec.cluster
+  string node_id = 3;                       // required, immutable, unique within the cluster
+  VolumeCapability capability = 4;          // required, immutable
+  bool readonly = 5;                        // required, immutable
 }
 
 message VolumeAttachmentStatus {
@@ -251,12 +252,12 @@ status:
 
 | Failure | What happens | Recovery | What the user sees |
 |---|---|---|---|
-| Vendor controller unreachable | The binding enters FAILED with a reason. | The operator retries. | Error and reason on the binding, in events, and in VM storage status. |
-| Driver call times out at external-attacher | The binding was accepted before the timeout. | external-attacher retries. Create is idempotent. | The attach completes after the retry. |
+| Vendor unreachable | The binding enters FAILED with a reason. | The operator retries. | Error and reason on the binding, in events, and in VM storage status. |
+| Attacher timeout | The binding was accepted. | external-attacher retries. Create is idempotent. | Attach completes after the retry. |
 | Volume deleted while binding is live | The delete is rejected. | Unpublish first. | `FailedPrecondition` naming the binding. |
-| Fulfillment restarts mid-convergence | Binding rows persist. | The reconciler resumes. | The attach continues, no state lost. |
-| Operator restarts mid-publish | The CR persists. Vendor publish is idempotent. | Re-reconcile converges. | The attach completes. |
-| The node is gone while binding is live | Unpublish proceeds. Target absence does not block it. | The binding is archived. | No binding remains. |
+| Fulfillment restarts mid-convergence | Binding rows persist. | The reconciler resumes. | Attach continues, no state lost. |
+| Operator restarts mid-publish | The CR persists. Vendor publish is idempotent. | Re-reconcile converges. | Attach completes. |
+| Node gone while binding is live | Unpublish proceeds. Target absence does not block it. | The binding is archived. | No binding remains. |
 
 ### Gotchas
 
@@ -269,7 +270,7 @@ status:
 - VAST raw block supports RWX. The single-binding index is conditional on access mode, unlike the unconditional external-IP index.
 - StorageClass parameters carrying tenant and project are unavailable at publish. The volume_context is the transport.
 - The driver's current identity has cross-tenant Volume permissions — the same exposure as volume Create/Delete today. The binding inherits this limitation. OSAC-9179 closes it.
-- The reverse query (volume → VMs) is a ComputeInstance concern, not a binding concern.
+- The reverse query (volume → VMs) is a ComputeInstance concern, not a binding one.
 
 ## Validation Strategy
 
@@ -287,10 +288,10 @@ status:
 
 | Deferred item | Jira | Reason |
 |---|---|---|
-| Multi-attach: several live bindings | OSAC-5888 | Needs a runtime attach operation. The binding model supports it. |
+| Multi-attach: several live bindings | OSAC-5888 | Needs a runtime attach operation. The model supports it. |
 | Runtime attach/detach (hot-plug) | OSAC-5889 | Needs a trigger outside the VM lifecycle. |
 | Bare-metal delivery | OSAC-4605 | The binding model extends to BMaaS. |
-| Mutation permissions widen to volume-create | OSAC-5888 | Arrives with attaching existing disks to VMs or CLaaS. |
+| Mutation permissions widen to volume-create | OSAC-5888 | Arrives with attaching existing disks to VMs/CLaaS. |
 
 ## Open questions
 
@@ -300,8 +301,8 @@ None.
 
 ## Provenance
 
-Committed: commit @ design 0.19.0 - 65f7773, workspace design/OSAC-9178 @ 993dbbc (2 behind origin/main, dirty)
+Committed: commit @ design 0.19.0 - 65f7773, workspace design/OSAC-9178 @ af9fb24 (dirty)
 
 > Authoring phases not recorded this session (commit-time snapshot only).
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"commit_only","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"993dbbc (dirty)","source_repo_branch":"design/OSAC-9178","commits_behind_main":2,"commits_ahead_main":23,"main_ref":"main","phases":["commit","commit","commit","commit","commit","commit","commit","commit"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"commit_only","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"af9fb24 (dirty)","source_repo_branch":"design/OSAC-9178","commits_behind_main":0,"commits_ahead_main":9,"main_ref":"main","phases":["commit","commit","commit","commit","commit","commit","commit","commit","commit"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
