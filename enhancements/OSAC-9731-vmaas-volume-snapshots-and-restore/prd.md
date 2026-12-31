@@ -8,27 +8,29 @@
 
 ## Problem Statement
 
-Tenants can use OSAC CSI-backed disks on VMaaS workload clusters. Today, they
-lack an end-to-end way to capture a disk at a point in time and recover its
-data on a replacement disk. If a change damages the data, the tenant cannot
-recover the earlier contents through OSAC. Whole-VM recovery also depends on
-this disk-level capability.
+Today, when a Kubernetes `VolumeSnapshot` references an OSAC CSI-backed VM
+disk on a VMaaS workload cluster, OSAC cannot register and track the snapshot
+or fulfill the request on the storage backend. The OSAC CSI driver also
+lacks support for provisioning a replacement disk from that snapshot.
+These gaps prevent workloads from recovering a disk's point-in-time contents.
 
 ## In Scope
 
-OSAC 0.7 covers volume snapshots and provisioning replacement disks from
-snapshots for OSAC CSI-backed VM disks on VMaaS workload clusters. This
-includes disks attached to running VMs. The backend must support both
-operations, and the snapshot class must use the `Delete` policy.
-[Clarify: R1.Q1] [User]
+OSAC 0.7 extends the OSAC CSI driver, Fulfillment's private Volume API, and
+the OSAC Volume Operator to fulfill two storage requests on VMaaS workload
+clusters. Each starts with a Kubernetes resource already present on the
+cluster. [User]
 
-In the VMaaS workflow planned under
-[OSAC-55](https://redhat.atlassian.net/browse/OSAC-55), Tenant Users request
-a snapshot of their VM or restore it from a snapshot through the OSAC API,
-CLI, or console. KubeVirt requests disk snapshots through Kubernetes
-`VolumeSnapshot` resources and replacement disks through persistent volume
-claims (PVCs) that reference those snapshots. Tenants need no direct access
-to the workload cluster for either operation. [User]
+- **Snapshot** — A `VolumeSnapshot` references the persistent volume claim
+  (PVC) of an OSAC CSI-backed VM disk. OSAC registers the snapshot and
+  requests point-in-time capture on the storage backend, including when
+  the disk is attached to a running VM. [Clarify: R1.Q1] [User]
+- **Recovery** — A new PVC references a ready `VolumeSnapshot` as its data
+  source. OSAC provisions a replacement disk from that snapshot.
+  [Clarify: R1.Q2] [User]
+
+The backend must support both operations, and the snapshot class must use
+the `Delete` policy. [User]
 
 OSAC manages each volume snapshot as a distinct storage resource and is the
 source of truth for its lifecycle and status. Deleting the source volume or
@@ -43,6 +45,9 @@ is deleted. [User]
 
 ## Out of Scope
 
+- Workflows that submit the `VolumeSnapshot` or replacement PVC to the
+  workload cluster. This Feature adds no tenant actions or permissions to
+  initiate VM or volume snapshots or restores. [User]
 - Whole-VM snapshot and restore orchestration, including VM power state and
   whether KubeVirt reuses the original PVC names.
   [OSAC-55](https://redhat.atlassian.net/browse/OSAC-55) [Clarify: R1.Q2]
@@ -56,40 +61,34 @@ is deleted. [User]
 
 ## User Stories
 
-### Tenant User / Cloud Infrastructure Admin
-
-- As a Tenant User or Cloud Infrastructure Admin, I want to snapshot a disk
-  while the VM keeps running so that I have a recovery point before making
-  changes. [Clarify: R1.Q1]
-- As a Tenant User or Cloud Infrastructure Admin, I want to know why a disk
-  snapshot failed so that I can identify what to correct before retrying.
-  [Clarify: R2.Q1]
-
-### Tenant User
-
-- As a Tenant User, I want to know when a disk snapshot is ready so that
-  I can use it for recovery. [Clarify: R2.Q1]
-- As a Tenant User, I want a replacement disk provisioned from a snapshot
-  so that I can recover the data captured at that point in time. [Clarify: R1.Q2]
-- As a Tenant User, I want to delete disk snapshots I no longer need so that
-  I can keep only the recovery points I plan to use. [Clarify: R2.Q1]
-
 ### Cloud Infrastructure Admin
 
+- As a Cloud Infrastructure Admin, I want OSAC to automatically register
+  and manage every `VolumeSnapshot` for a supported OSAC CSI-backed VM disk
+  on a VMaaS workload cluster so that I can track its lifecycle in OSAC.
+  [User]
+- As a Cloud Infrastructure Admin, I want the OSAC CSI driver to report
+  snapshot readiness and failure reasons from OSAC to Kubernetes so that
+  I can tell when recovery is possible and diagnose failures.
+  [Clarify: R2.Q1] [User]
+- As a Cloud Infrastructure Admin, I want OSAC to provision a volume when
+  a new PVC references a ready snapshot so that the workload recovers the
+  disk contents captured at that point in time. [Clarify: R1.Q2] [User]
 - As a Cloud Infrastructure Admin, I want deleting a `VolumeSnapshot` to
   remove the corresponding OSAC and backend snapshots so that obsolete
   recovery points stop consuming storage. [Clarify: R2.Q1] [User]
 
 **Success criteria on a VMaaS workload cluster**
 
-- **Recovery** — Test the storage path independently of whole-VM restore.
-  Write and flush known data A to an OSAC CSI-backed disk attached to a
-  running VM. Create a Kubernetes `VolumeSnapshot` of the disk's PVC while
-  the VM keeps running. Once OSAC reports the snapshot as ready, overwrite
-  A with different data B on the source disk. Flush the write and read back
-  B from the source. Then create a new PVC that references the
-  `VolumeSnapshot` as its data source. Verify that the same location on the
-  replacement disk contains A and excludes B. [Clarify: R1.Q1] [User]
+- **Recovery** — The test runs independently of whole-VM restore. It writes
+  and flushes known data A to an OSAC CSI-backed disk attached to a running
+  VM, then supplies a `VolumeSnapshot` for the disk's PVC while the VM keeps
+  running. Verify that OSAC automatically registers the snapshot. Once OSAC
+  reports it as ready, overwrite A with different data B on the source disk.
+  Flush the write and read back B from the source. The test then supplies
+  a new PVC that references the `VolumeSnapshot` as its data source. Verify
+  that OSAC provisions a replacement disk and that the same location on it
+  contains A and excludes B. [Clarify: R1.Q1] [User]
 - **Failure reporting** — If snapshot creation fails, OSAC records and reports
   the failure and its cause. [Clarify: R2.Q1] [User]
 - **Status propagation** — The OSAC CSI driver communicates snapshot status
@@ -122,15 +121,16 @@ is deleted. [User]
 - OSAC-Storage coordinates shared snapshot support with the CaaS effort.
   VMaaS requires its own workload-cluster recovery check.
   [OSAC-4589](https://redhat.atlassian.net/browse/OSAC-4589)
-- KubeVirt relies on disk snapshot status to track readiness and failures
-  and on snapshot deletion for whole-VM cleanup.
-  [OSAC-55](https://redhat.atlassian.net/browse/OSAC-55) [User]
+- [OSAC-55](https://redhat.atlassian.net/browse/OSAC-55) will use these
+  storage operations for whole-VM snapshots and restores. KubeVirt will
+  rely on OSAC to report readiness and failures and to clean up deleted
+  snapshots. [User]
 
 ---
 
 ## Provenance
 
-Authored: respond @ prd 0.13.1 - 65f7773, workspace OSAC-9185-vmaas-disk-registration @ 7e81224f9
-Phases: draft, revise, revise, revise, revise, respond, respond, respond, respond, respond
+Authored: revise @ prd 0.13.1 - 65f7773, workspace OSAC-9185-vmaas-disk-registration @ 7e81224f9
+Phases: draft, revise, revise, revise, revise, respond, respond, respond, respond, respond, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
