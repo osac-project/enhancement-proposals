@@ -76,6 +76,9 @@ an exception entry, unreachable, or inconclusive — each fails the run.
 | Interface | Change | Permissions |
 |---|---|---|
 | `osac-installer` Helm values (`keycloak.extraEnv`, `bundledPostgres`, OpenBao listener HCL, `kafka.config`) | added TLS-floor settings for bundled services | installer admin |
+| `pkg/tlsconfig` Go module (workspace sibling) | new: `MinTLSVersion`, `NewServerTLSConfig`, `NewClientTLSConfig`, `RegisterException`, `NewExceptionTLSConfig` consumed by every component | Go module — no caller-facing permissions; internal code surface owned by wg-infra |
+| `tls-policy.yaml` + generated `tls-compliance.md` (repo files, IC-2) | new: the reviewed exception list / published compliance statement consumed by the drift check and rendered into docs | read by CI and docs readers; changed by PR review |
+| TLS-scan CI job + `tools/tls-scan/required_evidence.json` (IC-3) | new: per-target scan, drift check, retained evidence gate (workflows proposed in the testplan; created with the implementation) | the workflow identity (`create jobs.batch` + read-only wait/collect in the OSAC namespace) |
 
 No proto, REST, CRD, or CLI surface changes: fulfillment-service already
 rejects TLS 1.2, and extending that posture changes no request or
@@ -214,6 +217,14 @@ not out of scope.
 |---|---|---|
 | Frontend Route/Gateway CI-producer confirmation per entry point in the flavor matrix | [OSAC-9595](https://redhat.atlassian.net/browse/OSAC-9595) | OSAC CI owns the shared frontend evidence gate (decided above); the per-Route/Gateway producing job is confirmed there. Until it lands, frontend coverage is missing, not out of scope, and QG-02 cannot pass. |
 | AAP 0.7 support matrix (bundled vs. external, patch boundaries) and QG-01 qualification evidence | [OSAC-9592](https://redhat.atlassian.net/browse/OSAC-9592) | The approved matrix is maintained by osac-aap; the bundled pin and OSAC-5663 do not establish it. QG-01 stays open until every required configuration has retained evidence of the OSAC client negotiating TLS 1.3 at its configured endpoint, launching a job, and polling it to success; a confirmed incompatibility triggers separate exception review. |
+
+Boundaries that are **PRD exclusions, not deferred work**: upgrade
+enforcement (OSAC does not support in-place upgrades — PRD Out of
+Scope; enforcement is scoped when upgrade support lands, no Jira yet);
+customer-managed service exceptions (PRD Out of Scope — OSAC documents
+the requirement, it does not manage the instances); and the ai-grid BFF
+(scope decision above — outside the OSAC-owned floor, a deployment-guide
+prerequisite, not an OSAC exception or a deferred item).
 
 ## Open questions
 
