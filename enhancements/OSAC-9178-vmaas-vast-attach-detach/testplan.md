@@ -27,9 +27,9 @@ record carries no attachment data.
 
 | Tier | Cases | Owner | Suite and command | Directory | Dependencies | Status |
 |---|---|---|---|---|---|---|
-| Unit, fulfillment | TC-USTU1-02, TC-USTA2-01, TC-USTA2-02, TC-USTA3-01, TC-GRAIL-01 through TC-GRAIL-05 (binding validation, OPA, guard rails) | fulfillment-service team | `ginkgo run --timeout 10m internal/...` (focused suites) | `fulfillment-service/` | fakes | proposed |
+| Unit, fulfillment | TC-USTA2-01, TC-USTA2-02, TC-USTA3-01, TC-GRAIL-01 through TC-GRAIL-05 (binding validation, OPA, guard rails) | fulfillment-service team | `ginkgo run --timeout 10m internal/...` (focused suites) | `fulfillment-service/` | fakes | proposed |
 | Unit, operator | TC-USCIA1-01 (controller and feedback projection) | osac-operator team | `make test` (envtest) | `osac-operator/` | envtest hub | proposed |
-| Contract, CSI | TC-USTU1-02, TC-USTU1-04, TC-USTU4-02 (volumeContext transport, publish idempotency, missing-node unpublish against a fulfillment stub) | osac-csi-driver team | `make test` (CSI sanity) | `osac-csi-driver/` | fake vendor, fulfillment stub | proposed |
+| Contract, CSI | TC-USTU1-02, TC-USTU1-04, TC-USTU4-02 (volumeContext transport, publish idempotency, missing-node unpublish) | osac-csi-driver team | `make test` (CSI sanity) | `osac-csi-driver/` | fake vendor, fulfillment stub | proposed |
 | E2E, deployed | TC-USTU1-01 through TC-USCPA1-01 (all remaining cases) | Storage QE team | `pytest tests/e2e/storage/test_volume_attachments.py -v` (proposed file) | `tests/e2e/` | real Fulfillment, real CSI, real VAST array | proposed |
 
 The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisioning but not the CSI-to-mounted-workload attach path, so this plan adds `test_volume_attachments.py` to that directory. Prerequisites for the deployed tier are QG-02 and QG-03. No case uses a faked storage backend.
@@ -195,7 +195,7 @@ The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisi
 | Parameter | Expected Result |
 |-----------|-----------------|
 | a volume of tenant B | `NotFound`. Tenant B's volume keeps no new binding. |
-| a volume of tenant A in another project | `PermissionDenied` (or the same refusal code the volume API returns today). No binding is created. |
+| a volume of tenant A in another project | `PermissionDenied`. No binding is created. |
 
 #### TC-USTA2-02: Publish to a foreign node is refused
 
