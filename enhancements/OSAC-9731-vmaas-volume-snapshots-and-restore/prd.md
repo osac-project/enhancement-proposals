@@ -83,12 +83,13 @@ is deleted. [User]
 **Success criteria on a VMaaS workload cluster**
 
 - **Recovery** — Test the storage path independently of whole-VM restore.
-  Write and flush known data to an OSAC CSI-backed disk attached to a
+  Write and flush known data A to an OSAC CSI-backed disk attached to a
   running VM. Create a Kubernetes `VolumeSnapshot` of the disk's PVC while
-  the VM keeps running. Once OSAC reports the snapshot as ready, create a
-  new PVC that references the `VolumeSnapshot` as its data source. Read
-  the replacement disk and verify that its contents match the data written
-  and flushed before the snapshot. [Clarify: R1.Q1] [User]
+  the VM keeps running. Once OSAC reports the snapshot as ready, overwrite
+  A with different data B on the source disk. Flush the write and read back
+  B from the source. Then create a new PVC that references the
+  `VolumeSnapshot` as its data source. Verify that the same location on the
+  replacement disk contains A and excludes B. [Clarify: R1.Q1] [User]
 - **Failure reporting** — If snapshot creation fails, OSAC records and reports
   the failure and its cause. [Clarify: R2.Q1] [User]
 - **Status propagation** — The OSAC CSI driver communicates snapshot status
@@ -96,11 +97,12 @@ is deleted. [User]
   or failure reported by OSAC, including the reason for a failure.
   [Clarify: R2.Q1] [User]
 - **Source deletion** — Repeat the recovery check in two separate cases.
-  After the snapshot is ready, delete the detached source volume in one
-  case and the ComputeInstance in the other. Leave the `VolumeSnapshot`
-  in place. In each case, verify that OSAC still reports the same snapshot
-  ID as ready and that a new disk provisioned from it contains the captured
-  data. [User]
+  After verifying B on the source and before creating the replacement PVC,
+  detach and delete the source volume in one case and delete the
+  ComputeInstance in the other. Leave the `VolumeSnapshot` in place. In
+  each case, verify that OSAC still reports the same snapshot ID as ready.
+  Provision the replacement disk from that snapshot and verify that the
+  same location contains A and excludes B. [User]
 - **Snapshot deletion** — Use an OSAC CSI `VolumeSnapshotClass` with
   `deletionPolicy` set to `Delete`. Verify through Fulfillment’s private API
   that the snapshot is ready and record its OSAC ID. Delete the Kubernetes
@@ -129,6 +131,6 @@ is deleted. [User]
 ## Provenance
 
 Authored: respond @ prd 0.13.1 - 65f7773, workspace OSAC-9185-vmaas-disk-registration @ 7e81224f9
-Phases: draft, revise, revise, revise, revise, respond, respond, respond, respond
+Phases: draft, revise, revise, revise, revise, respond, respond, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
