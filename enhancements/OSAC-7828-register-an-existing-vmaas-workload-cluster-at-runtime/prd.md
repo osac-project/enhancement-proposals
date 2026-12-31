@@ -19,7 +19,7 @@ providers use a cluster dedicated to and optimized for tenant VM workloads.
 
 ## In Scope
 
-- For OSAC 0.6, runtime registration designates one existing OpenShift
+- Runtime registration designates one existing OpenShift
   Virtualization cluster as the installation's VMaaS target and supplies
   access credentials, including when the cluster is not registered with
   ACM. Providers can register MaaS Hubs and import spokes alongside the
@@ -28,13 +28,14 @@ providers use a cluster dedicated to and optimized for tenant VM workloads.
   Only authorized Cloud Provider Admins can register the target, view its
   registration details, or update its configuration through the UI, CLI,
   or API.
-- Registration verifies cluster identity, connectivity, required access and
-  existing VMaaS prerequisites. Admins can distinguish a usable registration
-  from a failed one and receive actionable errors identifying what needs
-  correction; registration does not provision or prepare the cluster.
+- OSAC reports whether it can use the registered target and gives admins
+  actionable errors when access fails. Registration does not provision or
+  prepare the cluster.
 - Credential updates take effect for the same registered cluster without
-  re-registration or rerunning the installer. Credentials are not disclosed
-  in read responses, UI details or logs.
+  re-registration or rerunning the installer. An unusable credential or one
+  pointing to a different cluster makes the connection unavailable until
+  the admin restores access. Credentials are not disclosed in read responses,
+  UI details or logs.
 - In this first increment, removal and replacement are rejected after
   successful registration, even when the cluster contains no OSAC-managed
   resources. Credential changes must not silently switch the target to a
@@ -79,7 +80,7 @@ including for an empty cluster.
   when the cluster is not registered with ACM, so that VMs can run on a
   cluster dedicated to and optimized for tenant workloads.
 - As a Cloud Provider Admin, I want to inspect registration details,
-  readiness and actionable validation errors so that I can determine
+  readiness and actionable connection errors so that I can determine
   whether the target is usable and correct access or prerequisite problems.
 - As a Cloud Provider Admin, I want to update credentials for the same
   registered cluster so that I can maintain valid cluster access without
@@ -104,9 +105,8 @@ cluster.
 ## Assumptions
 
 - The provider supplies a prepared OpenShift Virtualization cluster and
-  credentials with the required access. Its actual connectivity, access and
-  VMaaS prerequisites remain subject to registration validation; the
-  existence of a usable target is not a provisioning guarantee.
+  credentials with the required access. OSAC reports connectivity, access
+  and prerequisite failures it encounters when using the target.
 
 ## Dependencies
 
