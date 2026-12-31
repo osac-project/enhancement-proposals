@@ -17,14 +17,16 @@ this disk-level capability.
 ## In Scope
 
 OSAC 0.7 covers volume snapshots and provisioning replacement disks from
-snapshots for OSAC CSI-backed VM disks, including disks attached to running
-VMs on VMaaS workload clusters. [Clarify: R1.Q1] [User]
+snapshots for OSAC CSI-backed VM disks on VMaaS workload clusters. This
+includes disks attached to running VMs. The backend must support both
+operations, and the snapshot class must use the `Delete` policy.
+[Clarify: R1.Q1] [User]
 
 OSAC manages each volume snapshot as a distinct storage resource and is the
 source of truth for its lifecycle and status. Deleting the source volume or
 its ComputeInstance alone leaves a ready snapshot available for recovery.
-If the whole-VM workflow deletes a `VolumeSnapshot` during cleanup, the
-snapshot's deletion policy applies. [User]
+Deleting the Kubernetes `VolumeSnapshot`, including during whole-VM
+cleanup, removes the underlying storage snapshot. [User]
 
 ## Out of Scope
 
@@ -33,6 +35,10 @@ snapshot's deletion policy applies. [User]
   [OSAC-55](https://redhat.atlassian.net/browse/OSAC-55) [Clarify: R1.Q2]
 - Standalone volume snapshot workflows through the OSAC public API and
   console. [OSAC-48](https://redhat.atlassian.net/browse/OSAC-48)
+- Snapshots and recovery for Realm-backed Pure FlashBlade volumes.
+  [OSAC-2117](../OSAC-2117-pure-storage-flashblade/design.md#volumesnapshotclass-creation) [User]
+- The `Retain` deletion policy and recovery from retained snapshots after
+  the Kubernetes `VolumeSnapshot` is deleted. [User]
 - Volume expansion and UI work.
 
 ## User Stories
@@ -57,10 +63,9 @@ snapshot's deletion policy applies. [User]
 
 ### Cloud Infrastructure Admin
 
-- As a Cloud Infrastructure Admin, I want snapshot deletion to honor the
-  `VolumeSnapshotClass` deletion policy (`Delete` or `Retain`) I configure
-  for the OSAC CSI driver so that I can control storage consumption and
-  data retention. [Clarify: R2.Q1] [User]
+- As a Cloud Infrastructure Admin, I want deleting a `VolumeSnapshot` to
+  remove the corresponding OSAC and backend snapshots so that obsolete
+  recovery points stop consuming storage. [Clarify: R2.Q1] [User]
 
 **Success criteria on a VMaaS workload cluster**
 
@@ -80,26 +85,19 @@ snapshot's deletion policy applies. [User]
   in place. In each case, verify that OSAC still reports the same snapshot
   ID as ready and that a new disk provisioned from it contains the captured
   data. [User]
-- **Snapshot deletion** — Create two snapshots using separate OSAC CSI
-  `VolumeSnapshotClass` resources, one with `deletionPolicy` set to `Delete`
-  and the other to `Retain`. For each snapshot, verify through Fulfillment’s
-  private API that the OSAC snapshot is ready and record its ID. Delete
-  the corresponding Kubernetes `VolumeSnapshot`. Once deletion completes,
-  query the same ID again and independently check Kubernetes and the
-  storage backend.
+- **Snapshot deletion** — Use an OSAC CSI `VolumeSnapshotClass` with
+  `deletionPolicy` set to `Delete`. Verify through Fulfillment’s private API
+  that the snapshot is ready and record its OSAC ID. Delete the Kubernetes
+  `VolumeSnapshot`. Once deletion completes, verify that the API reports
+  the same ID as deleted or returns “not found”. Independently verify
+  that the `VolumeSnapshotContent` and backend snapshot are gone.
   [Clarify: R2.Q1] [User]
-  - **`Delete`** — The API reports the OSAC snapshot as deleted or returns
-    “not found” for that ID. The `VolumeSnapshotContent` and backend snapshot
-    are gone.
-  - **`Retain`** — The API returns the same OSAC snapshot, still ready for
-    recovery. The `VolumeSnapshotContent` and the backend snapshot it
-    references both remain.
 
 ## Dependencies
 
 - A Cloud Infrastructure Admin provides the `VolumeSnapshotClass` for the
-  OSAC CSI driver on the VMaaS workload cluster and sets its deletion
-  policy. This Feature uses the existing class. [User]
+  OSAC CSI driver on the VMaaS workload cluster with the deletion policy
+  set to `Delete`. [User]
 - The storage backend must support snapshots of disks in use and provisioning
   new volumes from snapshots. [Clarify: R1.Q1]
 - OSAC-Storage coordinates shared snapshot support with the CaaS effort.
@@ -115,6 +113,6 @@ snapshot's deletion policy applies. [User]
 ## Provenance
 
 Authored: respond @ prd 0.13.1 - 65f7773, workspace OSAC-9185-vmaas-disk-registration @ 7e81224f9
-Phases: draft, revise, revise, revise, revise, respond
+Phases: draft, revise, revise, revise, revise, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
