@@ -21,7 +21,10 @@ snapshots for OSAC CSI-backed VM disks, including disks attached to running
 VMs on VMaaS workload clusters. [Clarify: R1.Q1] [User]
 
 OSAC manages each volume snapshot as a distinct storage resource and is the
-source of truth for its lifecycle and status. [User]
+source of truth for its lifecycle and status. Deleting the source volume or
+its ComputeInstance alone leaves a ready snapshot available for recovery.
+If the whole-VM workflow deletes a `VolumeSnapshot` during cleanup, the
+snapshot's deletion policy applies. [User]
 
 ## Out of Scope
 
@@ -34,14 +37,19 @@ source of truth for its lifecycle and status. [User]
 
 ## User Stories
 
+### Tenant User / Cloud Infrastructure Admin
+
+- As a Tenant User or Cloud Infrastructure Admin, I want to snapshot a disk
+  while the VM keeps running so that I have a recovery point before making
+  changes. [Clarify: R1.Q1]
+- As a Tenant User or Cloud Infrastructure Admin, I want to know why a disk
+  snapshot failed so that I can identify what to correct before retrying.
+  [Clarify: R2.Q1]
+
 ### Tenant User
 
-- As a Tenant User, I want a snapshot of my disk while my VM keeps running
-  so that I have a recovery point before changing the data. [Clarify: R1.Q1]
 - As a Tenant User, I want to know when a disk snapshot is ready so that
   I can use it for recovery. [Clarify: R2.Q1]
-- As a Tenant User, I want to know why a snapshot failed so that I can
-  decide what to correct before retrying. [Clarify: R2.Q1]
 - As a Tenant User, I want a replacement disk provisioned from a snapshot
   so that I can recover the data captured at that point in time. [Clarify: R1.Q2]
 - As a Tenant User, I want to delete disk snapshots I no longer need so that
@@ -49,14 +57,10 @@ source of truth for its lifecycle and status. [User]
 
 ### Cloud Infrastructure Admin
 
-- As a Cloud Infrastructure Admin, I want OSAC-backed disks to support
-  snapshots while VMs are running so that tenants can capture recovery
-  points without stopping their VMs. [Clarify: R1.Q1]
-- As a Cloud Infrastructure Admin, I want to see why a volume snapshot
-  failed so that I can diagnose storage issues. [Clarify: R2.Q1]
 - As a Cloud Infrastructure Admin, I want snapshot deletion to honor the
-  configured retention policy so that I can control storage consumption
-  and data retention. [Clarify: R2.Q1]
+  `VolumeSnapshotClass` deletion policy (`Delete` or `Retain`) I configure
+  for the OSAC CSI driver so that I can control storage consumption and
+  data retention. [Clarify: R2.Q1] [User]
 
 **Success criteria on a VMaaS workload cluster**
 
@@ -70,10 +74,19 @@ source of truth for its lifecycle and status. [User]
   to Kubernetes. The corresponding `VolumeSnapshot` reflects the readiness
   or failure reported by OSAC, including the reason for a failure.
   [Clarify: R2.Q1] [User]
-- **Deletion** — For each policy, verify through Fulfillment’s private API
-  that the OSAC snapshot is ready and record its ID. Delete the corresponding
-  Kubernetes `VolumeSnapshot`. Once deletion completes, query the same ID
-  again and independently check Kubernetes and the storage backend.
+- **Source deletion** — Repeat the recovery check in two separate cases.
+  After the snapshot is ready, delete the detached source volume in one
+  case and the ComputeInstance in the other. Leave the `VolumeSnapshot`
+  in place. In each case, verify that OSAC still reports the same snapshot
+  ID as ready and that a new disk provisioned from it contains the captured
+  data. [User]
+- **Snapshot deletion** — Create two snapshots using separate OSAC CSI
+  `VolumeSnapshotClass` resources, one with `deletionPolicy` set to `Delete`
+  and the other to `Retain`. For each snapshot, verify through Fulfillment’s
+  private API that the OSAC snapshot is ready and record its ID. Delete
+  the corresponding Kubernetes `VolumeSnapshot`. Once deletion completes,
+  query the same ID again and independently check Kubernetes and the
+  storage backend.
   [Clarify: R2.Q1] [User]
   - **`Delete`** — The API reports the OSAC snapshot as deleted or returns
     “not found” for that ID. The `VolumeSnapshotContent` and backend snapshot
@@ -84,6 +97,9 @@ source of truth for its lifecycle and status. [User]
 
 ## Dependencies
 
+- A Cloud Infrastructure Admin provides the `VolumeSnapshotClass` for the
+  OSAC CSI driver on the VMaaS workload cluster and sets its deletion
+  policy. This Feature uses the existing class. [User]
 - The storage backend must support snapshots of disks in use and provisioning
   new volumes from snapshots. [Clarify: R1.Q1]
 - OSAC-Storage coordinates shared snapshot support with the CaaS effort.
@@ -98,7 +114,7 @@ source of truth for its lifecycle and status. [User]
 
 ## Provenance
 
-Authored: revise @ prd 0.13.1 - 65f7773, workspace OSAC-9185-vmaas-disk-registration @ 7e81224f9
-Phases: draft, revise, revise, revise, revise
+Authored: respond @ prd 0.13.1 - 65f7773, workspace OSAC-9185-vmaas-disk-registration @ 7e81224f9
+Phases: draft, revise, revise, revise, revise, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
