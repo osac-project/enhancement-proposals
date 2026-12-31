@@ -113,15 +113,15 @@ toward the total and the priority/automation counts.
 | TC-FR1-03 | Exception drift between runtime config, policy file, and published table fails the gate | IC-3 | high | unit | [DEV] policy/drift story (OSAC-9587) |
 | TC-FR2-01 | Scan passes on compliant full install; JSON evidence retained | IC-3 | critical | E2E | [QE] gate; producing [DEV] scan job (OSAC-9594) |
 | TC-FR2-02 | Unlisted below-floor endpoint fails CI, named in evidence | IC-3 | critical | E2E | [QE] gate; producing [DEV] scan job (OSAC-9594) |
-| TC-FR2-03 | Excepted endpoint passes scan; evidence records the exception | IC-3 | high | unit (Scope A) + E2E (Scope B) | [DEV] evaluator (OSAC-9594); [QE] full-gate run |
-| TC-FR2-04 | Unreachable target fails the gate with retained diagnostics | IC-3 | high | unit | [DEV] scan job (OSAC-9594) |
+| TC-FR2-03 | Excepted endpoint passes scan; evidence records the exception | IC-3 | high | E2E (full gate; Scope A is an evaluator fixture inside the same case) | [QE] full-gate run; [DEV] evaluator (OSAC-9594) |
+| TC-FR2-04 | Unreachable target fails the gate with retained diagnostics | IC-3 | high | E2E (deployed scan) | [QE] gate; producing [DEV] scan job (OSAC-9594) |
 | TC-FR3-01 | Weaker cluster profile (`Custom`/`VersionTLS12`) does not lower OSAC's floor | IC-3 | high | E2E | [QE] gate (OSAC-9595) |
 | TC-FR3-02 | Stricter cluster profile (`Custom`/`VersionTLS13`) governs the hop OpenShift owns | IC-3 | high | E2E | [QE] gate; [DEV] producer under OSAC-9595 |
 | TC-FR3-03 | The osac-tls-floor hook fails an explicit TLS 1.2 regression | IC-4 | medium | unit (pre-commit) | [DEV] shared-tlsconfig story (OSAC-9582) |
 | TC-FR4-01 | Bundled services reject TLS 1.2 on fresh install (×4 parameterized) | IC-1 | critical | E2E | [QE] gate; [DEV] chart-floor story (OSAC-9588) |
 | TC-FR4-02 | All OSAC server endpoints reject TLS 1.2 in the scan | IC-3 | high | E2E | [QE] gate; producing [DEV] scan job (OSAC-9594) |
 | TC-FR4-04 | TLS-terminating storage endpoints reject TLS 1.2 (VAST NFS HAProxy `:8443`, `csi-grpc-tls` Service) | IC-3 | high | E2E (scan probe) | [QE] gate; producing [DEV] scan job (OSAC-9594); [DEV] csi-backends chart owner (OSAC-9588) |
-| TC-FR4-03 | Outbound clients refuse TLS 1.2-only peers via the real construction path (×7 parameterized) | IC-4 | high | unit + component integration | [DEV] per-client migration stories (OSAC-9583/9584/9585) |
+| TC-FR4-03 | Outbound clients refuse TLS 1.2-only peers via the real construction path (×7 parameterized) | IC-4 | high | component integration (adversarial peers run in each component's suite) | [DEV] per-client migration stories (OSAC-9583/9584/9585) |
 | TC-FR5-01 | Deployment docs state the customer-managed instance requirement (review) | — | medium | docs review | [DEV] docs story (OSAC-9593) |
 | TC-FR5-02 | Connectivity to supported external services succeeds at TLS 1.3 | — | high | E2E | [QE] gate; [DEV] connectivity fixtures |
 | TC-FR6-01 | BMC at TLS 1.2 provisions; exception entry complete | — | high | E2E (bmaas full install) | [QE] gate; [DEV] BMC exception story (OSAC-9586) |
@@ -365,7 +365,7 @@ passing check on one hop is never accepted as proof of another.
 |---------------|-------------------|--------------|
 | osac-operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, gateway path) | Handshake refused, request fails | Request succeeds |
 | osac-operator → AAP | Handshake refused, job submission fails | Job submission succeeds |
-| osac-csi-driver → vendor array | Handshake refused, volume op fails | Volume op succeeds |
+| osac-csi-driver → fulfillment (gRPC) + OAuth/Keycloak token endpoint (the node-side vendor path is plaintext unix sockets, no TLS to floor) | Handshake refused, controller/storage op fails | Storage op succeeds |
 | metering + notifications → Kafka | Handshake refused, consumer fails | Consumer succeeds |
 | notifications gRPC/HTTP | Handshake refused, notification delivery fails | Delivery succeeds |
 | fulfillment (m360, MCP server, kafka_tool) | Handshake refused, call fails | Call succeeds |
@@ -377,7 +377,7 @@ suites/commands are *proposed* until the story merges):
 | Component row | Suite / location | Command (workdir) | Boundary and dependencies | Owner |
 |---|---|---|---|---|
 | osac-operator → fulfillment, AAP, Assisted ignition | `osac-operator/internal/...` unit tests + the operator's Kind integration suite (proposed extension: `make test` + Kind TLS/trust target) | `make test` (`~/osac-operator`) | adversarial TLS peers over the real client construction; Kind for the webhook/metrics server floors | [DEV] OSAC-9583 |
-| osac-csi-driver → vendor array, fulfillment, OAuth | `osac-csi-driver/cmd/osac-csi-driver` floor tests + proposed client-path suite | `go test ./cmd/...` (`~/osac-csi-driver`) | adversarial peers via `pkg/tlsconfig/tlstest`; no real-backend integration suite exists — the vendor path's unix-socket boundary is asserted separately (plaintext, inherently secure) | [DEV] OSAC-9583 |
+| osac-csi-driver → fulfillment (gRPC) + OAuth/Keycloak token endpoint | `osac-csi-driver/cmd/osac-csi-driver` floor tests + proposed client-path suite | `go test ./cmd/...` (`~/osac-csi-driver`) | adversarial peers via `pkg/tlsconfig/tlstest`; the node-side vendor path is plaintext unix sockets (no TLS to floor) and is asserted as a boundary, not a TLS case | [DEV] OSAC-9583 |
 | metering + notifications → Kafka | osac-metering suite against the real bundled Kafka (per metering guidance) | `go test ./...` (`~/osac-metering`) | real Kafka in the component integration suite; adversarial peer for the TLS-version boundary | [DEV] OSAC-9584 |
 | fulfillment m360/MCP/kafka_tool | fulfillment-service unit suite | `go test ./internal/...` (`~/fulfillment-service`) | adversarial peers; kafka_tool additionally against the real bundled Kafka | [DEV] OSAC-9584 |
 | bare-metal (`nico`, `secretapi`, `installation_setting`) | bare-metal-fulfillment-operator contract tests | `go test ./...` (`~/bare-metal-fulfillment-operator`) | contract tier: test double with a real TLS terminator; no real BMC in CI | [DEV] OSAC-9585 |
@@ -533,7 +533,7 @@ own evidence
 |-----------------|----------|------------|
 | — | critical | automated |
 
-**Steps:** 1. On a floor-enforced full install, complete browser sign-in via Keycloak → 2. Run the supported `osac` CLI login and a list call
+**Steps:** 1. On a floor-enforced full install, complete browser sign-in via Keycloak (assert the redirected session reaches the UI with the tenant listed) → 2. Run `osac tenant list` with the tenant user's token and assert HTTP 200 with the tenant's name in the response body; retained evidence is the CLI's response record, not a smoke pass
 **Expected:** Browser sign-in completes; CLI login and API calls succeed with no TLS errors
 
 ## Qualification Gates
@@ -560,8 +560,8 @@ All interface changes are exercised by test cases.
 | Metric | Count |
 |--------|-------|
 | Total test cases | 31 |
-| Critical | 8 |
-| High | 17 |
+| Critical | 9 |
+| High | 18 |
 | Medium | 4 |
 | Low | 0 |
 | Automated | 29 |

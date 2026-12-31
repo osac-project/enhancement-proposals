@@ -53,23 +53,22 @@ an exception entry, unreachable, or inconclusive — each fails the run.
 
 ### Guard Rails
 
-1. The floor is fixed at TLS 1.3; the OpenShift `tlsSecurityProfile` never
-   governs OSAC workloads and cannot lower it — it governs only the
-   OpenShift-owned frontend hops (router edge/reencrypt Routes, control
-   plane, kubelet). Gateway API frontends are moving off the interim Envoy
-   implementation; today's HTTPRoutes use `tls.mode: Passthrough`, so the
-   backend's floor applies there. Each hop is verified against its actual
-   TLS terminator.
+1. The floor is fixed at TLS 1.3. The OpenShift `tlsSecurityProfile`
+   governs only the OpenShift-owned hops (router edge/reencrypt Routes,
+   control plane, kubelet) and never lowers OSAC's floor. Today's
+   Gateway API HTTPRoutes use `tls.mode: Passthrough`; the backend's
+   floor applies there. Each hop is verified against its actual TLS
+   terminator.
 2. Every `tls.Config` in OSAC-owned code gets its `MinVersion` from the
    shared package — no literals, no defaults (Go defaults to TLS 1.2).
 3. A below-floor endpoint or client without a matching exception entry
    fails CI; missing or inconclusive required evidence fails the gate.
 4. Exception entries carry minimum, reason, and owner, each approved on
-   its own evidence. A runtime exception is bound to one approved target
-   ID — minimum from the registered entry, unregistered target is a hard
-   failure — changes the minimum only for that target and is never a
-   fallback after a failed connection. CI drift-checks the runtime
-   setting, policy file, and published table; a mismatch fails the gate.
+   its own evidence. A runtime exception is bound to one approved
+   target ID; an unregistered target is a hard failure. It changes the
+   minimum only for that target and is never a fallback after a failed
+   connection. CI drift-checks the runtime setting, the policy file,
+   and the published table; a mismatch fails the gate.
 
 ## API and Access Changes
 
@@ -96,13 +95,11 @@ results are kept (protocol mismatch and unreachable distinct kinds).
 
 The design *is* a security control; the existing auth model applies
 unchanged. CI uses two identities. The workflow identity creates the
-scan Job — `create` on `jobs.batch` in the OSAC namespace plus the
-read-only permissions to wait for completion and collect the Job's
-results; nothing more. The scanner's own ServiceAccount needs no RBAC:
-it reaches only its target list, reads no secrets, writes no cluster
-state. The scanner is an unmodified third-party container (AGPL,
-separate process); exception entries are public data and must never
-contain credentials.
+scan Job — `create` on `jobs.batch` plus read-only wait/collect; nothing
+more. The scanner's ServiceAccount needs no RBAC: it reaches only its
+target list, reads no secrets, writes no cluster state. The scanner is
+an unmodified third-party container (AGPL, separate process); exception
+entries are public data and never contain credentials.
 
 ## Scale
 
@@ -116,30 +113,35 @@ installs only (upgrade enforcement deferred until upgrade support lands).
 ## Deployment
 
 - `osac-infra` chart, fresh installs serve TLS 1.3 only: Keycloak
-  `KC_HTTPS_PROTOCOLS=TLSv1.3`, PostgreSQL
-  `ssl_min_protocol_version = 'TLSv1.3'`, OpenBao
-  `tls_min_version = "tls13"` in the listener HCL, and Strimzi Kafka
-  `ssl.enabled.protocols`/`ssl.protocol: TLSv1.3` in `spec.kafka.config`
-  (Strimzi's allowed `ssl.*` exception). Asserted by the offline render
-  check (`scripts/test-tls-floor-render.py`).
+  `KC_HTTPS_PROTOCOLS=TLSv1.3`; PostgreSQL
+  `ssl_min_protocol_version='TLSv1.3'`; OpenBao
+  `tls_min_version="tls13"` in the listener HCL; Strimzi Kafka
+  `ssl.enabled.protocols`/`ssl.protocol: TLSv1.3` in
+  `spec.kafka.config` (Strimzi's allowed `ssl.*` exception). The
+  offline render check (`scripts/test-tls-floor-render.py`) asserts
+  each setting.
 - Customer-managed Keycloak/OpenBao/Postgres/Kafka: the floor is a
   documented deployment-guide prerequisite — instances must offer TLS 1.3
   (customer-hardware exceptions are out of scope).
 
 ## Implementation
 
+- **Delivery order:** `pkg/tlsconfig` (9582) → component migrations
+  (9583–9585) → chart floors + render check (9588) → policy file,
+  drift check, published table (9587/9590) → scan job + evidence gate
+  (9594) → frontend hops (9595). (Jira OSAC- prefix implied.)
 - **New:** `proto`-style sibling Go module `pkg/tlsconfig`
   (`github.com/osac-project/osac/pkg`) in the monorepo `go.work`,
   consumed via workspace sibling replace entries. It holds the moved
   `MinTLSVersion`/`NewServerTLSConfig`/`NewClientTLSConfig` plus
   `RegisterException` and `NewExceptionTLSConfig(targetID)`: the minimum
   comes from the registered entry and an unregistered target panics, so
-  drift surfaces in tests. Binding: the exception site's owning
-  component calls `RegisterException(targetID, minimum, reason, owner)`
-  from package init (the BMC client first) and dials via
+  drift surfaces in tests. Binding: the owning component calls
+  `RegisterException(targetID, minimum, reason, owner)` from package
+  init (the BMC client first) and dials via
   `NewExceptionTLSConfig(targetID)`; the drift check compares runtime
-  registrations against `tls-policy.yaml` and the published table, so
-  a one-sided entry fails the gate. `tls-policy.yaml`; `tls-compliance.md`; the
+  registrations, `tls-policy.yaml`, and the published table — a
+  one-sided entry fails the gate. `tls-policy.yaml`; `tls-compliance.md`; the
   CI TLS-scan job (OSAC CI owner) with per-target evaluation and drift
   checks.
 - **Changed:** every component replaces hand-rolled `tls.Config` with the
@@ -150,9 +152,9 @@ installs only (upgrade enforcement deferred until upgrade support lands).
 - **Storage endpoints (protocol floor only; cert validation stays with
   OSAC-8236):** the TLS-terminating surfaces are the csi-backends VAST
   NFS HAProxy (`:8443`, `ssl-min-ver TLSv1.3` pinned in the chart) and
-  the `csi-grpc-tls` Service — the scan probes both. The node-side
-  vendor path is plaintext gRPC over unix sockets (no TLS to floor);
-  the operator's `vast/nfs` routes ride the floored client configs. The ai-grid BFF is vendored
+  the `csi-grpc-tls` Service. The scan probes both. The node-side
+  vendor path is plaintext gRPC over unix sockets (no TLS to floor).
+  The operator's `vast/nfs` routes ride the floored client configs. The ai-grid BFF is vendored
   third-party code, is not edited, and sits **outside the OSAC-owned
   floor**: its TLS termination belongs to its vendoring AI Grid
   deployment and is documented as a deployment-guide prerequisite, not
@@ -169,11 +171,10 @@ installs only (upgrade enforcement deferred until upgrade support lands).
   sites. TLS 1.2-minimum fixtures stay (they still negotiate 1.3);
   adversarial peers assert a TLS 1.3 success and a version rejection
   via the real client path.
-- **Evidence matrix:** the testplan maps every endpoint and client path to
-  its deployment flavor (VMaaS, CaaS, BMaaS, MaaS, Enclave), its proving
-  test, and its evidence-producing CI job; results are tagged with the
-  deployed build and policy revision, and missing or inconclusive
-  evidence fails the gate.
+- **Evidence matrix:** the testplan maps every endpoint and client
+  path to its flavor, proving test, and evidence-producing CI job;
+  results are tagged with the build and policy revision; missing or
+  inconclusive evidence fails the gate.
 
 ### Failure Handling and Recovery
 
