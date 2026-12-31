@@ -29,8 +29,10 @@ cluster. [User]
   source. OSAC provisions a replacement disk from that snapshot.
   [Clarify: R1.Q2] [User]
 
-The backend must support both operations, and the snapshot class must use
-the `Delete` policy. [User]
+The backend must support both operations. To keep the 0.7 proof of concept
+minimal, OSAC requires the `Delete` policy on the snapshot class. This
+avoids a separate workflow for managing snapshots after deletion of the
+Kubernetes `VolumeSnapshot`. [User]
 
 OSAC manages each volume snapshot as a distinct storage resource and is the
 source of truth for its lifecycle and status. Deleting the source volume or
@@ -56,7 +58,8 @@ is deleted. [User]
 - Snapshots and recovery for Realm-backed Pure FlashBlade volumes.
   [OSAC-2117](../OSAC-2117-pure-storage-flashblade/design.md#volumesnapshotclass-creation) [User]
 - The `Retain` deletion policy and recovery from retained snapshots after
-  the Kubernetes `VolumeSnapshot` is deleted. [User]
+  the Kubernetes `VolumeSnapshot` is deleted. OSAC will decide whether to
+  support `Retain` as part of its future snapshot retention policy. [User]
 - Volume expansion and UI work.
 
 ## User Stories
@@ -131,6 +134,6 @@ is deleted. [User]
 ## Provenance
 
 Authored: revise @ prd 0.13.1 - 65f7773, workspace OSAC-9185-vmaas-disk-registration @ 7e81224f9
-Phases: draft, revise, revise, revise, revise, respond, respond, respond, respond, respond, revise
+Phases: draft, revise, revise, revise, revise, respond, respond, respond, respond, respond, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
