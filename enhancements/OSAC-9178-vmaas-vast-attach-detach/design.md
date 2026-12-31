@@ -152,7 +152,7 @@ The flow is identical on the hub and on a remote workload cluster. CLaaS pods dr
 
 | Interface | Change | Permissions |
 |---|---|---|
-| IC-1 · `osac.private.v1.VolumeAttachments` service | Added. Create is publish, Delete is unpublish, Get polls and returns the publish context at READY, List filters by volume or node. | Reads for anyone who can read the volume. Create and Delete restricted to the CSI driver this increment. |
+| IC-1 · `osac.private.v1.VolumeAttachments` service | Added. Create is publish, Delete is unpublish, Get polls and returns the publish context at READY. | Reads for anyone who can read the volume. Create and Delete restricted to the CSI driver this increment. |
 | IC-2 · `VolumeAttachment` CRD | Added. One CR per binding, with tenant and owner-reference annotations. | The operator reconciles it. No other writer. |
 | IC-3 · Event payload `volume_attachment` | Added. Transitions emit events. | Existing consumers. |
 | IC-4 · osac-csi-driver `ControllerPublishVolume` / `ControllerUnpublishVolume` | Changed. They call the new service and poll `Get` until terminal. Vendor proxy code and endpoint map are removed. | Unchanged. |
@@ -165,7 +165,7 @@ Binding state transitions emit events through the new payload field. FAILED carr
 
 ## Security
 
-Requests validate IDs, capability, and volume state. Reads inherit volume reads, mutations are restricted to the CSI driver this increment. Admins read attachments through the private `VolumeAttachments` API, inheriting volume read permissions. Fulfillment validates the authenticated identity's tenant against the volume record at every mutation, preventing cross-tenant operations regardless of credential strength. The binding inherits tenant and project from the volume_context. The publish context is opaque and credential-free. The operator reads backend credentials from the hub Secret. The hub holds one wide credential set per backend for all tenants.
+Requests validate IDs, capability, and volume state. Reads inherit volume reads, mutations are restricted to the CSI driver this increment. CSP Admins and Cloud Infrastructure Admins read bindings via the private `VolumeAttachments` API, inheriting volume reads. Tenant visibility arrives with the future public surface. Fulfillment validates the authenticated identity's tenant against the volume record at every mutation, preventing cross-tenant operations regardless of credential strength. The binding inherits tenant and project from the volume_context. The publish context is opaque and credential-free. The operator reads backend credentials from the hub Secret. The hub holds one wide credential set per backend for all tenants.
 
 ## Scale
 
@@ -252,7 +252,7 @@ status:
 
 | Failure | What happens | Recovery | What the user sees |
 |---|---|---|---|
-| Vendor unreachable | The binding enters FAILED with a reason. | The operator retries. | Error and reason on the binding, in events, and in VM storage status. |
+| Vendor unreachable | The binding enters FAILED with a reason. | The operator retries. | Error and reason on the binding, in events, and in VM status. |
 | Attacher timeout | The binding was accepted. | external-attacher retries. Create is idempotent. | Attach completes after the retry. |
 | Volume deleted while binding is live | The delete is rejected. | Unpublish first. | `FailedPrecondition` naming the binding. |
 | Fulfillment restarts mid-convergence | Binding rows persist. | The reconciler resumes. | Attach continues, no state lost. |
@@ -301,8 +301,8 @@ None.
 
 ## Provenance
 
-Committed: commit @ design 0.19.0 - 65f7773, workspace design/OSAC-9178 @ af9fb24 (dirty)
+Committed: commit @ design 0.19.0 - 65f7773, workspace design/OSAC-9178 @ 4703fed (dirty)
 
 > Authoring phases not recorded this session (commit-time snapshot only).
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"commit_only","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"af9fb24 (dirty)","source_repo_branch":"design/OSAC-9178","commits_behind_main":0,"commits_ahead_main":9,"main_ref":"main","phases":["commit","commit","commit","commit","commit","commit","commit","commit","commit"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"commit_only","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"4703fed (dirty)","source_repo_branch":"design/OSAC-9178","commits_behind_main":0,"commits_ahead_main":10,"main_ref":"main","phases":["commit","commit","commit","commit","commit","commit","commit","commit","commit","commit"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
