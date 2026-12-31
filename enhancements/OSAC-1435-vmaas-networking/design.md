@@ -387,7 +387,7 @@ The fulfillment service applies the [Unified defaulting table](/enhancements/OSA
 | More than one entry on primary-role VirtualNetworks | `INVALID_ARGUMENT`, message "exactly one network attachment must use a VirtualNetwork with interface role primary" |
 | Two entries in one VirtualNetwork | `INVALID_ARGUMENT`, message "at most one network attachment per VirtualNetwork" |
 | Two entries whose Subnet CIDRs overlap | `INVALID_ARGUMENT`, message "network attachments have overlapping Subnet CIDRs" |
-| More than 8 entries, counting a primary attachment added in step 2 | `INVALID_ARGUMENT`, message "at most 8 network attachments are supported" |
+| More than 8 entries, counting a primary attachment added in step 2 (a request that itself has more than 8 is rejected before step 1, by the API field's own limit) | `INVALID_ARGUMENT`, message "at most 8 network attachments are supported" |
 | A ninth `--network-attachment` (CLI, before sending) | Rejected by the CLI |
 | Update of `network_attachments` or `auto_external_ip_attachment` (recreate the VM instead) | `INVALID_ARGUMENT` |
 
@@ -693,7 +693,7 @@ Shared cases: [contract test plan](/enhancements/OSAC-1433-network-manager-integ
 
 - Zero to eight attachments; the CRD's `maxItems: 8` (a ninth entry is rejected) and its immutability rule.
 - CLI accepts names and IDs in `--network-attachment`, repeats it up to 8 times, and rejects a ninth. `osac describe computeinstance` prints one row per interface in stored order with its role; the address is empty until known, and `set in guest` on a static Subnet.
-- Attachment validation, each with its code and message: a secondary entry without SecurityGroups (rejected in step 1, before the list rules); two entries on primary-role VirtualNetworks; two entries in one VirtualNetwork (also the same Subnet twice); overlapping Subnet CIDRs, also with the added default primary Subnet; nine entries, also eight secondary ones plus the added default. A request that breaks two rules gets the error of the first in the documented order.
+- Attachment validation, each with its code and message: a secondary entry without SecurityGroups (rejected in step 1, before the list rules); two entries on primary-role VirtualNetworks; two entries in one VirtualNetwork (also the same Subnet twice); overlapping Subnet CIDRs, also with the added default primary Subnet; nine entries, also eight secondary ones plus the added default. A request that breaks two rules gets the error of the first in the documented order; one that itself has more than 8 entries always gets the error for more than 8 entries.
 - Default primary attachment: added exactly when no entry uses a primary-role VirtualNetwork, with the tenant's default Subnet and default SecurityGroup; not added otherwise.
 - Stored order: the primary attachment first whatever the request order, the secondary ones in request order.
 - Interface names `net1` … `net7` by stored index. `ocp_virt_vm` sets no `macAddress`, and a rerun does not change the one an existing VM has; it writes no `networkData`, and passes the tenant's user data and Unattend.xml unchanged.
