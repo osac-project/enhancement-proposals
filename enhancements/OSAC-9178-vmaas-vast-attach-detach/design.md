@@ -173,7 +173,7 @@ N/A: attach and detach run at VM lifecycle frequency. Each is a row write plus a
 
 ## Upgrade and Compatibility
 
-Schema changes are additive. Deploy fulfillment-service before the driver. Until then publish returns `Unimplemented` and the attacher retries. The driver's direct vendor-proxy attach path is removed outright — clean cutover in one release, no transition flag.
+Schema changes are additive. Deploy fulfillment-service and osac-operator before the driver. Until then publish returns `Unimplemented` and the attacher retries. The driver's direct vendor-proxy attach path is removed outright — clean cutover in one release, no transition flag.
 
 Pre-cutover attachments have no binding rows. Their unpublish resolves to a missing binding and succeeds (Guard Rail 12). A vendor attachment can remain. The runbook stops VMs first or cleans orphans afterwards. No backfill.
 
@@ -268,7 +268,7 @@ status:
 - A pending publish is cancelled by Delete, per the CSI negation rule. No cancel API exists.
 - VAST raw block supports RWX. The single-binding index is conditional on access mode, unlike the unconditional external-IP index.
 - StorageClass parameters carrying tenant and project are unavailable at publish. The volume_context is the transport.
-- The driver runs on its current identity, authorized for the tenant's volume operations (Guard Rail 5). OSAC-9179 right-sizes this identity but does not gate this flow.
+- The driver's current identity has cross-tenant Volume permissions — the same exposure as volume Create/Delete today. The binding inherits this limitation. OSAC-9179 closes it.
 - The reverse query (volume → VMs) is a ComputeInstance concern, not a binding concern.
 
 ## Validation Strategy
@@ -300,8 +300,8 @@ None.
 
 ## Provenance
 
-Committed: commit @ design 0.19.0 - 65f7773, workspace design/OSAC-9178 @ 6f9c0cc (2 behind origin/main, dirty)
+Committed: commit @ design 0.19.0 - 65f7773, workspace design/OSAC-9178 @ 993dbbc (2 behind origin/main, dirty)
 
 > Authoring phases not recorded this session (commit-time snapshot only).
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"commit_only","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"6f9c0cc (dirty)","source_repo_branch":"design/OSAC-9178","commits_behind_main":2,"commits_ahead_main":22,"main_ref":"main","phases":["commit","commit","commit","commit","commit","commit","commit"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"commit_only","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"993dbbc (dirty)","source_repo_branch":"design/OSAC-9178","commits_behind_main":2,"commits_ahead_main":23,"main_ref":"main","phases":["commit","commit","commit","commit","commit","commit","commit","commit"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
