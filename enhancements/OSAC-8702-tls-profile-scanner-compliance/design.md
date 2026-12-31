@@ -37,19 +37,18 @@ flowchart LR
   P[tls-policy.yaml<br/>floor + exceptions] -.evaluates.-> E
 ```
 
-The diagram shows where TLS terminates on each ingress path and how
-server probes and outbound-client tests feed one CI evidence artifact,
+Server probes and outbound-client tests feed one CI evidence artifact,
 evaluated against `tls-policy.yaml` by target ID: below-floor without
-an exception entry, unreachable, or inconclusive — each fails the run.
+an exception, unreachable, or inconclusive — each fails the run.
 
 ### Definitions
 
-- **Floor:** minimum TLS 1.3 for every OSAC-owned endpoint and client
+- **Floor:** minimum TLS 1.3 for every OSAC-owned endpoint/client
   unless excepted.
-- **Exception entry:** a record in `tls-policy.yaml` naming an endpoint or
-  client, its actual minimum, its reason, and its owner.
-- **TLS policy file:** `docs/security/tls-policy.yaml` — the machine-readable
-  floor + exception source, rendered into the published `tls-compliance.md`.
+- **Exception entry:** a `tls-policy.yaml` record naming the target,
+  its actual minimum, reason, and owner.
+- **TLS policy file:** the machine-readable floor + exceptions,
+  rendered into the published `tls-compliance.md`.
 
 ### Guard Rails
 
@@ -140,27 +139,21 @@ unaffected; NFR-1 asserts this).
   (`github.com/osac-project/osac/pkg`) in the monorepo `go.work`,
   consumed via workspace sibling replace entries. It holds the moved
   `MinTLSVersion`/`NewServerTLSConfig`/`NewClientTLSConfig` plus
-  `RegisterException` and `NewExceptionTLSConfig(targetID)`: the minimum
-  comes from the registered entry and an unregistered target panics, so
-  drift surfaces in tests. Binding: the owning component calls
-  `RegisterException(targetID, minimum, reason, owner)` from package
-  init (the BMC client first) and dials via
-  `NewExceptionTLSConfig(targetID)`; the drift check compares runtime
-  registrations, `tls-policy.yaml`, and the published table — a
-  one-sided entry fails the gate. `tls-policy.yaml`; `tls-compliance.md`; the
-  CI TLS-scan job (OSAC CI owner) with per-target evaluation and drift
-  checks.
+  `RegisterException` and `NewExceptionTLSConfig(targetID)` (minimum
+  from the registered entry; unregistered target panics). Binding: the
+  owning component registers from package init (BMC first) and dials
+  via the exception config; the drift check compares runtime
+  registrations, the policy file, and the published table — one-sided
+  entries fail the gate. Also new: `tls-policy.yaml`,
+  `tls-compliance.md`, and the CI TLS-scan job with per-target
+  evaluation.
 - **Changed:** every component replaces hand-rolled `tls.Config` with the
-  shared package — the site list is the testplan's TC-FR4-03 matrix
-  (fulfillment stragglers, operator clients and servers, CSI,
-  metering/notifications, bare-metal
-  `nico`/`secretapi`/`installation_setting`).
-- **Storage endpoints (protocol floor only; cert validation stays with
-  OSAC-8236):** the TLS-terminating surfaces are the csi-backends VAST
-  NFS HAProxy (`:8443`, `ssl-min-ver TLSv1.3` pinned in the chart) and
-  the `csi-grpc-tls` Service. The scan probes both. The node-side
-  vendor path is plaintext gRPC over unix sockets (no TLS to floor).
-  The operator's `vast/nfs` routes ride the floored client configs. The ai-grid BFF is vendored
+  shared package — the site list is the testplan's TC-FR4-03 matrix.
+- **Storage endpoints (protocol floor; cert validation is
+  OSAC-8236's):** the csi-backends VAST NFS HAProxy (`:8443`,
+  `ssl-min-ver TLSv1.3` pinned) and the `csi-grpc-tls` Service — the
+  scan probes both. The node-side vendor path is plaintext unix
+  sockets (no TLS); `vast/nfs` routes ride the floored clients. The ai-grid BFF is vendored
   third-party code, is not edited, and sits **outside the OSAC-owned
   floor**: its TLS termination belongs to its vendoring AI Grid
   deployment and is documented as a deployment-guide prerequisite, not
@@ -171,11 +164,9 @@ unaffected; NFR-1 asserts this).
   NetBox HTTPS endpoint cannot offer TLS 1.3, evidenced from the
   endpoint's actual TLS terminator (an application-version requirement
   is not a TLS 1.2 commitment). The
-  `osac-tls-floor` pre-commit hook is the explicit-literal regression
-  guard — gosec G402's floor is hard-coded to TLS 1.2 and cannot be
-  raised — with a same-line nolint escape for registered exception
-  sites. TLS 1.2-minimum fixtures stay (they still negotiate 1.3);
-  adversarial peers assert a TLS 1.3 success and a version rejection
+  `osac-tls-floor` pre-commit hook guards explicit literals (gosec
+  G402 cannot be raised) with a nolint escape for registered exception
+  sites; adversarial peers assert 1.3 success and version rejection
   via the real client path.
 - **Evidence matrix:** the testplan maps each endpoint/client path to
   its flavor, proving test, and CI job; results tagged with build and
@@ -205,26 +196,22 @@ E2E/CI: the scan job against a full install — details in
 [testplan.md](testplan.md).
 
 **Frontend evidence ownership (decided):** OSAC CI owns the frontend
-TLS evidence gate for every in-scope entry point (OpenShift enforcement
-alone leaves them unverified). Edge/reencrypt Routes are probed at the
-Route hostname (router→backend TLS recorded separately);
-passthrough/Gateway API entries verify the component that actually
-terminates TLS at the real entry hostname — never assuming the
-router's profile. Producer confirmation is tracked at OSAC-9595; until
-it lands, frontend coverage is missing, not out of scope.
+TLS evidence gate for every in-scope entry point. Routes are probed at
+the Route hostname (router→backend TLS recorded separately);
+passthrough/Gateway entries verify the component that actually
+terminates TLS — never assuming the router's profile. Producer
+confirmation is tracked at OSAC-9595; until then frontend coverage is
+missing, not out of scope.
 
 ## Alternatives
 
-- **Do nothing.** Rejected: a silent TLS-floor regression would ship
-  unnoticed, and compliance questions go unanswered.
-- **testssl.sh as the scanner.** Rejected: exit codes signal run
-  completion, not compliance — OSAC would own the gating logic.
-- **Per-component TLS configs, no shared package.** Rejected: ~40 sites
-  to keep in sync, no single choke point. Rejected with it: relying on
-  the OpenShift cluster TLS profile (governs only ingress, control
-  plane and kubelet — never OSAC workloads) and exceptions as Helm
-  values (the list is a published compliance statement consumed by CI,
-  best kept in a reviewable repo file).
+- **Do nothing.** Rejected: silent floor regressions ship unnoticed.
+- **testssl.sh.** Rejected: exit codes signal run completion, not
+  compliance — OSAC would own the gating.
+- **Per-component configs, no shared package.** Rejected: ~40 sites, no
+  choke point. Also rejected: relying on the cluster TLS profile
+  (never governs OSAC workloads) and exceptions as Helm values (the
+  list is a CI-consumed compliance statement; a reviewable repo file).
 
 ## Tech debt management
 

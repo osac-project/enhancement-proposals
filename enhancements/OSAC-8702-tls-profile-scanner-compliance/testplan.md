@@ -76,6 +76,7 @@ the owning ticket.
 | Fulfillment gRPC/REST, UI proxy, console proxy, operator webhook/metrics, trust-admission, Keycloak, OpenBao, Kafka broker | VMaaS full install (Enclave deploys the same stack) | TC-FR2-01, TC-FR4-01, TC-FR4-02 | `e2e-vmaas-full-install.yml` TLS-scan job *(proposed — created with OSAC-9594)* |
 | PostgreSQL (TLS-aware probe) | VMaaS full install | TC-FR4-01 | TLS-scan job (probe step) *(proposed — OSAC-9594)* |
 | TLS-terminating storage endpoints: csi-backends VAST NFS HAProxy `:8443` (`ssl-min-ver TLSv1.3` pinned in the chart), `csi-grpc-tls` Service | flavors with csi-backends deployed | TC-FR4-04 | TLS-scan job (probe step) *(proposed — OSAC-9594)*. The node-side vendor unix-socket path is plaintext and out of the probe set; storage *certificate* validation stays with OSAC-8236 |
+| All OSAC backend endpoints under a weakened cluster profile (`Custom`/`VersionTLS12`) | vmaas full install | TC-FR3-01 | TLS-scan job against the backend hop *(proposed — OSAC-9594/9595)*; real cluster config change, nothing faked |
 | Cluster-order and provisioning surfaces used by CaaS/BMaaS/MaaS | CaaS/BMaaS/MaaS full installs | TC-NFR1-01, TC-FR6-* | Existing full-install e2e jobs |
 
 | Path (outbound clients) | Flavor | Test | CI job |
@@ -161,7 +162,7 @@ toward the total and the priority/automation counts.
 |-----------------|----------|------------|
 | IC-2 | medium | manual |
 
-**Suite/location:** the rendered-table test in the docs check job. **Command:** the render-assertion check in the TLS-scan job *proposed with OSAC-9590*. **Prerequisites:** the generator and policy file in the repo (no cluster). **Status:** proposed.
+**Suite/location:** the rendered-table assertion in the TLS-scan job. **Command:** the job's render-assertion step *proposed with OSAC-9590*. **Prerequisites:** the generator and policy file in the repo (no cluster). **Status:** proposed. **Scored case:** the automated render assertion; the earlier manual table comparison is a review aid, not the scored case.
 **Steps:** 1. Compare the table in `docs/security/tls-compliance.md` against the entries in `tls-policy.yaml`
 **Expected:** Every policy entry appears in the published table with the same minimum, reason, and owner; no table row lacks a policy entry
 
@@ -176,6 +177,7 @@ sets** in the evaluator suite — no deployed OSAC is involved. The
 deployed-side drift behavior (a real runtime exception drifting from
 the policy on a full install) is covered by TC-FR2-05's E2E run.
 
+**Suite/location:** the evaluator suite (`tools/tls-scan/`, contract tier — fixture evidence, no cluster). **Command:** the evaluator job's fixture run *(proposed with OSAC-9587/9594)*. **Prerequisites:** fixture evidence sets and the policy schema in the repo. **Status:** proposed.
 **Steps:** 1. Run `check_tls_policy.py` over a fixture evidence set where a registered runtime exception has no matching `tls-policy.yaml` entry → 2. Repeat with a policy entry absent from the published table → 3. Repeat with the three-way alignment broken in each direction
 **Expected:** Each drift scenario fails the check; the output names the target and the mismatched surfaces (runtime registration, policy file, or published table)
 
@@ -218,7 +220,11 @@ the policy on a full install) is covered by TC-FR2-05's E2E run.
 
 **Tier: contract.** Both scopes run over fixture evidence — no
 deployed endpoint is probed here; the deployed excepted-target scan is
-TC-FR2-05. This test runs in **two scopes**:
+TC-FR2-05. **Suite/location:** `tools/tls-scan/` evaluator and gate
+scripts. **Command:** the evaluator job's fixture run *(proposed with
+OSAC-9594)*. **Prerequisites:** fixture results, a fixture policy,
+fixture evidence sets (repo-only). **Status:** proposed. This test
+runs in **two scopes**:
 
 **Scope A — evaluator in isolation:** proves the evaluator's grading
 logic alone (evaluate.py against fixture results + a fixture policy).
@@ -310,6 +316,7 @@ TC-FR2-03 Scope B
 |-----------------|----------|------------|
 | IC-3 | high | automated |
 
+**Suite/location:** the TLS-scan job in the vmaas full-install workflow, against a cluster whose ingress profile is weakened. **Command:** the workflow's standard run from the repository root *(proposed with OSAC-9594)*. **Prerequisites:** fresh install; the cluster's `Ingress` object set to `custom`/`VersionTLS12` (real cluster config; nothing faked). **Status:** proposed.
 ##### Steps
 
 1. Set the ingress `tlsSecurityProfile` to `custom` with `minTLSVersion: VersionTLS12`
@@ -607,7 +614,7 @@ All interface changes are exercised by test cases.
 | High | 19 |
 | Medium | 4 |
 | Low | 0 |
-| Automated | 30 |
-| Manual | 2 |
+| Automated | 31 |
+| Manual | 1 |
 | Requirements with test cases | 8 / 8 |
 | Interface changes with test cases | 4 / 4 |
