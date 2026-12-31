@@ -4,10 +4,10 @@
 
 - **Feature:** OSAC-9178 — Volume attachment management (design:
   `vmaas-vast-attach-detach`)
-- **Total test cases:** 25
+- **Total test cases:** 30
 - **Requirements covered:** 14 of 14 (all PRD user stories)
 - **Interface changes covered:** 6 of 6
-- **Counting:** the index lists 20 test cases. Four are parameterized (TC-USTU1-01, TC-USTA2-01, TC-USTA3-01, TC-USCIA3-01) and expand to 25 executed cases.
+- **Counting:** the index lists 25 test cases. Four are parameterized (TC-USTU1-01, TC-USTA2-01, TC-USTA3-01, TC-USCIA3-01) and expand to 30 executed cases.
 
 Requirements are the PRD user stories: US-TU-1…5 (Tenant User), US-TA-1…3
 (Tenant Admin), US-CIA-1…5 (Cloud Infrastructure Admin), US-CPA-1 (Cloud
@@ -27,7 +27,7 @@ record carries no attachment data.
 
 | Tier | Cases | Owner | Suite and command | Directory | Dependencies | Status |
 |---|---|---|---|---|---|---|
-| Unit, fulfillment | TC-USTU1-02, TC-USTA2-01, TC-USTA2-02, TC-USTA3-01 (binding validation and OPA) | fulfillment-service team | `ginkgo run --timeout 10m internal/...` (focused suites) | `fulfillment-service/` | fakes | proposed |
+| Unit, fulfillment | TC-USTU1-02, TC-USTA2-01, TC-USTA2-02, TC-USTA3-01, TC-GRAIL-01 through TC-GRAIL-05 (binding validation, OPA, guard rails) | fulfillment-service team | `ginkgo run --timeout 10m internal/...` (focused suites) | `fulfillment-service/` | fakes | proposed |
 | Unit, operator | TC-USCIA1-01 (controller and feedback projection) | osac-operator team | `make test` (envtest) | `osac-operator/` | envtest hub | proposed |
 | Contract, CSI | TC-USTU1-02, TC-USTU4-02 (publish idempotency and missing-node unpublish against a fulfillment stub) | osac-csi-driver team | `make test` (CSI sanity) | `osac-csi-driver/` | fake vendor, fulfillment stub | proposed |
 | E2E, deployed | TC-USTU1-01 through TC-USCPA1-01 (all remaining cases) | Storage QE team | `pytest tests/e2e/storage/test_volume_attachments.py -v` (proposed file) | `tests/e2e/` | real Fulfillment, real CSI, real VAST array | proposed |
@@ -58,6 +58,11 @@ The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisi
 | TC-USCIA4-01 | Transient failures retry automatically and complete | IC-1 | high |
 | TC-USCIA5-01 | A second driver-role caller gets identical behavior | IC-1 | medium |
 | TC-USCPA1-01 | CSP-managed tenant storage flow is unchanged | — | high |
+| TC-GRAIL-01 | Single-writer uniqueness: second Create on different node rejected | IC-1 | critical |
+| TC-GRAIL-02 | Concurrent Create vs volume Delete serialized by row lock | IC-1, IC-6 | critical |
+| TC-GRAIL-03 | Same-binding idempotency: duplicate Create returns current state | IC-1 | high |
+| TC-GRAIL-04 | Binding survives fulfillment restart | IC-1 | high |
+| TC-GRAIL-05 | FAILED re-enters in-progress state on retry | IC-1 | medium |
 
 ## Test Cases
 
@@ -302,6 +307,56 @@ The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisi
 **Steps:** 1. Provision, attach, detach and clean up a disk for a CSP-managed tenant VM through the existing flow → 2. Compare with the pre-change baseline
 **Expected:** Every step completes with the same outcomes as the baseline. No binding records are created for these disks.
 
+### Guard-Rail Unit Cases (TC-GRAIL-01 through TC-GRAIL-05)
+
+These unit cases prove the Guard Rails hold. They run in the fulfillment-service
+unit tier with fakes, before any deployed validation.
+
+#### TC-GRAIL-01: Single-writer uniqueness (Guard Rail 1)
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-1 | critical | automated |
+
+**Steps:** 1. Create two bindings for the same single-writer volume on different nodes
+**Expected:** The second Create is rejected with `FailedPrecondition`. The first binding is unaffected.
+
+#### TC-GRAIL-02: Concurrent Create versus volume Delete (Guard Rail 9)
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-1, IC-6 | critical | automated |
+
+**Steps:** 1. Start a Create and a Volumes.Delete for the same volume concurrently
+**Expected:** The shared volume-row lock serializes them. Either the binding is created before the delete (delete is rejected), or the delete completes first (Create gets `NotFound`).
+
+#### TC-GRAIL-03: Same-binding idempotency (Guard Rail 2)
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-1 | high | automated |
+
+**Steps:** 1. Call Create twice for the same (volume, node) with the same capability
+**Expected:** The second call returns the current binding state. Only one binding exists.
+
+#### TC-GRAIL-04: Binding survives restart (Guard Rail 6)
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-1 | high | automated |
+
+**Steps:** 1. Create a binding in PENDING state → 2. Simulate a fulfillment restart → 3. Read the binding
+**Expected:** The binding row persists with its state. The reconciler resumes projection.
+
+#### TC-GRAIL-05: FAILED re-enters the in-progress state (Guard Rail 8)
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-1 | medium | automated |
+
+**Steps:** 1. Force a binding into FAILED → 2. Trigger a retry
+**Expected:** The binding transitions FAILED → ATTACHING (or DELETING), and the retry proceeds with backoff.
+
 ## Qualification Gates
 
 | ID | Requirements | Interfaces | Required evidence and acceptance criterion | Owner |
@@ -326,12 +381,12 @@ All interface changes are exercised by test cases.
 
 | Metric | Count |
 |--------|-------|
-| Total test cases | 25 |
-| Critical | 12 |
-| High | 8 |
-| Medium | 5 |
+| Total test cases | 30 |
+| Critical | 14 |
+| High | 10 |
+| Medium | 6 |
 | Low | 0 |
-| Automated | 25 |
+| Automated | 30 |
 | Manual | 0 |
 | Requirements with test cases | 14 / 14 |
 | Interface changes with test cases | 6 / 6 |

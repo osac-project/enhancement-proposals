@@ -19,7 +19,7 @@ This design adds volume attachment management to Fulfillment. A new `VolumeAttac
 
 kubevirt starts a VM by scheduling its launcher pod. Kubernetes creates a VolumeAttachment object for that node. external-attacher calls the driver's `ControllerPublishVolume`. The driver calls `VolumeAttachments.Create`, then polls `Get` until the binding is terminal.
 
-Fulfillment validates the request and writes the binding row in PENDING state. Its reconciler projects the row to a hub `VolumeAttachment` CR. The operator's attachment controller moves the binding to ATTACHING, reads the backend credentials and calls the vendor `ControllerPublishVolume`. Its feedback controller watches the CR status and writes the result back through the `VolumeAttachments` service, updating the binding row. The publish context comes from the vendor publish response. The operator writes it into the binding status, and Get returns it at READY. When the vendor returns none, the volume's vendor context is the fallback. Node staging reads it from the response. Unpublish runs the same flow, driven by `VolumeAttachments.Delete`.
+Fulfillment validates the request and writes the binding row in PENDING state. Its reconciler projects the row to a hub `VolumeAttachment` CR. The operator's attachment controller moves the binding to ATTACHING, reads backend credentials and calls the vendor `ControllerPublishVolume`. Its feedback controller writes the result back through the `VolumeAttachments` service. The publish context comes from the vendor publish response. The operator writes it into the binding status, and Get returns it at READY. When the vendor returns none, the volume's vendor context is the fallback. Node staging reads it from the response. Unpublish runs the same flow, driven by `VolumeAttachments.Delete`.
 
 ```mermaid
 flowchart LR
@@ -122,7 +122,7 @@ sequenceDiagram
 
 The binding state machine is PENDING → ATTACHING → READY → DELETING, mirroring the volume lifecycle. PENDING means the work has not started. ATTACHING and DELETING mean the operator is working. FAILED is retryable and re-enters the in-progress state. The volume record keeps its provisioning-only state machine and stores no attachment data. This replaces the publish-on-Volume-CR workflow of the storage control plane design (see see-also), following the `ExternalIPAttachment` pattern instead.
 
-The driver runs on the hub or on a remote workload cluster, and the flow is identical in both. Nothing in the design co-locates the driver, Fulfillment and the vendor controller. CLaaS workloads use the same resource and path, because both services share the OSAC CSI driver.
+The flow is identical on the hub and on a remote workload cluster. CLaaS pods drive the same flow — the trigger is pod scheduling rather than VM scheduling. Tracking composes two records: the binding holds volume-to-node state, and `ComputeInstance.status.volumes` holds volume-to-VM mapping. Queries join at the API layer.
 
 ### Definitions
 
@@ -142,21 +142,21 @@ The driver runs on the hub or on a remote workload cluster, and the flow is iden
 6. Create and Delete return after the row write. Binding rows survive restarts, and the operator re-reconciles.
 7. Unpublish never deletes the vendor volume. Only the volume deletion flow removes backing storage.
 8. A binding in FAILED state is retried with exponential backoff.
-9. Create validates the volume state and inserts the binding under a shared lock on the volume row. A concurrent delete cannot interleave.
-10. The operator serializes vendor operations per binding. Unpublish waits for an in-flight publish first.
+9. Create validates and inserts under a shared lock on the volume row. A concurrent delete cannot interleave.
+10. The operator serializes vendor operations per binding. Unpublish waits for in-flight publish.
 11. A vendor call that exceeds its deadline moves the binding to FAILED with a timeout reason.
-12. Delete of a missing binding succeeds, per the CSI unpublish idempotency rule.
+12. Delete of a missing binding succeeds, per CSI idempotency.
 
 
 ## API and Access Changes
 
 | Interface | Change | Permissions |
 |---|---|---|
-| IC-1 · `osac.private.v1.VolumeAttachments` service (List, Get, Create, Delete, Signal) | Added. Create is publish, Delete is unpublish. Get serves polling and returns the publish context once READY. List serves lookup. Error codes mirror the CSI publish contract. | Reads (Get, List) for anyone who can read the volume. Create and Delete are restricted to the CSI driver in this increment. |
-| IC-2 · `VolumeAttachment` CRD `osac.openshift.io/v1alpha1` | Added. One CR per binding in the volume CR namespace, with the tenant and owner-reference annotations naming the Volume. | The operator reconciles it. No other writer exists. |
+| IC-1 · `osac.private.v1.VolumeAttachments` service (List, Get, Create, Delete, Signal) | Added. Create is publish, Delete is unpublish. Get serves polling and returns the publish context once READY. Error codes mirror CSI. | Reads for anyone who can read the volume. Create and Delete are restricted to the CSI driver this increment. |
+| IC-2 · `VolumeAttachment` CRD `osac.openshift.io/v1alpha1` | Added. One CR per binding, with tenant and owner-reference annotations naming the Volume. | The operator reconciles it. No other writer. |
 | IC-3 · Event payload `volume_attachment` field | Added. State transitions emit events. | Existing event consumers. |
 | IC-4 · osac-csi-driver `ControllerPublishVolume` / `ControllerUnpublishVolume` | Changed. They call the new service and poll `Get` until terminal. The vendor proxy code and endpoint map are removed. | Unchanged. |
-| IC-5 · csi-attacher `--timeout` in the driver chart | Changed. An explicit value sized for typical vendor convergence replaces the 15s default. A timeout is safe: the retry resolves the existing binding. | Set by the deployer. |
+| IC-5 · csi-attacher `--timeout` in the driver chart | Changed. Set to `120s`, matching the existing csi-provisioner timeout. A timeout is safe: the retry resolves the existing binding. | Set by the deployer. |
 | IC-6 · `Volumes.Delete` | Changed. Rejects a volume with live bindings. | Existing delete permission. |
 
 ## Observability
@@ -165,7 +165,7 @@ Binding state transitions emit events through the new payload field. FAILED carr
 
 ## Security
 
-Requests validate IDs, capability, and volume state. Reads inherit volume reads, and mutations are restricted to the CSI driver this increment, so no new access surface appears. Any authorized caller gets identical behavior, so future consumers reuse it unchanged. Tenant and project come from the caller identity, never from request fields. The publish context is opaque and credential-free. The operator reads backend credentials from the hub Secret, as the volume controller does. The hub holds one wide credential set per backend for all tenants.
+Requests validate IDs, capability, and volume state. Reads inherit volume reads, and mutations are restricted to the CSI driver this increment, so no new access surface appears. Admins read attachments through the private `VolumeAttachments` API, inheriting volume read permissions. Any authorized caller gets identical behavior, so future consumers reuse it unchanged. Tenant and project come from the caller identity, never from request fields. The publish context is opaque and credential-free. The operator reads backend credentials from the hub Secret, as the volume controller does. The hub holds one wide credential set per backend for all tenants.
 
 ## Scale
 
@@ -200,7 +200,7 @@ service VolumeAttachments {
 }
 ```
 
-`Create` takes a `VolumeAttachment` object. `Delete` and `Get` take the binding ID. `List` supports a CEL `filter` on volume and node ID, backed by expression indexes. The uniqueness predicate is Guard Rail 1's partial unique index. The binding name is `{volume-id}-{node-id}`.
+The driver derives the binding ID as `{volume-id}-{node-id}`. `Delete` and `Get` take this derived ID. `List` filters on volume and node ID via expression indexes. The uniqueness predicate is Guard Rail 1's partial unique index.
 
 ```protobuf
 message VolumeAttachmentSpec {
@@ -261,11 +261,12 @@ status:
 
 - Two VolumeAttachments exist: the Kubernetes object on the workload cluster drives the driver, and the hub CR is the binding.
 - File volumes (NFS) never attach. Their node plugin mounts from the volume context, so they create no bindings.
+- One binding exists per (volume, node) pair, shared by all workloads on that node. Kubernetes unpublishes only when the last consumer releases the volume.
 - The reconciler deletes the binding CR only after the binding row is archived. The CR never leads the row.
 - The CSI call stays open until the binding is terminal. external-attacher treats a timeout as "may be attached" and retries. Each retry resolves the existing binding.
 - A pending publish is cancelled by Delete, per the CSI negation rule. No cancel API exists.
 - VAST raw block supports RWX. The single-binding index is conditional on access mode, unlike the unconditional external-IP index.
-- The driver runs on its current identity. Least-privilege credentials are a separate track (OSAC-9179) and not a dependency here.
+- The driver runs on its current identity, authorized for the tenant's volume operations (Guard Rail 5). OSAC-9179 right-sizes this identity but does not gate this flow.
 
 ## Validation Strategy
 
@@ -296,8 +297,8 @@ None.
 
 ## Provenance
 
-Committed: commit @ design 0.19.0 - 65f7773, workspace design/OSAC-9178 @ 45db7a7 (2 behind origin/main, dirty)
+Committed: commit @ design 0.19.0 - 65f7773, workspace design/OSAC-9178 @ 4945a7e (2 behind origin/main, dirty)
 
 > Authoring phases not recorded this session (commit-time snapshot only).
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"commit_only","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"45db7a7 (dirty)","source_repo_branch":"design/OSAC-9178","commits_behind_main":2,"commits_ahead_main":18,"main_ref":"main","phases":["commit","commit","commit"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"commit_only","workflow":"design","workflow_version":"0.19.0","ai_workflows":"65f7773","source_repo":"4945a7e (dirty)","source_repo_branch":"design/OSAC-9178","commits_behind_main":2,"commits_ahead_main":19,"main_ref":"main","phases":["commit","commit","commit","commit"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
