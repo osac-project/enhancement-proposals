@@ -3,7 +3,7 @@
 ## Overview
 
 - **Feature:** OSAC-8702 — TLS profile and scanner compliance
-- **Total test cases:** 31 (parameterized rows counted individually; see
+- **Total test cases:** 32 (parameterized rows counted individually; see
   the note under the Test Case Index)
 - **Requirements covered:** 8 of 8
 - **Interface changes covered:** 4 of 4
@@ -56,7 +56,8 @@ deployed code is identical across flavors reuse the same evidence.
 **Canonical evidence fields** (per row, and per stable ID in
 `tools/tls-scan/required_evidence.json`): *tier* — server-endpoint rows
 are E2E (scan job against a full install), client-path rows are
-unit/integration (component jobs); *owner* — [DEV] owns the producing job
+component integration (each component's suite, one canonical tier per
+row); *owner* — [DEV] owns the producing job
 and test code, [QE] owns the gate's pass/fail call; *suite/location* —
 the named CI workflow plus the test IDs in the Test column; *command* —
 the workflow's run command from the repository root (no ad-hoc local
@@ -110,11 +111,12 @@ toward the total and the priority/automation counts.
 |----|----------|----|----------|------|-------|
 | TC-FR1-01 | Policy file schema: floor + complete exception entries | IC-2 | high | unit | [DEV] shared-tlsconfig story (OSAC-9582) |
 | TC-FR1-02 | Published compliance table renders from policy file | IC-2 | medium | unit | [DEV] rendered-table story (OSAC-9590) |
-| TC-FR1-03 | Exception drift between runtime config, policy file, and published table fails the gate | IC-3 | high | unit | [DEV] policy/drift story (OSAC-9587) |
+| TC-FR1-03 | Exception drift between runtime registration, policy file, and published table fails the gate | IC-3 | high | contract (fixture evidence, no deployment) | [DEV] policy/drift story (OSAC-9587) |
 | TC-FR2-01 | Scan passes on compliant full install; JSON evidence retained | IC-3 | critical | E2E | [QE] gate; producing [DEV] scan job (OSAC-9594) |
 | TC-FR2-02 | Unlisted below-floor endpoint fails CI, named in evidence | IC-3 | critical | E2E | [QE] gate; producing [DEV] scan job (OSAC-9594) |
-| TC-FR2-03 | Excepted endpoint passes scan; evidence records the exception | IC-3 | high | E2E (full gate; Scope A is an evaluator fixture inside the same case) | [QE] full-gate run; [DEV] evaluator (OSAC-9594) |
+| TC-FR2-03 | Excepted target passes evaluation; evidence records the exception | IC-3 | high | contract (fixture evidence, no deployment) | [DEV] evaluator (OSAC-9594) |
 | TC-FR2-04 | Unreachable target fails the gate with retained diagnostics | IC-3 | high | E2E (deployed scan) | [QE] gate; producing [DEV] scan job (OSAC-9594) |
+| TC-FR2-05 | Deployed excepted target passes the scan and records its minimum (E2E) | IC-3 | high | E2E (deployed scan, bmaas flavor) | [QE] gate; producing [DEV] scan job (OSAC-9594/9586) |
 | TC-FR3-01 | Weaker cluster profile (`Custom`/`VersionTLS12`) does not lower OSAC's floor | IC-3 | high | E2E | [QE] gate (OSAC-9595) |
 | TC-FR3-02 | Stricter cluster profile (`Custom`/`VersionTLS13`) governs the hop OpenShift owns | IC-3 | high | E2E | [QE] gate; [DEV] producer under OSAC-9595 |
 | TC-FR3-03 | The osac-tls-floor hook fails an explicit TLS 1.2 regression | IC-4 | medium | unit (pre-commit) | [DEV] shared-tlsconfig story (OSAC-9582) |
@@ -157,14 +159,19 @@ toward the total and the priority/automation counts.
 **Steps:** 1. Compare the table in `docs/security/tls-compliance.md` against the entries in `tls-policy.yaml`
 **Expected:** Every policy entry appears in the published table with the same minimum, reason, and owner; no table row lacks a policy entry
 
-#### TC-FR1-03: Exception drift between runtime config, policy file, and published table fails the gate
+#### TC-FR1-03: Exception drift fails the gate (contract tier — fixture evidence, no deployment)
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-3 | high | automated |
 
-**Steps:** 1. Deploy with a runtime exception (e.g., BMC at TLS 1.2) that has no matching `tls-policy.yaml` entry → 2. Run the scan job's drift check → 3. Repeat with a policy entry absent from the published table
-**Expected:** Each drift scenario fails CI; the evidence names the target and the mismatched surfaces (runtime config, policy file, or published table)
+**Tier: contract.** The drift check runs over **fixture evidence
+sets** in the evaluator suite — no deployed OSAC is involved. The
+deployed-side drift behavior (a real runtime exception drifting from
+the policy on a full install) is covered by TC-FR2-05's E2E run.
+
+**Steps:** 1. Run `check_tls_policy.py` over a fixture evidence set where a registered runtime exception has no matching `tls-policy.yaml` entry → 2. Repeat with a policy entry absent from the published table → 3. Repeat with the three-way alignment broken in each direction
+**Expected:** Each drift scenario fails the check; the output names the target and the mismatched surfaces (runtime registration, policy file, or published table)
 
 ### FR-2: CI scanner evidence against a deployed installation
 
@@ -197,13 +204,15 @@ toward the total and the priority/automation counts.
 
 - The workflow fails; the retained JSON artifact names the target ID and reports `TLSv1.2` accepted
 
-#### TC-FR2-03: Excepted endpoint passes scan; evidence records the exception
+#### TC-FR2-03: Excepted target passes evaluation; evidence records the exception (contract tier — fixtures)
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
 | IC-3 | high | automated |
 
-This test runs in **two scopes**:
+**Tier: contract.** Both scopes run over fixture evidence — no
+deployed endpoint is probed here; the deployed excepted-target scan is
+TC-FR2-05. This test runs in **two scopes**:
 
 **Scope A — evaluator in isolation:** proves the evaluator's grading
 logic alone (evaluate.py against fixture results + a fixture policy).
@@ -253,6 +262,35 @@ entry's minimum, never below it.
 
 **Steps:** 1. Make one target unreachable (e.g., delete its Service) → 2. Rerun the scan job
 **Expected:** The workflow fails; the artifact records the target as unreachable with connection diagnostics — an unreachable target is never treated as compliant
+
+#### TC-FR2-05: Deployed excepted target passes the scan and records its minimum (E2E)
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-3 | high | automated |
+
+**Tier: E2E — a deployed scan probes a real excepted target.** Runs in
+the bmaas full-install flavor together with TC-FR6-03's environment:
+the below-TLS-1.2 BMC double is replaced by a TLS 1.2-capable BMC
+double **registered as an approved exception** in the deployed
+`tls-policy.yaml` (minimum TLSv1.2, reason, owner). The deployed
+runtime exception registration exists via the BMF client.
+
+**Suite:** `e2e-bmaas-full-install.yml` (proposed extension, lands with
+OSAC-9594/9586). **Command:** the workflow's standard run from the
+repository root. **Prerequisites:** fresh bmaas full install; the
+TLS 1.2 BMC double deployed and registered as the target's BMC; the
+exception entry present in the deployed policy. **Dependencies:**
+real deployed OSAC and scan job; faked only at the BMC endpoint.
+
+**Steps:** 1. Run the scan job against the deployed stack → 2. Read
+the retained evidence artifact for the BMC target
+**Expected:** The scan records the BMC target as compliant **at its
+entry's minimum** (TLS 1.2 accepted, TLS 1.1 rejected) with the
+exception entry referenced; the drift check passes because runtime
+registration, policy, and published table agree. A target below its
+entry's minimum would fail — the fixture variant of that assertion is
+TC-FR2-03 Scope B
 
 ### FR-3: Fixed floor vs. cluster TLS security profile
 
@@ -498,12 +536,15 @@ cross-component projection.
 |-----------------|----------|------------|
 | — | high | automated |
 
-**Suite:** the BMF component integration suite against the NetBox
-test double (a TLS 1.3-capable NetBox API double in the component
-test harness). **Command:** `go test ./...` from the
-bare-metal-fulfillment-operator directory. **Dependencies:** real
-client construction path; the NetBox endpoint is a controlled double
-with a real TLS terminator.
+**Suite:** the BMF NetBox Kind component suite, invoked via the
+installer with `SUITE=bmf-netbox` (per the BMF guide); the NetBox
+double (a TLS 1.3-capable API double with a real TLS terminator) runs
+in the Kind cluster. **Command:** `make test SUITE=bmf-netbox` from
+the osac-installer directory *(proposed — the suite exists; the TLS
+double is added with OSAC-9585)*. **Prerequisites:** the Kind cluster
+the installer provisions. **Dependencies:** real client construction
+path; the NetBox endpoint is a controlled double with a real TLS
+terminator.
 
 **Steps:** 1. Start the NetBox double serving TLS 1.3 → 2. Configure
 the NetBox client (endpoint, token, CA) → 3. Run an inventory sync
@@ -516,8 +557,10 @@ floor; no NetBox exception entry exists in `tls-policy.yaml`
 |-----------------|----------|------------|
 | — | medium | automated |
 
-**Suite:** same component suite; the double reconfigured with
-`ssl-min-ver TLSv1.2`. **Command:** `go test ./...` (same workdir).
+**Suite:** the same BMF NetBox Kind suite (`SUITE=bmf-netbox`), the
+double reconfigured with `ssl-min-ver TLSv1.2`. **Command:**
+`make test SUITE=bmf-netbox` from the osac-installer directory
+*(proposed — lands with OSAC-9585)*.
 **Steps:** 1. Restart the NetBox double offering only TLS 1.2 → 2. Run
 the inventory sync
 **Expected:** The client refuses the handshake; the inventory sync
@@ -559,12 +602,12 @@ All interface changes are exercised by test cases.
 
 | Metric | Count |
 |--------|-------|
-| Total test cases | 31 |
+| Total test cases | 32 |
 | Critical | 9 |
-| High | 18 |
+| High | 19 |
 | Medium | 4 |
 | Low | 0 |
-| Automated | 29 |
+| Automated | 30 |
 | Manual | 2 |
 | Requirements with test cases | 8 / 8 |
 | Interface changes with test cases | 4 / 4 |
