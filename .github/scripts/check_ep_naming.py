@@ -37,7 +37,19 @@ import os
 import subprocess
 import sys
 
-from ep_paths import NAME_RE, top_level_enhancement_dir
+import re
+
+NAME_RE = re.compile(r"^OSAC-[1-9][0-9]*-[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def top_level_enhancement_dir(path: str) -> str | None:
+    prefix = "enhancements/"
+    if not path.startswith(prefix):
+        return None
+    rest = path[len(prefix):]
+    if "/" not in rest:
+        return None
+    return rest.split("/", 1)[0]
 
 CHECKED_FILENAMES = frozenset({"prd.md", "design.md"})
 
