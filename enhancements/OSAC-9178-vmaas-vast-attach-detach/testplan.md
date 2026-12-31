@@ -13,7 +13,8 @@ Requirements are the PRD user stories: US-TU-1…5 (Tenant User), US-TA-1…3
 (Tenant Admin), US-CIA-1…5 (Cloud Infrastructure Admin), US-CPA-1 (Cloud
 Provider Admin). Interface changes are the design's IC-1…IC-6. Most cases
 run end to end on a deployed VMaaS workload cluster with a real VAST block
-tier. Binding-level assertions use `VolumeAttachments.Get` — the volume
+tier. CLaaS workloads take the same path but are not validated in this
+increment. Binding-level assertions use `VolumeAttachments.Get` — the volume
 record carries no attachment data.
 
 ## Validation Index
@@ -26,12 +27,12 @@ record carries no attachment data.
 
 | Tier | Cases | Owner | Suite and command | Directory | Dependencies | Status |
 |---|---|---|---|---|---|---|
-| Unit, fulfillment | binding validation, OPA allow and deny, reconciler projection | fulfillment-service team | `make test` | `fulfillment-service/` | fakes | proposed |
-| Unit, operator | attachment and feedback controllers | osac-operator team | `make test` (envtest) | `osac-operator/` | envtest hub | proposed |
-| Contract, CSI | TC-USTU1-02, publish and unpublish against a fulfillment stub | osac-csi-driver team | `make test` (CSI sanity) | `osac-csi-driver/` | fake vendor, fulfillment stub | proposed |
-| E2E, deployed | all other cases | Storage QE team | `tests/e2e/` suite on the deployed cluster | `tests/e2e/` | real Fulfillment, real CSI, real VAST array | proposed |
+| Unit, fulfillment | TC-USTU1-02, TC-USTA2-01, TC-USTA2-02, TC-USTA3-01 (binding validation and OPA) | fulfillment-service team | `ginkgo run --timeout 10m internal/...` (focused suites) | `fulfillment-service/` | fakes | proposed |
+| Unit, operator | TC-USCIA1-01 (controller and feedback projection) | osac-operator team | `make test` (envtest) | `osac-operator/` | envtest hub | proposed |
+| Contract, CSI | TC-USTU1-02, TC-USTU4-02 (publish idempotency and missing-node unpublish against a fulfillment stub) | osac-csi-driver team | `make test` (CSI sanity) | `osac-csi-driver/` | fake vendor, fulfillment stub | proposed |
+| E2E, deployed | TC-USTU1-01 through TC-USCPA1-01 (all remaining cases) | Storage QE team | `pytest tests/e2e/storage/test_volume_attachments.py -v` (proposed file) | `tests/e2e/` | real Fulfillment, real CSI, real VAST array | proposed |
 
-Prerequisites for the deployed tier are QG-02 and QG-03. No case uses a faked storage backend.
+The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisioning but not the CSI-to-mounted-workload attach path, so this plan adds `test_volume_attachments.py` to that directory. Prerequisites for the deployed tier are QG-02 and QG-03. No case uses a faked storage backend.
 
 ## Test Case Index
 
@@ -272,7 +273,7 @@ Prerequisites for the deployed tier are QG-02 and QG-03. No case uses a faked st
 | IC-1 | high | automated |
 
 **Steps:** 1. Make the vendor controller unreachable → 2. Start a VM → 3. Restore the vendor without any manual intervention
-**Expected:** The binding moves FAILED → ATTACHING → READY through automatic retries with backoff. The attach completes without operator action.
+**Expected:** The binding moves FAILED → ATTACHING → READY through automatic retries with backoff, converging within the suite's attach timeout of 10 minutes. No operator action is needed.
 
 ### US-CIA-5: Attach and detach behave identically for any authorized caller
 
@@ -305,7 +306,7 @@ Prerequisites for the deployed tier are QG-02 and QG-03. No case uses a faked st
 
 | ID | Requirements | Interfaces | Required evidence and acceptance criterion | Owner |
 |----|--------------|------------|--------------------------------------------|-------|
-| QG-01 | US-TU-1…US-CIA-5 | IC-1…IC-6 | The E2E suite passes on one deployed VMaaS workload cluster with a real VAST block tier, in both topologies. The run report shows all critical and high cases green. | Storage QE team |
+| QG-01 | US-TU-1…US-CIA-5, US-CPA-1 | IC-1…IC-6 | The E2E suite passes on one deployed VMaaS workload cluster with a real VAST block tier, in both topologies. The run report shows all critical and high cases green. | Storage QE team |
 | QG-02 | All E2E cases | — | VAST block tier preconfiguration complete: tenant with block storage enabled, view exposing the NVMe subsystem, VIP pool in the same tenant, storage-class parameters set. | Cloud Infrastructure Admin |
 | QG-03 | All E2E cases | — | Every workload-cluster node has the NVMe driver and `nvme-cli` and storage-network reachability to the VAST cluster. | Infrastructure team |
 
