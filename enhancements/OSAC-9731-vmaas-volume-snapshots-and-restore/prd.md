@@ -35,23 +35,25 @@ avoids a separate workflow for managing snapshots after deletion of the
 Kubernetes `VolumeSnapshot`. [User]
 
 OSAC manages each volume snapshot as a distinct storage resource and is the
-source of truth for its lifecycle and status. Deleting the source volume or
-its ComputeInstance alone leaves a ready snapshot available for recovery.
-Deleting the Kubernetes `VolumeSnapshot`, including during whole-VM
-cleanup, removes the underlying storage snapshot. [User]
+source of truth for its lifecycle and status. After the source PVC is
+deleted, a ready snapshot must remain usable to provision a replacement
+volume as long as the corresponding `VolumeSnapshot` exists. This supports
+in-place restore workflows that delete the original PVC before creating
+its replacement. Deleting the `VolumeSnapshot` removes the underlying
+storage snapshot. [User]
 
 Volume snapshots inherit the source volume's tenant and project. Only
 authorized users and services within that scope can view, use, or delete
-them. Snapshots retain this scope after the source volume or ComputeInstance
-is deleted. [User]
+them. Deleting the source PVC leaves the snapshot's tenant and project
+unchanged. [User]
 
 ## Out of Scope
 
 - Workflows that submit the `VolumeSnapshot` or replacement PVC to the
   workload cluster. This Feature adds no tenant actions or permissions to
   initiate VM or volume snapshots or restores. [User]
-- Whole-VM snapshot and restore orchestration, including VM power state and
-  whether KubeVirt reuses the original PVC names.
+- Whole-VM orchestration, including VM power state, PVC name reuse during
+  restore, and cleanup of VM snapshots when a ComputeInstance is deleted.
   [OSAC-55](https://redhat.atlassian.net/browse/OSAC-55) [Clarify: R1.Q2]
 - Standalone volume snapshot workflows through the OSAC public API and
   console. [OSAC-48](https://redhat.atlassian.net/browse/OSAC-48)
@@ -98,13 +100,13 @@ is deleted. [User]
   to Kubernetes. The corresponding `VolumeSnapshot` reflects the readiness
   or failure reported by OSAC, including the reason for a failure.
   [Clarify: R2.Q1] [User]
-- **Source deletion** — Repeat the recovery check in two separate cases.
-  After verifying B on the source and before creating the replacement PVC,
-  detach and delete the source volume in one case and delete the
-  ComputeInstance in the other. Leave the `VolumeSnapshot` in place. In
-  each case, verify that OSAC still reports the same snapshot ID as ready.
-  Provision the replacement disk from that snapshot and verify that the
-  same location contains A and excludes B. [User]
+- **Recovery after source PVC deletion** — Repeat the recovery check through
+  verification of B on the source disk. Record the OSAC snapshot ID, detach
+  the disk, and delete the source PVC. Leave the `VolumeSnapshot` in place.
+  Once PVC deletion completes, verify that OSAC still reports the same
+  snapshot ID as ready. Then provision a replacement disk with a new PVC
+  that references that `VolumeSnapshot`. Verify that the same location on
+  the replacement disk contains A and excludes B. [User]
 - **Snapshot deletion** — Use an OSAC CSI `VolumeSnapshotClass` with
   `deletionPolicy` set to `Delete`. Verify through Fulfillment’s private API
   that the snapshot is ready and record its OSAC ID. Delete the Kubernetes
@@ -134,6 +136,6 @@ is deleted. [User]
 ## Provenance
 
 Authored: revise @ prd 0.13.1 - 65f7773, workspace OSAC-9185-vmaas-disk-registration @ 7e81224f9
-Phases: draft, revise, revise, revise, revise, respond, respond, respond, respond, respond, revise, revise
+Phases: draft, revise, revise, revise, revise, respond, respond, respond, respond, respond, revise, revise, revise
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond","respond","respond","revise","revise","revise"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
