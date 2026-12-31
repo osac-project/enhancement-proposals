@@ -18,6 +18,12 @@ Changes table and Deployment/Implementation sections):
 - **IC-3:** the TLS-scan CI job in `e2e-vmaas-full-install.yml` with
   per-target policy evaluation, drift checks, and retained evidence
   (Implementation).
+- **IC-4:** the `pkg/tlsconfig` Go module — `MinTLSVersion`,
+  `NewServerTLSConfig`, `NewClientTLSConfig`, `RegisterException`,
+  `NewExceptionTLSConfig` — the shared floor every component consumes
+  (Implementation). Mapped to TC-FR4-03 (client construction paths),
+  TC-FR3-03 (pre-commit regression guard), and the exception-drift
+  half of TC-FR1-03.
 
 ## Validation Index
 
@@ -68,6 +74,7 @@ the owning ticket.
 |---|---|---|---|
 | Fulfillment gRPC/REST, UI proxy, console proxy, operator webhook/metrics, trust-admission, Keycloak, OpenBao, Kafka broker | VMaaS full install (Enclave deploys the same stack) | TC-FR2-01, TC-FR4-01, TC-FR4-02 | `e2e-vmaas-full-install.yml` TLS-scan job *(proposed — created with OSAC-9594)* |
 | PostgreSQL (TLS-aware probe) | VMaaS full install | TC-FR4-01 | TLS-scan job (probe step) *(proposed — OSAC-9594)* |
+| TLS-terminating storage endpoints: csi-backends VAST NFS HAProxy `:8443` (`ssl-min-ver TLSv1.3` pinned in the chart), `csi-grpc-tls` Service | flavors with csi-backends deployed | TC-FR4-04 | TLS-scan job (probe step) *(proposed — OSAC-9594)*. The node-side vendor unix-socket path is plaintext and out of the probe set; storage *certificate* validation stays with OSAC-8236 |
 | Cluster-order and provisioning surfaces used by CaaS/BMaaS/MaaS | CaaS/BMaaS/MaaS full installs | TC-NFR1-01, TC-FR6-* | Existing full-install e2e jobs |
 
 | Path (outbound clients) | Flavor | Test | CI job |
@@ -110,10 +117,11 @@ toward the total and the priority/automation counts.
 | TC-FR2-04 | Unreachable target fails the gate with retained diagnostics | IC-3 | high | unit | [DEV] scan job (OSAC-9594) |
 | TC-FR3-01 | Weaker cluster profile (`Custom`/`VersionTLS12`) does not lower OSAC's floor | IC-3 | high | E2E | [QE] gate (OSAC-9595) |
 | TC-FR3-02 | Stricter cluster profile (`Custom`/`VersionTLS13`) governs the hop OpenShift owns | IC-3 | high | E2E | [QE] gate; [DEV] producer under OSAC-9595 |
-| TC-FR3-03 | The osac-tls-floor hook fails an explicit TLS 1.2 regression | — | medium | unit (pre-commit) | [DEV] shared-tlsconfig story (OSAC-9582) |
+| TC-FR3-03 | The osac-tls-floor hook fails an explicit TLS 1.2 regression | IC-4 | medium | unit (pre-commit) | [DEV] shared-tlsconfig story (OSAC-9582) |
 | TC-FR4-01 | Bundled services reject TLS 1.2 on fresh install (×4 parameterized) | IC-1 | critical | E2E | [QE] gate; [DEV] chart-floor story (OSAC-9588) |
 | TC-FR4-02 | All OSAC server endpoints reject TLS 1.2 in the scan | IC-3 | high | E2E | [QE] gate; producing [DEV] scan job (OSAC-9594) |
-| TC-FR4-03 | Outbound clients refuse TLS 1.2-only peers via the real construction path (×7 parameterized) | — | high | unit + component integration | [DEV] per-client migration stories (OSAC-9583/9584/9585) |
+| TC-FR4-04 | TLS-terminating storage endpoints reject TLS 1.2 (VAST NFS HAProxy `:8443`, `csi-grpc-tls` Service) | IC-3 | high | E2E (scan probe) | [QE] gate; producing [DEV] scan job (OSAC-9594); [DEV] csi-backends chart owner (OSAC-9588) |
+| TC-FR4-03 | Outbound clients refuse TLS 1.2-only peers via the real construction path (×7 parameterized) | IC-4 | high | unit + component integration | [DEV] per-client migration stories (OSAC-9583/9584/9585) |
 | TC-FR5-01 | Deployment docs state the customer-managed instance requirement (review) | — | medium | docs review | [DEV] docs story (OSAC-9593) |
 | TC-FR5-02 | Connectivity to supported external services succeeds at TLS 1.3 | — | high | E2E | [QE] gate; [DEV] connectivity fixtures |
 | TC-FR6-01 | BMC at TLS 1.2 provisions; exception entry complete | — | high | E2E (bmaas full install) | [QE] gate; [DEV] BMC exception story (OSAC-9586) |
@@ -301,7 +309,7 @@ passing check on one hop is never accepted as proof of another.
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
-| — | medium | automated |
+| IC-4 | medium | automated |
 
 **Steps:** 1. Add a test commit setting an explicit `MinVersion: tls.VersionTLS12` in any component → 2. Run the `osac-tls-floor` pre-commit hook over the file
 **Expected:** The hook flags the line and the commit fails; a same-line `nolint:osac-tls-floor` escape lets a registered exception site through
@@ -342,7 +350,7 @@ passing check on one hop is never accepted as proof of another.
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
-| — | high | automated |
+| IC-4 | high | automated |
 
 ##### Steps
 
@@ -361,6 +369,29 @@ passing check on one hop is never accepted as proof of another.
 | notifications gRPC/HTTP | Handshake refused, notification delivery fails | Delivery succeeds |
 | fulfillment (m360, MCP server, kafka_tool) | Handshake refused, call fails | Call succeeds |
 | bare-metal (`nico`, `secretapi`, `installation_setting`) | Handshake refused, operation fails | Operation succeeds |
+
+Per-component execution rows (each lands with its migration story; all
+suites/commands are *proposed* until the story merges):
+
+| Component row | Suite / location | Command (workdir) | Boundary and dependencies | Owner |
+|---|---|---|---|---|
+| osac-operator → fulfillment, AAP, Assisted ignition | `osac-operator/internal/...` unit tests + the operator's Kind integration suite (proposed extension: `make test` + Kind TLS/trust target) | `make test` (`~/osac-operator`) | adversarial TLS peers over the real client construction; Kind for the webhook/metrics server floors | [DEV] OSAC-9583 |
+| osac-csi-driver → vendor array, fulfillment, OAuth | `osac-csi-driver/cmd/osac-csi-driver` floor tests + proposed client-path suite | `go test ./cmd/...` (`~/osac-csi-driver`) | adversarial peers via `pkg/tlsconfig/tlstest`; no real-backend integration suite exists — the vendor path's unix-socket boundary is asserted separately (plaintext, inherently secure) | [DEV] OSAC-9583 |
+| metering + notifications → Kafka | osac-metering suite against the real bundled Kafka (per metering guidance) | `go test ./...` (`~/osac-metering`) | real Kafka in the component integration suite; adversarial peer for the TLS-version boundary | [DEV] OSAC-9584 |
+| fulfillment m360/MCP/kafka_tool | fulfillment-service unit suite | `go test ./internal/...` (`~/fulfillment-service`) | adversarial peers; kafka_tool additionally against the real bundled Kafka | [DEV] OSAC-9584 |
+| bare-metal (`nico`, `secretapi`, `installation_setting`) | bare-metal-fulfillment-operator contract tests | `go test ./...` (`~/bare-metal-fulfillment-operator`) | contract tier: test double with a real TLS terminator; no real BMC in CI | [DEV] OSAC-9585 |
+
+#### TC-FR4-04: TLS-terminating storage endpoints reject TLS 1.2
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-3 | high | automated |
+
+In scope is the storage **protocol floor** only; storage certificate
+validation stays with OSAC-8236.
+
+**Steps:** 1. From the scan job's probe step, attempt a TLS 1.2-only and a TLS 1.3 handshake against the csi-backends VAST NFS HAProxy listener (`:8443`) and the `csi-grpc-tls` Service on a flavor that deploys csi-backends → 2. Evaluate the results against `tls-policy.yaml`
+**Expected:** Both TLS-terminating storage endpoints reject TLS 1.2 and accept TLS 1.3 (the HAProxy is pinned `ssl-min-ver TLSv1.3` in the chart today; the scan proves it stays that way); the evidence carries the endpoint IDs. The node-side vendor unix-socket path is not probed (plaintext by design, no TLS to floor).
 
 ### FR-5: Customer-managed instance requirements documented and usable
 
@@ -400,7 +431,23 @@ passing check on one hop is never accepted as proof of another.
 | — | critical | automated |
 
 **Steps:** 1. Provision against a BMC offering only TLS 1.0/1.1
-**Expected:** Provisioning fails; the **BareMetalInstance `Allocated` condition** (reason `Retrying`) carries the BMC address, the TLS 1.2 minimum, and the firmware-upgrade guidance; the **wrapping ClusterOrder condition** projects the same message. The BareMetalHost status is NOT the asserted surface (the BMH does not exist when assignment fails). Both surfaces are asserted — the condition and its ClusterOrder projection.
+
+**Harness boundary (contract tier):** the client-level test drives the
+bare-metal client against a BMC test double with a real TLS terminator;
+it asserts the client's error surface — the TLS handshake failure is
+wrapped into the provision error that feeds the BareMetalInstance
+`Allocated` condition. The **cross-component ClusterOrder projection**
+(the condition and its wrapping ClusterOrder surface) is asserted by
+the E2E companion run in TC-FR6-01's bmaas full-install flavor, where
+the real projection chain runs.
+
+**Expected (contract tier):** the client fails with an error carrying
+the BMC address, the TLS 1.2 minimum, and the firmware-upgrade
+guidance; the error surface is exactly what the `Allocated` condition
+(reason `Retrying`) renders. **Expected (E2E, with TC-FR6-01):** both
+surfaces show the message — the BareMetalInstance condition and its
+ClusterOrder projection. The BareMetalHost status is never the
+asserted surface (the BMH does not exist when assignment fails).
 
 ### FR-7: NetBox at the floor
 
@@ -456,7 +503,7 @@ All interface changes are exercised by test cases.
 
 | Metric | Count |
 |--------|-------|
-| Total test cases | 29 |
+| Total test cases | 30 |
 | Critical | 8 |
 | High | 17 |
 | Medium | 4 |

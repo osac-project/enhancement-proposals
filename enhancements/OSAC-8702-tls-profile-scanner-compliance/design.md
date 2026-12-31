@@ -76,9 +76,9 @@ an exception entry, unreachable, or inconclusive — each fails the run.
 | Interface | Change | Permissions |
 |---|---|---|
 | `osac-installer` Helm values (`keycloak.extraEnv`, `bundledPostgres`, OpenBao listener HCL, `kafka.config`) | added TLS-floor settings for bundled services | installer admin |
-| `pkg/tlsconfig` Go module (workspace sibling) | new: `MinTLSVersion`, `NewServerTLSConfig`, `NewClientTLSConfig`, `RegisterException`, `NewExceptionTLSConfig` consumed by every component | Go module — no caller-facing permissions; internal code surface owned by wg-infra |
-| `tls-policy.yaml` + generated `tls-compliance.md` (repo files, IC-2) | new: the reviewed exception list / published compliance statement consumed by the drift check and rendered into docs | read by CI and docs readers; changed by PR review |
-| TLS-scan CI job + `tools/tls-scan/required_evidence.json` (IC-3) | new: per-target scan, drift check, retained evidence gate (workflows proposed in the testplan; created with the implementation) | the workflow identity (`create jobs.batch` + read-only wait/collect in the OSAC namespace) |
+| `pkg/tlsconfig` Go module (IC-4) | new: `MinTLSVersion`, `NewServerTLSConfig`, `NewClientTLSConfig`, `RegisterException`, `NewExceptionTLSConfig` | internal code surface, owned by wg-infra |
+| `tls-policy.yaml` + generated `tls-compliance.md` (IC-2) | new: reviewed exception list / published compliance statement consumed by the drift check | changed by PR review |
+| TLS-scan CI job + `tools/tls-scan/required_evidence.json` (IC-3) | new: per-target scan, drift check, retained evidence gate (proposed; created with the implementation) | workflow identity: `create jobs.batch` + read-only wait/collect in the OSAC namespace |
 
 No proto, REST, CRD, or CLI surface changes: fulfillment-service already
 rejects TLS 1.2, and extending that posture changes no request or
@@ -136,7 +136,16 @@ installs only (upgrade enforcement deferred until upgrade support lands).
   shared package — the site list is the testplan's TC-FR4-03 matrix
   (fulfillment stragglers, operator clients and servers, CSI,
   metering/notifications, bare-metal
-  `nico`/`secretapi`/`installation_setting`). The ai-grid BFF is vendored
+  `nico`/`secretapi`/`installation_setting`).
+- **Storage endpoints (in scope: protocol floor only, cert validation
+  stays with OSAC-8236):** the TLS-terminating storage surfaces are the
+  csi-backends VAST NFS HAProxy listener (`:8443`,
+  `ssl-min-ver TLSv1.3` already pinned in the chart) and the
+  `csi-grpc-tls` Service; the node-side vendor path is plaintext gRPC
+  over unix sockets (inherently secure, no TLS to floor), and the
+  operator's `vast/nfs` vendor-controller routes ride the operator's
+  already-floored client configs. The scan probes the TLS-terminating
+  storage endpoints; storage certificate validation is not touched. The ai-grid BFF is vendored
   third-party code, is not edited, and sits **outside the OSAC-owned
   floor**: its TLS termination belongs to its vendoring AI Grid
   deployment and is documented as a deployment-guide prerequisite, not
@@ -183,17 +192,14 @@ E2E/CI: the scan job against a full install — details in
 [testplan.md](testplan.md).
 
 **Frontend evidence ownership (decided):** OSAC CI owns the frontend
-TLS evidence gate for every in-scope entry point on supported fresh
-installs (sign-in and API/CLI access ride these paths; OpenShift
-enforcement alone leaves them unverified). Edge/reencrypt Routes are
-probed at the Route hostname with the router's effective profile
-recorded, router→backend TLS recorded separately (UI edge, Keycloak
-reencrypt); passthrough/Gateway API entries verify, at the real entry
-hostname, the component that actually terminates TLS (bundled Envoy or
-the CIO Gateway) — never assuming the router's profile. Route and
-Gateway maintainers confirm their deployment settings; the
-per-entry-point CI producer confirmation in the flavor matrix is
-tracked at OSAC-9595. Until that lands, frontend coverage is missing,
+TLS evidence gate for every in-scope entry point (sign-in and API/CLI
+access ride these paths; OpenShift enforcement alone leaves them
+unverified). Edge/reencrypt Routes are probed at the Route hostname
+(router's effective profile recorded; router→backend TLS recorded
+separately); passthrough/Gateway API entries verify, at the real entry
+hostname, the component that actually terminates TLS — never assuming
+the router's profile. The per-entry-point CI producer confirmation is
+tracked at OSAC-9595; until it lands, frontend coverage is missing,
 not out of scope.
 
 ## Alternatives
@@ -218,13 +224,10 @@ not out of scope.
 | Frontend Route/Gateway CI-producer confirmation per entry point in the flavor matrix | [OSAC-9595](https://redhat.atlassian.net/browse/OSAC-9595) | OSAC CI owns the shared frontend evidence gate (decided above); the per-Route/Gateway producing job is confirmed there. Until it lands, frontend coverage is missing, not out of scope, and QG-02 cannot pass. |
 | AAP 0.7 support matrix (bundled vs. external, patch boundaries) and QG-01 qualification evidence | [OSAC-9592](https://redhat.atlassian.net/browse/OSAC-9592) | The approved matrix is maintained by osac-aap; the bundled pin and OSAC-5663 do not establish it. QG-01 stays open until every required configuration has retained evidence of the OSAC client negotiating TLS 1.3 at its configured endpoint, launching a job, and polling it to success; a confirmed incompatibility triggers separate exception review. |
 
-Boundaries that are **PRD exclusions, not deferred work**: upgrade
-enforcement (OSAC does not support in-place upgrades — PRD Out of
-Scope; enforcement is scoped when upgrade support lands, no Jira yet);
-customer-managed service exceptions (PRD Out of Scope — OSAC documents
-the requirement, it does not manage the instances); and the ai-grid BFF
-(scope decision above — outside the OSAC-owned floor, a deployment-guide
-prerequisite, not an OSAC exception or a deferred item).
+PRD exclusions with **no work deferred here**: upgrade enforcement
+(no in-place upgrades exist yet), customer-managed service exceptions
+(OSAC documents requirements, it does not manage instances), and the
+ai-grid BFF (outside the OSAC-owned floor per the scope decision above).
 
 ## Open questions
 
