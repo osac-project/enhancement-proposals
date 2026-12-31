@@ -288,7 +288,7 @@ Run `cudn_evpn`'s `apply_network_attachment` with valid input. Verify `vm_attach
 
 - **Tier / owner:** Unit / [DEV].
 
-VMaaS flow ([VMaaS design](/enhancements/OSAC-1435-vmaas-networking/design.md)). Verify VMaaS creates the VM in the `vm_attachment` namespace with exactly `networks: [{name: tenant, pod: {}}]` and `interfaces: [{name: tenant, binding: {name: l2bridge}}]` in both Linux and Windows templates, and that the VM gets its address from the namespace's primary network. With one secondary interface, verify exactly `networks: [{name: tenant, pod: {}}, {name: net1, multus: {networkName: <vm_attachment.network>}}]` and `interfaces: [{name: tenant, binding: {name: l2bridge}}, {name: net1, bridge: {}}]` in what VMaaS writes, one entry per attachment in stored order, with `net<i>` for the attachment at index i, and no `macAddress` or `networkData`.
+VMaaS flow ([VMaaS design](/enhancements/OSAC-1435-vmaas-networking/design.md)). Verify VMaaS creates the VM in the `vm_attachment` namespace with exactly `networks: [{name: primary, pod: {}}]` and `interfaces: [{name: primary, binding: {name: l2bridge}}]` in both Linux and Windows templates, and that the VM gets its address from the namespace's primary network. With one secondary interface, verify exactly `networks: [{name: primary, pod: {}}, {name: net1, multus: {networkName: <vm_attachment.network>}}]` and `interfaces: [{name: primary, binding: {name: l2bridge}}, {name: net1, bridge: {}}]` in what VMaaS writes, one entry per attachment in stored order, with `net<i>` for the attachment at index i, and no `macAddress` or `networkData`.
 
 #### TC-DESC-03: Reject malformed `vm_attachment` results
 

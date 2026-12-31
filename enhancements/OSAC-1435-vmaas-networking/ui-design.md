@@ -78,7 +78,7 @@ Implemented in the existing VM create wizard's Networking step:
 - **Networking** renders the resolved network fields as read-only entries,
   once per interface in the order of
   `compute_network_attachment_statuses`: the primary interface first, then
-  each secondary interface, each with its interface name (`tenant` for
+  each secondary interface, each with its interface name (`primary` for
   the primary interface, `net<i>` for the secondary interface at stored
   index i) and its IP address. A secondary
   interface whose address is empty renders "—", or **Set in the virtual
@@ -105,7 +105,7 @@ Implemented in the existing VM create wizard's Networking step:
 | Networking — Subnet | VM details | `ComputeInstance.status.compute_network_attachment_statuses[0].subnet_ref` | read |
 | Networking — SecurityGroups | VM details | `ComputeInstance.spec.network_attachments[0].security_groups` (resolved) | read |
 | Networking — IP address | VM details | `ComputeInstance.status.internal_ip_address` | read |
-| Networking — interface name (`tenant`, `net<i>`) | VM details | Stored index in `ComputeInstance.status.compute_network_attachment_statuses` (0 is `tenant`, i is `net<i>`) | read |
+| Networking — interface name (`primary`, `net<i>`) | VM details | Stored index in `ComputeInstance.status.compute_network_attachment_statuses` (0 is `primary`, i is `net<i>`) | read |
 | Networking — secondary interface i: VirtualNetwork, Subnet | VM details | `ComputeInstance.status.compute_network_attachment_statuses[i].subnet_ref` (and its owner VirtualNetwork) | read |
 | Networking — secondary interface i: SecurityGroups | VM details | `ComputeInstance.spec.network_attachments[i].security_groups` | read |
 | Networking — secondary interface i: IP address | VM details | `ComputeInstance.status.compute_network_attachment_statuses[i].ip_address`; **Set in the virtual machine** when it is empty and the Subnet's `ipv4_address_assignment` is `STATIC` | read |

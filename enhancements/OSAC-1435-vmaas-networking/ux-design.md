@@ -70,7 +70,7 @@ entry, whose three fields are the resolved network resources:
 - **Networking** — the resolved network fields as read-only entries:
   VirtualNetwork, Subnet, and Security Groups. A VM with secondary
   interfaces shows the same fields once per interface, the primary interface
-  first, each with its interface name (`tenant`, `net1` …) and its IP
+  first, each with its interface name (`primary`, `net1` …) and its IP
   address; a secondary interface that has no
   address yet shows a dash ("—"), and one on a Subnet with static addressing
   shows "Set in the virtual machine" with the Subnet's CIDR and gateway.
