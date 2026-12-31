@@ -79,9 +79,8 @@ an exception entry, unreachable, or inconclusive — each fails the run.
 | `tls-policy.yaml` + generated `tls-compliance.md` (IC-2) | new: reviewed exception list / published compliance statement consumed by the drift check | changed by PR review |
 | TLS-scan CI job + `tools/tls-scan/required_evidence.json` (IC-3) | new: per-target scan, drift check, retained evidence gate (proposed; created with the implementation) | workflow identity: `create jobs.batch` + read-only wait/collect in the OSAC namespace |
 
-No proto, REST, CRD, or CLI surface changes: fulfillment-service already
-rejects TLS 1.2, and extending that posture changes no request or
-response shape.
+No proto, REST, CRD, or CLI changes: extending fulfillment-service's
+existing TLS 1.2 rejection changes no request or response shape.
 
 ## Observability
 
@@ -110,16 +109,23 @@ N/A: bounded, one-shot scan over a fixed target list per CI run.
 N/A: OSAC does not support in-place upgrades; the floor covers fresh
 installs only (upgrade enforcement deferred until upgrade support lands).
 
+## Actor flows
+
+The PRD's personas drive the requirement set; the flows the
+implementation touches: **installer admin** — bundled chart floors and
+the documented customer-managed instance prerequisites (Deployment
+below); **Cloud Infrastructure Admin** — exception review as a
+`tls-policy.yaml` PR carrying reason, minimum, owner, and evidence;
+**tenant users** — no flow changes (TLS 1.3-capable tooling is
+unaffected; NFR-1 asserts this).
+
 ## Deployment
 
-- `osac-infra` chart, fresh installs serve TLS 1.3 only: Keycloak
-  `KC_HTTPS_PROTOCOLS=TLSv1.3`; PostgreSQL
-  `ssl_min_protocol_version='TLSv1.3'`; OpenBao
-  `tls_min_version="tls13"` in the listener HCL; Strimzi Kafka
-  `ssl.enabled.protocols`/`ssl.protocol: TLSv1.3` in
-  `spec.kafka.config` (Strimzi's allowed `ssl.*` exception). The
-  offline render check (`scripts/test-tls-floor-render.py`) asserts
-  each setting.
+- `osac-infra` chart, fresh installs serve TLS 1.3 only — Keycloak
+  `KC_HTTPS_PROTOCOLS`, PostgreSQL `ssl_min_protocol_version`, OpenBao
+  `tls_min_version`, Strimzi `ssl.protocol`/`ssl.enabled.protocols`;
+  exact values asserted by the offline render check
+  (`scripts/test-tls-floor-render.py`), per TC-FR4-01.
 - Customer-managed Keycloak/OpenBao/Postgres/Kafka: the floor is a
   documented deployment-guide prerequisite — instances must offer TLS 1.3
   (customer-hardware exceptions are out of scope).
@@ -171,10 +177,9 @@ installs only (upgrade enforcement deferred until upgrade support lands).
   sites. TLS 1.2-minimum fixtures stay (they still negotiate 1.3);
   adversarial peers assert a TLS 1.3 success and a version rejection
   via the real client path.
-- **Evidence matrix:** the testplan maps every endpoint and client
-  path to its flavor, proving test, and evidence-producing CI job;
-  results are tagged with the build and policy revision; missing or
-  inconclusive evidence fails the gate.
+- **Evidence matrix:** the testplan maps each endpoint/client path to
+  its flavor, proving test, and CI job; results tagged with build and
+  policy revision; missing evidence fails the gate.
 
 ### Failure Handling and Recovery
 
@@ -183,7 +188,7 @@ installs only (upgrade enforcement deferred until upgrade support lands).
 | BMC offers only TLS < 1.2 | Provisioning fails with a named error | Upgrade BMC firmware | The BareMetalInstance Allocated condition (reason Retrying) carries the BMC, the TLS 1.2 minimum, and the firmware-upgrade path; the feedback loop projects it to the ClusterOrder condition |
 | Keycloak ignores `KC_HTTPS_PROTOCOLS` (unsupported by JRE) | Scan detects TLS 1.2 acceptance | Fix image/JRE | CI failure with endpoint named in evidence |
 | Scanner cannot reach a target | Scan step fails (unscanned ≠ compliant) | Fix target reachability | CI failure naming the target; evidence records it as `unreachable`, distinct from a protocol mismatch |
-| Runtime exception drifts from `tls-policy.yaml` or the published table | Drift check fails the gate | Align the three or drop the exception | CI failure naming the target and the mismatched surfaces |
+| Runtime exception drifts from the policy file or published table | Drift check fails the gate | Align or drop the exception | CI failure naming the target and the mismatched surfaces |
 
 ### Gotchas
 
@@ -228,10 +233,10 @@ it lands, frontend coverage is missing, not out of scope.
 | Frontend Route/Gateway CI-producer confirmation per entry point in the flavor matrix | [OSAC-9595](https://redhat.atlassian.net/browse/OSAC-9595) | OSAC CI owns the shared frontend evidence gate (decided above); the per-Route/Gateway producing job is confirmed there. Until it lands, frontend coverage is missing, not out of scope, and QG-02 cannot pass. |
 | AAP 0.7 support matrix (bundled vs. external, patch boundaries) and QG-01 qualification evidence | [OSAC-9592](https://redhat.atlassian.net/browse/OSAC-9592) | The approved matrix is maintained by osac-aap; the bundled pin and OSAC-5663 do not establish it. QG-01 stays open until every required configuration has retained evidence of the OSAC client negotiating TLS 1.3 at its configured endpoint, launching a job, and polling it to success; a confirmed incompatibility triggers separate exception review. |
 
-PRD exclusions with **no work deferred here**: upgrade enforcement
-(no in-place upgrades exist yet), customer-managed service exceptions
-(OSAC documents requirements, it does not manage instances), and the
-ai-grid BFF (outside the OSAC-owned floor per the scope decision above).
+PRD exclusions, **no work deferred here**: upgrade enforcement (no
+in-place upgrades exist), customer-managed exceptions (OSAC documents
+requirements, does not manage instances), ai-grid BFF (outside the
+OSAC-owned floor per the scope decision).
 
 ## Open questions
 

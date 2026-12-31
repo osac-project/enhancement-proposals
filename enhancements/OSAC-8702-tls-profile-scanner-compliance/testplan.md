@@ -80,7 +80,11 @@ the owning ticket.
 
 | Path (outbound clients) | Flavor | Test | CI job |
 |---|---|---|---|
-| operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, `createGrpcConn`, gateway path), operator → AAP, operator → Assisted Service ignition, CSI → fulfillment (vendor proxy: scope decision — plaintext gRPC over unix sockets, inherently secure), metering/notifications → Kafka, notifications gRPC/HTTP/webhook, fulfillment m360/MCP/kafka_tool, bare-metal nico/secretapi/installation_setting | all flavors (clients are compiled into shared binaries) | TC-FR4-03 | **Canonical tier: unit + component integration.** Suite: each component's existing Go test suite (`go test ./...` per module from its directory; the operator's TLS/trust paths additionally run Kind integration per operator guidance). Command: the component PR-CI jobs that already exist; the TLS-scan jobs are *proposed* and created with OSAC-9594. Deps: adversarial TLS 1.2-only peers over the real construction path (nothing faked at the TLS layer); metering Kafka paths also run against the real bundled Kafka in the component integration suite per metering guidance. Owner: [DEV] OSAC-9583/9584/9585. Status: proposed (cases land with each migration story) |
+| osac-operator → fulfillment (`fulfillment_oauth`, `verified_fulfillment`, `createGrpcConn`, gateway path), AAP, Assisted ignition | all flavors | TC-FR4-03 | **Tier: component integration.** Suite: osac-operator's suite; TLS/trust paths also run the operator's Kind integration per operator guidance. Command: `make test` (`osac-operator/`), *proposed* until OSAC-9583 lands. Deps: adversarial TLS 1.2-only peers over the real construction path. Owner: [DEV] OSAC-9583. Status: proposed |
+| osac-csi-driver → fulfillment (gRPC) + OAuth/Keycloak token endpoint (node-side vendor path: plaintext unix sockets, no TLS to floor) | all flavors | TC-FR4-03 | **Tier: component integration.** Suite: `osac-csi-driver/cmd/osac-csi-driver` floor tests + proposed client-path suite. Command: `go test ./cmd/...` (`osac-csi-driver/`), *proposed*. Deps: adversarial peers via `pkg/tlsconfig/tlstest`. Owner: [DEV] OSAC-9583. Status: proposed |
+| osac-metering + notifications → Kafka; notifications gRPC/HTTP/webhook | all flavors | TC-FR4-03 | **Tier: component integration.** Suite: metering's component suite against the real bundled Kafka and PostgreSQL per its guide. Command: `make test` (`osac-metering/`), per osac-metering/AGENTS.md; notifications suite *proposed* with OSAC-9584. Deps: real Kafka/PostgreSQL for the Kafka paths; adversarial peer for the version boundary. Owner: [DEV] OSAC-9584. Status: proposed |
+| fulfillment m360 / MCP server / kafka_tool | all flavors | TC-FR4-03 | **Tier: component integration.** Suite: fulfillment-service unit/integration suite. Command: `go test ./internal/...` (`fulfillment-service/`), *proposed*. Deps: adversarial peers; kafka_tool also against the real bundled Kafka. Owner: [DEV] OSAC-9584. Status: proposed |
+| bare-metal `nico` / `secretapi` / `installation_setting` | all flavors | TC-FR4-03 | **Tier: component integration (contract boundary at the TLS layer).** Suite: bare-metal-fulfillment-operator suite. Command: `go test ./...` (`bare-metal-fulfillment-operator/`), *proposed*. Deps: BMC/NetBox test doubles with real TLS terminators. Owner: [DEV] OSAC-9585. Status: proposed |
 | BMC client, NetBox client | BMaaS full install / component suites | TC-FR6-01 (E2E), TC-FR6-02 (contract: client test double with a real TLS terminator), TC-FR6-03 (E2E: below-floor BMC double deployed in the bmaas flavor, real projection chain), TC-FR7-* (component integration: NetBox double with a real TLS terminator) | `e2e-bmaas-full-install.yml` for TC-FR6-01/03 (proposed extension with the BMC-failure fixture); TC-FR6-02 and TC-FR7-* in the BMF component suite (`go test ./...`). Owner: [DEV] OSAC-9586 (BMC) / OSAC-9585 (NetBox); [QE] gate on the bmaas run. Status: proposed |
 | Frontend: Route edge/reencrypt hops (UI edge, Keycloak reencrypt when configured) | per flavor | TC-FR3-02 | **Blocked** — OSAC CI owns the gate (design, Validation Strategy); the per-path producing job is confirmed under [OSAC-9595](https://redhat.atlassian.net/browse/OSAC-9595). Tier: E2E. Owner: [QE] gate / [DEV] OSAC CI job. Prereq: fresh install in the flavor. Real TLS termination at the probed hostname. |
 | Frontend: Gateway API entry (actual terminator: bundled Envoy or the CIO Gateway) | per flavor | TC-FR3-02 | **Blocked** — same owner and confirmation path under OSAC-9595. Tier: E2E. Owner: [QE] gate / [DEV] OSAC CI job. Real terminator probed at the entry hostname, never the router's profile assumed. |
@@ -130,7 +134,7 @@ toward the total and the priority/automation counts.
 | TC-FR6-02 | BMC below TLS 1.2 fails with actionable firmware message | — | critical | contract (client test double with a real TLS terminator) | [DEV] BMC exception story (OSAC-9586) |
 | TC-FR6-03 | Below-floor BMC failure projects to BareMetalInstance and ClusterOrder conditions (E2E) | — | critical | E2E (bmaas full install) | [QE] gate; [DEV] fixture (OSAC-9586) |
 | TC-FR7-01 | NetBox client connects at TLS 1.3 | — | high | component integration | [DEV] BMF migration story (OSAC-9585) |
-| TC-FR7-02 | NetBox client refuses TLS 1.2-only peers | — | medium | unit | [DEV] BMF migration story (OSAC-9585) |
+| TC-FR7-02 | NetBox client refuses TLS 1.2-only peers | — | medium | component integration (BMF NetBox Kind suite) | [DEV] BMF migration story (OSAC-9585) |
 | TC-NFR1-01 | Tenant login and CLI access unaffected by the floor | — | critical | E2E | [QE] gate (non-regression, OSAC-9589) |
 
 ## Test Cases
@@ -147,6 +151,7 @@ toward the total and the priority/automation counts.
 |-----------------|----------|------------|
 | IC-2 | high | automated |
 
+**Suite/location:** the evaluator suite, `check_tls_policy.py` schema validation. **Command:** `go test ./pkg/...` from the repository root as invoked by the CI job *proposed with OSAC-9587*. **Prerequisites:** the policy file and schema in the repo (no cluster). **Status:** proposed.
 **Steps:** 1. Run the policy-file schema validation on `tls-policy.yaml`
 **Expected:** Validation passes only when `floor: TLSv1.3` is set and every exception entry has non-empty `minimum`, `reason`, and `owner` fields
 
@@ -156,6 +161,7 @@ toward the total and the priority/automation counts.
 |-----------------|----------|------------|
 | IC-2 | medium | manual |
 
+**Suite/location:** the rendered-table test in the docs check job. **Command:** the render-assertion check in the TLS-scan job *proposed with OSAC-9590*. **Prerequisites:** the generator and policy file in the repo (no cluster). **Status:** proposed.
 **Steps:** 1. Compare the table in `docs/security/tls-compliance.md` against the entries in `tls-policy.yaml`
 **Expected:** Every policy entry appears in the published table with the same minimum, reason, and owner; no table row lacks a policy entry
 
@@ -537,14 +543,9 @@ cross-component projection.
 | — | high | automated |
 
 **Suite:** the BMF NetBox Kind component suite, invoked via the
-installer with `SUITE=bmf-netbox` (per the BMF guide); the NetBox
-double (a TLS 1.3-capable API double with a real TLS terminator) runs
-in the Kind cluster. **Command:** `make test SUITE=bmf-netbox` from
-the osac-installer directory *(proposed — the suite exists; the TLS
-double is added with OSAC-9585)*. **Prerequisites:** the Kind cluster
-the installer provisions. **Dependencies:** real client construction
-path; the NetBox endpoint is a controlled double with a real TLS
-terminator.
+installer (per the BMF guide); the NetBox double (a TLS 1.3-capable
+API double with a real TLS terminator) runs in the Kind cluster.
+**Command:** `make -C osac-installer test SUITE=bmf-netbox PLATFORM=kind PROFILE=bmaas-netbox-ci NS=osac` from the repository root *(proposed — the suite exists; the TLS double is added with OSAC-9585)*. **Prerequisites:** the Kind cluster the installer provisions (`install-infra` with the `bmaas-netbox-ci` profile). **Dependencies:** real client construction path; the NetBox endpoint is a controlled double with a real TLS terminator.
 
 **Steps:** 1. Start the NetBox double serving TLS 1.3 → 2. Configure
 the NetBox client (endpoint, token, CA) → 3. Run an inventory sync
@@ -557,10 +558,8 @@ floor; no NetBox exception entry exists in `tls-policy.yaml`
 |-----------------|----------|------------|
 | — | medium | automated |
 
-**Suite:** the same BMF NetBox Kind suite (`SUITE=bmf-netbox`), the
-double reconfigured with `ssl-min-ver TLSv1.2`. **Command:**
-`make test SUITE=bmf-netbox` from the osac-installer directory
-*(proposed — lands with OSAC-9585)*.
+**Suite:** the same BMF NetBox Kind suite, the double reconfigured
+with `ssl-min-ver TLSv1.2`. **Command:** `make -C osac-installer test SUITE=bmf-netbox PLATFORM=kind PROFILE=bmaas-netbox-ci NS=osac` from the repository root *(proposed — lands with OSAC-9585)*.
 **Steps:** 1. Restart the NetBox double offering only TLS 1.2 → 2. Run
 the inventory sync
 **Expected:** The client refuses the handshake; the inventory sync
@@ -576,6 +575,7 @@ own evidence
 |-----------------|----------|------------|
 | — | critical | automated |
 
+**Suite/location:** the vmaas full-install workflow's existing sanity steps (JWT auth chain, API contract, SSAR) *proposed extension with OSAC-9589*. **Command:** the workflow's standard run from the repository root. **Prerequisites:** fresh vmaas full install with the floor enforced; a tenant with TLS 1.3-capable browser and CLI. **Status:** proposed (rides the existing sanity suite).
 **Steps:** 1. On a floor-enforced full install, complete browser sign-in via Keycloak (assert the redirected session reaches the UI with the tenant listed) → 2. Run `osac tenant list` with the tenant user's token and assert HTTP 200 with the tenant's name in the response body; retained evidence is the CLI's response record, not a smoke pass
 **Expected:** Browser sign-in completes; CLI login and API calls succeed with no TLS errors
 
