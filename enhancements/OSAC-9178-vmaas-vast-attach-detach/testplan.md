@@ -4,10 +4,10 @@
 
 - **Feature:** OSAC-9178 — Volume attachment management (design:
   `vmaas-vast-attach-detach`)
-- **Total test cases:** 31
+- **Total test cases:** 32
 - **Requirements covered:** 14 of 14 (all PRD user stories)
 - **Interface changes covered:** 6 of 6
-- **Counting:** the index lists 26 test cases. Four are parameterized (TC-USTU1-01, TC-USTA2-01, TC-USTA3-01, TC-USCIA3-01) and expand to 31 executed cases.
+- **Counting:** the index lists 27 test cases. Four are parameterized (TC-USTU1-01, TC-USTA2-01, TC-USTA3-01, TC-USCIA3-01) and expand to 32 executed cases.
 
 Requirements are the PRD user stories: US-TU-1…5 (Tenant User), US-TA-1…3
 (Tenant Admin), US-CIA-1…5 (Cloud Infrastructure Admin), US-CPA-1 (Cloud
@@ -29,7 +29,7 @@ record carries no attachment data.
 |---|---|---|---|---|---|---|
 | Unit, fulfillment | TC-USTA2-01, TC-USTA2-02, TC-USTA3-01, TC-GRAIL-01 through TC-GRAIL-05 (binding validation, OPA, guard rails) | fulfillment-service team | `ginkgo run --timeout 10m internal/...` (focused suites) | `fulfillment-service/` | fakes | proposed |
 | Unit, operator | TC-USCIA1-01 (controller and feedback projection) | osac-operator team | `make test` (envtest) | `osac-operator/` | envtest hub | proposed |
-| Contract, CSI | TC-USTU1-02, TC-USTU1-04, TC-USTU4-02 (volumeContext transport, publish idempotency, missing-node unpublish) | osac-csi-driver team | `make test` (CSI sanity) | `osac-csi-driver/` | fake vendor, fulfillment stub | proposed |
+| Contract, CSI | TC-USTU1-02, TC-USTU1-03, TC-USTU4-02 (volumeContext transport, publish idempotency, missing-node unpublish) | osac-csi-driver team | `make test` (CSI sanity) | `osac-csi-driver/` | fake vendor, fulfillment stub | proposed |
 | E2E, deployed | TC-USTU1-01 through TC-USCPA1-01 (all remaining cases) | Storage QE team | `pytest tests/e2e/storage/test_volume_attachments.py -v` (proposed file) | `tests/e2e/` | real Fulfillment, real CSI, real VAST array | proposed |
 
 The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisioning but not the CSI-to-mounted-workload attach path, so this plan adds `test_volume_attachments.py` to that directory. Prerequisites for the deployed tier are QG-02 and QG-03. No case uses a faked storage backend.
@@ -40,7 +40,7 @@ The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisi
 |----|----------|----|----------|
 | TC-USTU1-01 | VM with VAST-backed boot or data disk attaches through Fulfillment (parameterized) | IC-4 | critical |
 | TC-USTU1-02 | Repeated publish for the same volume and node is idempotent | IC-1 | high |
-| TC-USTU1-04 | CreateVolume stores tenant and project in the volumeContext | IC-4 | high |
+| TC-USTU1-03 | CreateVolume stores tenant and project in the volumeContext | IC-4 | high |
 | TC-USTU2-01 | Data written in the VM survives stop/start | IC-4 | critical |
 | TC-USTU3-01 | Stopping the VM unpublishes without data loss | IC-4 | critical |
 | TC-USTU4-01 | Deleting the VM leaves no binding behind | IC-4 | critical |
@@ -55,6 +55,7 @@ The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisi
 | TC-USCIA1-02 | Attach works with the vendor endpoint map removed | IC-5 | medium |
 | TC-USCIA2-01 | Induced failure surfaces on the binding, the caller and the VM | IC-1, IC-3 | high |
 | TC-USCIA2-02 | Binding state transitions are watchable | IC-3 | medium |
+| TC-USCIA2-03 | Induced detach failure surfaces on the binding and VM | IC-1, IC-3 | high |
 | TC-USCIA3-01 | Full flow works in both deployment topologies (parameterized) | IC-4 | critical |
 | TC-USCIA4-01 | Transient failures retry automatically and complete | IC-1 | high |
 | TC-USCIA5-01 | A second driver-role caller gets identical behavior | IC-1 | medium |
@@ -99,7 +100,7 @@ The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisi
 **Steps:** 1. Call `VolumeAttachments.Create` twice for the same volume and node with the same capability → 2. List the bindings for the volume
 **Expected:** The second Create returns the binding's current state with no error. The list shows exactly one live binding for the volume.
 
-#### TC-USTU1-04: CreateVolume stores tenant and project in the volumeContext
+#### TC-USTU1-03: CreateVolume stores tenant and project in the volumeContext
 
 | Interface Change | Priority | Automation |
 |-----------------|----------|------------|
@@ -263,6 +264,15 @@ The E2E file is proposed: the existing `tests/e2e/storage/` suites cover provisi
 **Steps:** 1. Watch the fulfillment event stream filtered to `volume_attachment` events (existing events API) → 2. Attach and then detach a disk
 **Expected:** Events for the PENDING, ATTACHING, READY and DELETING transitions arrive on the stream while the operations run.
 
+#### TC-USCIA2-03: Induced detach failure surfaces on the binding and VM
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-1, IC-3 | high | automated |
+
+**Steps:** 1. Start a VM with a VAST-backed disk (attach succeeds) → 2. Make the vendor controller unreachable → 3. Stop the VM → 4. Read the binding, the driver's result and the VM storage status → 5. Restore the vendor
+**Expected:** The binding stays in FAILED with a structured reason during step 4. The driver's poll returns the failure and the VM storage status shows it. After step 5, the retry converges the binding to archived.
+
 ### US-CIA-3: Same attach/detach behavior in both deployment topologies
 
 #### TC-USCIA3-01: Full flow works in both deployment topologies (parameterized)
@@ -391,12 +401,12 @@ All interface changes are exercised by test cases.
 
 | Metric | Count |
 |--------|-------|
-| Total test cases | 31 |
+| Total test cases | 32 |
 | Critical | 14 |
-| High | 11 |
+| High | 12 |
 | Medium | 6 |
 | Low | 0 |
-| Automated | 31 |
+| Automated | 32 |
 | Manual | 0 |
 | Requirements with test cases | 14 / 14 |
 | Interface changes with test cases | 6 / 6 |
