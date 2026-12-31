@@ -22,6 +22,14 @@ includes disks attached to running VMs. The backend must support both
 operations, and the snapshot class must use the `Delete` policy.
 [Clarify: R1.Q1] [User]
 
+In the VMaaS workflow planned under
+[OSAC-55](https://redhat.atlassian.net/browse/OSAC-55), Tenant Users request
+a snapshot of their VM or restore it from a snapshot through the OSAC API,
+CLI, or console. KubeVirt requests disk snapshots through Kubernetes
+`VolumeSnapshot` resources and replacement disks through persistent volume
+claims (PVCs) that reference those snapshots. Tenants need no direct access
+to the workload cluster for either operation. [User]
+
 OSAC manages each volume snapshot as a distinct storage resource and is the
 source of truth for its lifecycle and status. Deleting the source volume or
 its ComputeInstance alone leaves a ready snapshot available for recovery.
@@ -31,7 +39,7 @@ cleanup, removes the underlying storage snapshot. [User]
 ## Out of Scope
 
 - Whole-VM snapshot and restore orchestration, including VM power state and
-  whether KubeVirt reuses the original persistent volume claim (PVC) names.
+  whether KubeVirt reuses the original PVC names.
   [OSAC-55](https://redhat.atlassian.net/browse/OSAC-55) [Clarify: R1.Q2]
 - Standalone volume snapshot workflows through the OSAC public API and
   console. [OSAC-48](https://redhat.atlassian.net/browse/OSAC-48)
@@ -69,10 +77,13 @@ cleanup, removes the underlying storage snapshot. [User]
 
 **Success criteria on a VMaaS workload cluster**
 
-- **Recovery** — OSAC reports when a snapshot of a disk attached to a running
-  VM is ready to use. Data read from a replacement disk provisioned from that
-  snapshot matches the known data written and flushed to the source disk
-  before the snapshot. [Clarify: R1.Q1] [User]
+- **Recovery** — Test the storage path independently of whole-VM restore.
+  Write and flush known data to an OSAC CSI-backed disk attached to a
+  running VM. Create a Kubernetes `VolumeSnapshot` of the disk's PVC while
+  the VM keeps running. Once OSAC reports the snapshot as ready, create a
+  new PVC that references the `VolumeSnapshot` as its data source. Read
+  the replacement disk and verify that its contents match the data written
+  and flushed before the snapshot. [Clarify: R1.Q1] [User]
 - **Failure reporting** — If snapshot creation fails, OSAC records and reports
   the failure and its cause. [Clarify: R2.Q1] [User]
 - **Status propagation** — The OSAC CSI driver communicates snapshot status
@@ -103,16 +114,15 @@ cleanup, removes the underlying storage snapshot. [User]
 - OSAC-Storage coordinates shared snapshot support with the CaaS effort.
   VMaaS requires its own workload-cluster recovery check.
   [OSAC-4589](https://redhat.atlassian.net/browse/OSAC-4589)
-- In the whole-VM snapshot and restore workflow, KubeVirt requests disk
-  snapshots, tracks readiness and failures, and uses the snapshots to
-  provision replacement disks. It also relies on snapshot deletion for
-  cleanup. [OSAC-55](https://redhat.atlassian.net/browse/OSAC-55) [User]
+- KubeVirt relies on disk snapshot status to track readiness and failures
+  and on snapshot deletion for whole-VM cleanup.
+  [OSAC-55](https://redhat.atlassian.net/browse/OSAC-55) [User]
 
 ---
 
 ## Provenance
 
 Authored: respond @ prd 0.13.1 - 65f7773, workspace OSAC-9185-vmaas-disk-registration @ 7e81224f9
-Phases: draft, revise, revise, revise, revise, respond, respond
+Phases: draft, revise, revise, revise, revise, respond, respond, respond
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"prd","workflow_version":"0.13.1","ai_workflows":"65f7773","source_repo":"7e81224f9","source_repo_branch":"OSAC-9185-vmaas-disk-registration","commits_behind_main":0,"commits_ahead_main":897,"main_ref":"main","phases":["draft","revise","revise","revise","revise","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":false,"origin_untracked":false} -->
