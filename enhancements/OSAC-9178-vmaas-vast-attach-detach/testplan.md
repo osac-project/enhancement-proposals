@@ -4,9 +4,10 @@
 
 - **Feature:** OSAC-9178 — Volume attachment management (design:
   `vmaas-vast-attach-detach`)
-- **Total test cases:** 24
+- **Total test cases:** 25
 - **Requirements covered:** 14 of 14 (all PRD user stories)
 - **Interface changes covered:** 6 of 6
+- **Counting:** the index lists 20 test cases. Four are parameterized (TC-USTU1-01, TC-USTA2-01, TC-USTA3-01, TC-USCIA3-01) and expand to 25 executed cases.
 
 Requirements are the PRD user stories: US-TU-1…5 (Tenant User), US-TA-1…3
 (Tenant Admin), US-CIA-1…5 (Cloud Infrastructure Admin), US-CPA-1 (Cloud
@@ -19,6 +20,18 @@ record carries no attachment data.
 
 - [Acceptance scenarios](#test-case-index)
 - [Qualification gates](#qualification-gates) — environment and evidence prerequisites
+- [Validation grounding](#validation-grounding) — per-tier owners, suites and commands
+
+## Validation Grounding
+
+| Tier | Cases | Owner | Suite and command | Directory | Dependencies | Status |
+|---|---|---|---|---|---|---|
+| Unit, fulfillment | binding validation, OPA allow and deny, reconciler projection | fulfillment-service team | `make test` | `fulfillment-service/` | fakes | proposed |
+| Unit, operator | attachment and feedback controllers | osac-operator team | `make test` (envtest) | `osac-operator/` | envtest hub | proposed |
+| Contract, CSI | TC-USTU1-02, publish and unpublish against a fulfillment stub | osac-csi-driver team | `make test` (CSI sanity) | `osac-csi-driver/` | fake vendor, fulfillment stub | proposed |
+| E2E, deployed | all other cases | Storage QE team | `tests/e2e/` suite on the deployed cluster | `tests/e2e/` | real Fulfillment, real CSI, real VAST array | proposed |
+
+Prerequisites for the deployed tier are QG-02 and QG-03. No case uses a faked storage backend.
 
 ## Test Case Index
 
@@ -34,6 +47,7 @@ record carries no attachment data.
 | TC-USTU5-02 | Volume deletion while a binding is live is rejected | IC-6 | high |
 | TC-USTA1-01 | Normal VM workflow uses the VAST tier without extra configuration | IC-4 | medium |
 | TC-USTA2-01 | Cross-tenant or cross-project publish is refused (parameterized) | IC-1 | critical |
+| TC-USTA2-02 | Publish to a foreign node is refused | IC-1 | critical |
 | TC-USTA3-01 | Attachment permissions: reads inherit, mutations driver-only (parameterized) | IC-1 | high |
 | TC-USCIA1-01 | Attach is coordinated through the hub binding | IC-2 | critical |
 | TC-USCIA1-02 | Attach works with the vendor endpoint map removed | IC-5 | medium |
@@ -46,12 +60,12 @@ record carries no attachment data.
 
 ## Test Cases
 
-### US-TU-1: VM attaches VAST-backed disks when it starts; each disk provisions exactly once
+### US-TU-1: VM attaches VAST-backed disks when it starts, and each disk provisions exactly once
 
 ##### Shared Preconditions
 
-- One deployed VMaaS workload cluster with a real VAST block tier; OSAC
-  CSI driver and backend components installed
+- One deployed VMaaS workload cluster with a real VAST block tier, with the
+  OSAC CSI driver and backend components installed
 - A tenant with a configured VAST block storage tier
 - NVMe driver and `nvme-cli` on all workload-cluster nodes
 
@@ -61,7 +75,7 @@ record carries no attachment data.
 |-----------------|----------|------------|
 | IC-4 | critical | automated |
 
-**Steps:** 1. Create a VM whose `{disk}` uses the VAST block tier → 2. Wait for Running → 3. Read the binding with `VolumeAttachments.Get`
+**Steps:** 1. Create a VM with a VAST-backed disk of the parameterized type → 2. Wait for Running → 3. Read the binding with `VolumeAttachments.Get`
 **Expected:**
 
 | Parameter | Expected Result |
@@ -100,7 +114,7 @@ record carries no attachment data.
 **Steps:** 1. Stop the VM → 2. List the bindings for the volume → 3. Restart the VM and read the marker file
 **Expected:** After step 2, no live binding remains for the volume. After step 3, a new binding reaches READY and the data is intact.
 
-### US-TU-4: Deleting the VM unpublishes; attachment state never outlives the VM
+### US-TU-4: Deleting the VM unpublishes, and attachment state never outlives the VM
 
 #### TC-USTU4-01: Deleting the VM leaves no binding behind
 
@@ -159,13 +173,22 @@ record carries no attachment data.
 |-----------------|----------|------------|
 | IC-1 | critical | automated |
 
-**Steps:** 1. Using tenant A's identity, call `VolumeAttachments.Create` targeting `{target}`
+**Steps:** 1. Using tenant A's identity, call `VolumeAttachments.Create` targeting the parameterized target
 **Expected:**
 
 | Parameter | Expected Result |
 |-----------|-----------------|
 | a volume of tenant B | `NotFound`. Tenant B's volume keeps no new binding. |
 | a volume of tenant A in another project | `PermissionDenied` (or the same refusal code the volume API returns today). No binding is created. |
+
+#### TC-USTA2-02: Publish to a foreign node is refused
+
+| Interface Change | Priority | Automation |
+|-----------------|----------|------------|
+| IC-1 | critical | automated |
+
+**Steps:** 1. Using tenant A's driver identity, call `VolumeAttachments.Create` naming a node that belongs to tenant B
+**Expected:** The call is refused with `NotFound`. No binding is created.
 
 ### US-TA-3: Attach and detach follow volume permissions
 
@@ -175,7 +198,7 @@ record carries no attachment data.
 |-----------------|----------|------------|
 | IC-1 | high | automated |
 
-**Steps:** 1. Call `VolumeAttachments.{operation}` with the `{identity}`
+**Steps:** 1. Call the binding operations with each parameterized identity
 **Expected:**
 
 | Parameter | Expected Result |
@@ -221,7 +244,7 @@ record carries no attachment data.
 |-----------------|----------|------------|
 | IC-3 | medium | automated |
 
-**Steps:** 1. Start `osac get volumeattachments --watch` → 2. Attach and then detach a disk
+**Steps:** 1. Watch the fulfillment event stream filtered to `volume_attachment` events (existing events API) → 2. Attach and then detach a disk
 **Expected:** Events for the PENDING, ATTACHING, READY and DELETING transitions arrive on the stream while the operations run.
 
 ### US-CIA-3: Same attach/detach behavior in both deployment topologies
@@ -232,7 +255,7 @@ record carries no attachment data.
 |-----------------|----------|------------|
 | IC-4 | critical | automated |
 
-**Steps:** 1. Deploy the driver on `{topology}` → 2. Run the cycle of TC-USTU1-01, TC-USTU2-01, TC-USTU3-01 and TC-USTU4-01
+**Steps:** 1. Deploy the driver on the parameterized topology → 2. Run the cycle of TC-USTU1-01, TC-USTU2-01, TC-USTU3-01 and TC-USTU4-01
 **Expected:**
 
 | Parameter | Expected Result |
@@ -302,12 +325,12 @@ All interface changes are exercised by test cases.
 
 | Metric | Count |
 |--------|-------|
-| Total test cases | 24 |
-| Critical | 11 |
+| Total test cases | 25 |
+| Critical | 12 |
 | High | 8 |
 | Medium | 5 |
 | Low | 0 |
-| Automated | 23 |
+| Automated | 25 |
 | Manual | 0 |
 | Requirements with test cases | 14 / 14 |
 | Interface changes with test cases | 6 / 6 |
