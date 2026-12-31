@@ -83,13 +83,13 @@ does not satisfy the row, and a routed guest check (not just same-subnet L2) is 
 |-----------------|----------|------------|
 | IC-3 | medium | automated |
 
-**Steps:** 1. Create a `StorageEndpointSet` whose subnet is outside the provider-verified storage range
-→ 2. Repeat with a canonical VIP outside its subnet and with a VIP equal to its gateway → 3. Race two
-`StorageEndpointSet` creates with overlapping prefix or addresses, using different VIPs → 4. Create a
-valid set and attach it, then attempt to attach the same set to another VirtualNetwork and attempt an
-unauthorized tenant claim → 5. Retry the successful set and attachment create or reconciliation.
+**Steps:** 1. Create a `StorageEndpointSet` with a non-canonical IPv4 CIDR → 2. Repeat with a canonical
+VIP outside its subnet and with a VIP equal to its gateway → 3. Race two `StorageEndpointSet` creates
+with overlapping prefix or addresses, using different VIPs → 4. Create a valid set and attach it, then
+attempt to attach the same set to another VirtualNetwork and attempt an unauthorized tenant claim →
+5. Retry the successful set and attachment create or reconciliation.
 
-**Expected:** Steps 1–2 are rejected before any attachment or tenant path, naming the invalid range,
+**Expected:** Steps 1–2 are rejected before any attachment or tenant path, naming the invalid CIDR,
 VIP or gateway conflict; a gateway-clashing set never becomes Ready. In step 3 exactly one overlapping
 set reserves space and fabric allocation; the other is rejected, naming the overlap, with no duplicate
 VLAN or CIDR. Step 4 rejects the second and unauthorized attachments before an attachment job starts and
@@ -109,14 +109,15 @@ CIDRs remain allowed.
 and workloads with the same address `10.200.8.11` → 2. Prepare a distinct endpoint set on its own
 storage VLAN and gateway and attach it to each tenant's VirtualNetwork → 3. From A's workload, connect
 to A's endpoint and then to B's endpoint, inspecting replies at A's storage gateway → 4. Repeat from B,
-inspecting B's storage gateway → 5. Repeat A's attempt to B's endpoint through A's ordinary default
-route with a NATGateway present on A's VirtualNetwork → 6. While both tenants have active connections,
-trigger an array failover and repeat steps 3, 4 and 5.
+inspecting B's storage gateway → 5. From A's workload, attempt both A's and B's storage endpoints through
+A's ordinary default route with a NATGateway present on A's VirtualNetwork, and repeat from B → 6. While
+both tenants have active connections, trigger an array failover and repeat steps 3 through 5.
 
 **Expected:** Steps 3 and 4 reach only the tenant's own endpoint; replies return natively on that
 tenant's storage VLAN and gateway even though both source addresses are identical, while the other
-endpoint does not answer (timeout or reset). Step 5 also does not answer, and the array never observes
-A's NAT address for B's endpoint. No route from shared tenant egress reaches either endpoint.
+endpoint does not answer (timeout or reset). All four attempts in step 5 fail, and neither tenant's NAT
+address reaches either endpoint; verify the probes use the default egress rather than the authorized
+storage routes. No route from shared tenant egress reaches either endpoint.
 Separately, B reaches B's own endpoint and reads its test data but cannot read A's test data through
 B's endpoint, which checks the data-serving boundary rather than reachability alone. After the
 failover in step 6, each tenant's traffic still returns natively on its own storage VLAN and gateway;
@@ -152,22 +153,27 @@ either endpoint. Live migration is a separate case, not covered by reattach.
 | IC-2 | high | automated |
 
 **Steps:** 1. Start continuous I/O for tenants A and B, each with an authorized attachment → 2. Delete
-A's `StorageAttachment` → 3. Observe A's attachment and B's I/O while A's tracked dependents are
-removed → 4. Verify A's endpoints become unreachable, B's I/O and a new B mount continue, and A's set
-retains its VLAN and gateway reservation; attempt to delete A's `StorageEndpointSet` while A's
-attachment is still detaching → 5. After detachment completes, delete the set and observe its network
-allocation released → 6. On a separate VirtualNetwork with an attachment, delete the VirtualNetwork and
-observe the attachment finish before the routing domain is removed → 7. In component integration, stall
+A's `StorageAttachment` → 3. While A's attachment reports `Deleting`, attempt a new authorized
+attachment for the same set → 4. Observe A's attachment and B's I/O while A's tracked dependents are
+removed; after cleanup completes, retry the new attachment → 5. Verify A's endpoints become unreachable,
+B's I/O and a new B mount continue, and the new attachment reuses A's set VLAN and gateway without a
+second reservation; delete that replacement and attempt to delete A's `StorageEndpointSet` while the
+replacement is detaching → 6. After detachment completes, delete that set and observe its network
+allocation released → 7. On a separate VirtualNetwork with an attachment, delete the VirtualNetwork and
+observe the attachment finish before the routing domain is removed → 8. In component integration, stall
 an attachment apply, accept its delete, release the apply and verify no late write restores the path.
 
 **Expected:** Step 2 is accepted and reports `Deleting`; new references to A's attachment are refused
 and the path stays for tracked users until they are gone, then revokes automatically without a second
-delete. Direct, untracked NFS mounts may stop when the path is revoked. Step 4's set deletion is
-rejected while the attachment exists or is detaching, and the set keeps its reservation after detach.
-Step 5 releases the VLAN and gateway only after networking cleanup; provider array cleanup is separate.
-In step 6 the VirtualNetwork delete waits for its attachment cleanup and leaves the provider-owned set.
-Step 7 accepts the delete and completes cleanup only once the stalled apply can no longer change the
-fabric, leaving the path removed. Other tenants' I/O is unaffected throughout.
+delete. Direct, untracked NFS mounts may stop when the path is revoked. Step 3's new attachment is
+rejected before an apply job starts because the set remains claimed while `Deleting`. After step 4
+cleanup completes, retrying the new attachment succeeds and reuses the set's VLAN and gateway without
+another reservation. In step 5 set deletion is rejected while the replacement is detaching; the set
+keeps its reservation after detach. Step 6 releases the VLAN and gateway only after networking cleanup;
+provider array cleanup is separate. In step 7 the VirtualNetwork delete waits for its attachment
+cleanup and leaves the provider-owned set. Step 8 accepts the delete and completes cleanup only once
+the stalled apply can no longer change the fabric, leaving the path removed. Other tenants' I/O is
+unaffected throughout.
 
 #### TC-R2-04: A `StorageAttachment` is immutable
 
@@ -232,12 +238,12 @@ storage-network-not-ready message. The tenant's `StorageReady`, `StorageBackendR
 
 **Steps:** 1. From a VM guest, a CaaS pod and a BM host, attempt a TCP connection to the array
 management address and port → 2. Repeat through each workload's ordinary egress with a NATGateway →
-3. While a tenant attachment is created and then deleted, confirm a trusted provider controller still
-reaches the management API.
+3. Provision storage through the trusted hub CSI controller and observe successful management API
+access; then create and delete a tenant attachment and repeat the hub check.
 
 **Expected:** Steps 1 and 2 time out or are refused; no tenant path, including egress, reaches the
-management address. Step 3 shows trusted management access unaffected by the tenant attachment
-lifecycle.
+management address. Step 3 succeeds: the hub controller provisions storage and keeps management access
+throughout the tenant attachment lifecycle.
 
 #### TC-R4-02: Shared management endpoint operations stay tenant-scoped
 

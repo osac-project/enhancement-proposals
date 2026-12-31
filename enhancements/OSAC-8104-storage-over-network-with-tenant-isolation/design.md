@@ -3,7 +3,7 @@ title: storage-over-network-with-tenant-isolation
 authors:
   - yonibettan@redhat.com
 creation-date: 2026-12-14
-last-updated: 2026-12-29
+last-updated: 2026-12-31
 tracking-link:
   - https://redhat.atlassian.net/browse/OSAC-8107
   - https://redhat.atlassian.net/browse/OSAC-8104
@@ -39,8 +39,9 @@ prepares sets in advance; runtime disk and share creation reuses an existing set
 a new set, VLAN, gateway or VIP. The Tenant Admin attaches an authorized set to one working
 VirtualNetwork; Networking uses its existing routing domain, reaches only assigned VIPs and returns
 traffic natively on the set's segment and gateway without ordinary-egress fallback, a port allowlist,
-SecurityGroup dependency or shared-egress route. One set has at most one active attachment; array-side
-addresses are disjoint.
+SecurityGroup dependency or shared-egress route. A set has at most one attachment at a time; a
+`Deleting` attachment keeps the set claimed until fabric cleanup completes. Array-side addresses are
+disjoint.
 
 An internal storage-provider abstraction puts backend array preparation behind one interface, with VAST
 tagged VIP pools and NetApp separate SVM routing contexts. The provider uses the allocated VLAN and
@@ -69,8 +70,9 @@ storage VLAN path for a qualified backend.
 
 - **BMaaS.** One tenant NIC; traffic leaves the Subnet through the routing domain admitting only attached
   endpoints, and replies return there. No management. [Locked: D4]
-- **CaaS.** A trusted controller calls the array API for the tenant; the worker's CSI node plugin
-  opens the data connection through its tenant VirtualNetwork. [Locked: D4, D9]
+- **CaaS.** A trusted hub CSI controller calls the array API on the provider network for the tenant;
+  the worker's CSI node plugin opens the data connection through its tenant VirtualNetwork.
+  [Locked: D4, D9]
 - **VMaaS, guest storage.** A guest NFS mount uses the VM's vNIC and VirtualNetwork; the Fabric
   Manager advertises the route into the VM-hosting cluster's domain over existing EVPN peering.
   [Locked: D1]
@@ -85,8 +87,9 @@ storage VLAN path for a qualified backend.
 ### Roles and Handoff
 
 - **Cloud Infrastructure Admin** reserves storage space in provider IPAM, lists it in
-  `global.networking.excludedIpv4Cidrs`, supplies backend data uplinks and tag ranges, and scopes
-  provider management.
+  `global.networking.excludedIpv4Cidrs`, supplies backend data uplinks and tag ranges, scopes
+  provider management, and makes the array management API reachable only from the hub's provider
+  network (its default VLAN or provisioning network), never from tenant networks.
 - **Cloud Provider Admin** registers backends/tiers, creates unassigned `StorageEndpointSet`s with exact
   subnet and VIPs in advance, configures/verifies the array from allocated VLAN/gateway, and makes each
   set available. Runtime disk or share creation reuses a set; it does not allocate another set, VLAN,
@@ -105,11 +108,11 @@ Entitlement is enforced before attachment, and the tenant guide explains the wor
 
 ### Guard Rails
 
-1. Canonical CIDR/VIPs inside provider-verified storage space; the supplied subnet is accepted unchanged, VIPs are inside it and not its gateway; `excludedIpv4Cidrs` excludes, not allocates.
-2. Active sets' array-side prefixes/addresses never overlap, even within a tenant; validation and reservation are atomic; one set has at most one active attachment.
+1. Canonical CIDR/VIPs; the provider supplies a storage-only subnet containing only the set's listed data VIPs and gateway, accepted unchanged; VIPs are inside it and not its gateway; `excludedIpv4Cidrs` excludes tenant allocation, not a storage allowlist.
+2. Array-side prefixes/addresses of active sets never overlap, even within a tenant; validation and reservation are atomic. A set has at most one attachment at a time; a `Deleting` attachment keeps it claimed until fabric cleanup finishes and the attachment is gone.
 3. Scope is tenant, VirtualNetwork and attachment identity, never source CIDR alone; traffic returns on the set's segment and gateway, and only a qualified backend is enabled.
 4. Reachability stops at assigned data addresses; no tenant path reaches management, including egress.
-5. Shared tenant egress has no route to storage and providers must not add one.
+5. Shared tenant egress has no route to isolated storage ranges; the provider installation keeps phase-1 NAT-to-storage routing away from them.
 6. Attachment immutable; replacing it recreates it only, never the VirtualNetwork or NIC; a set cannot be deleted while attached.
 7. One set's or attachment's failure or revocation changes no other path or connection.
 8. Only the selected attachment's readiness gates provisioning; Storage/CSI binds disk sessions to the
@@ -121,8 +124,8 @@ Entitlement is enforced before attachment, and the tenant guide explains the wor
 | Interface | Change | Permissions |
 |---|---|---|
 | IC-1 · Endpoint entitlement | Relied on, not added here. Identifies which prepared sets a tenant may attach to which VirtualNetwork with a stable identity; Storage or the provider decides, and Fulfillment enforces it before attachment creation. | Storage/provider admins; Fulfillment. |
-| IC-2 · Private `StorageEndpointSet` and `StorageAttachment`, projected hub CRs, `prepare_storage_endpoint_set` / `release_storage_endpoint_set`, `apply_storage_attachment` / `delete_storage_attachment`, `storage_isolation` | Added. At most one attachment per set; only Networking controllers reconcile and report status; Fulfillment persists and projects; NetworkClass derives the capability. | Operator dispatches; Cloud Infrastructure Admin configures the manager. |
-| IC-3 · Endpoint validation | Changed; rejects non-canonical CIDR/VIPs, subnet outside provider-verified storage, VIP outside subnet or at gateway, overlapping active sets, or unauthorized attachment before fabric work. Set creation has no tenant/VN; manager allocates VLAN/gateway for supplied CIDR, never another. | Provider/Fulfillment admission. |
+| IC-2 · Private `StorageEndpointSet` and `StorageAttachment`, projected hub CRs, `prepare_storage_endpoint_set` / `release_storage_endpoint_set`, `apply_storage_attachment` / `delete_storage_attachment`, `storage_isolation` | Added. A set has at most one attachment; a `Deleting` attachment keeps it claimed until fabric cleanup completes; only Networking controllers reconcile and report status; Fulfillment persists and projects; NetworkClass derives the capability. | Operator dispatches; Cloud Infrastructure Admin configures the manager. |
+| IC-3 · Endpoint validation | Changed; rejects non-canonical CIDR/VIPs, VIP outside subnet or at gateway, overlapping active sets, or unauthorized attachment before fabric work. Set creation has no tenant/VN; manager allocates VLAN/gateway for supplied CIDR, never another. `excludedIpv4Cidrs` excludes tenant allocation, not a storage allowlist; the provider supplies a storage-only subnet containing only listed data VIPs and gateway. | Provider/Fulfillment admission. |
 | IC-4 · Readiness and provisioning gate | Added. Provisioning waits while the exact selected `StorageAttachment` status for its tier, backend and VirtualNetwork is not ready; a PVC may stay pending. Existing storage-setup conditions remain unchanged; no tenant-wide view. | Existing storage readers; tenant-safe reasons only. |
 | IC-5 · Data-session binding for managed disks | Changed; Storage/CSI binds a managed-disk session to the selected attachment's isolated worker context; Networking supplies the fabric path and does not create the worker context. Selection/handoff, worker-context readiness and session cleanup remain open. | Internal; `osac.backend`/`osac.protocol` routing unchanged. |
 
@@ -180,11 +183,11 @@ OSAC-8104 requires tenant isolation **at the network level**; tenants may share 
 an array rule keyed on address or credentials cannot separate them once both reach an endpoint. Array
 authorization protects data but cannot restore a missing network boundary. Storage or the provider
 decides which set a tenant may attach to a VirtualNetwork; Fulfillment enforces entitlement before
-attachment, then Networking limits reachability and shared egress. Storage ensures assigned endpoints
-serve only the intended tenant and no tenant endpoint serves management; the provider keeps management
-separate. Current VAST, Pure and NetApp profiles may keep management credentials and endpoint on the
-target cluster; moving them to the trusted provider side is a Storage-owned dependency, not work claimed
-here. [Locked: D4, D9]
+attachment, then Networking limits reachability and shared egress. The provider admin makes the array
+management API reachable only from the hub's provider network (its default VLAN or provisioning
+network), never from tenant networks or ordinary egress; CSI controllers run on the hub network and
+worker node plugins use only data endpoints. Storage ensures assigned data endpoints serve only the
+intended tenant. [Locked: D4, D9]
 
 ## Scale
 
@@ -207,9 +210,12 @@ and there is no phase-1 tenant migration. [Locked: D8] [D16]
 
 The storage address space reuses `global.networking.excludedIpv4Cidrs`, which keeps tenant
 VirtualNetworks out of it and does not allocate subnets; no pool API or VirtualNetwork flag is added.
-Non-secret Fabric Manager settings for array data uplinks and allowed tag ranges use the existing
-manager channel, and tiers and templates are unchanged. Provider/Fulfillment validates the supplied
-CIDR against configured storage ranges. Prerequisites and verification are in the installation, tenant
+It is not a storage allowlist: the provider admin supplies a storage-only subnet containing only the
+listed data VIPs and gateway (no management or replication interfaces), keeps isolated storage ranges
+out of ordinary tenant egress, and makes the array management API reachable only from the hub's
+provider network. Phase-1 NAT-to-storage routing does not apply to isolated storage ranges. Non-secret
+Fabric Manager settings for array data uplinks and allowed tag ranges use the existing manager channel,
+and tiers and templates are unchanged. Prerequisites and verification are in the installation, tenant
 and fabric-manager guides. [PRD: R7]
 
 ## Implementation
@@ -236,7 +242,7 @@ from the manager. Input is stored once and reused.
 | `prepare_storage_endpoint_set` | Reserve a free array-facing VLAN and gateway for the supplied subnet, record and return them by set ID; reruns reuse them and never choose another CIDR. No array setup or tenant path; gateway may activate on attach. |
 | `release_storage_endpoint_set` | Remove only state owned by that set ID and release its VLAN/gateway after attachment cleanup; absent succeeds, failures retry. Provider array cleanup is separate. |
 | `apply_storage_attachment` | Connect the set to the VirtualNetwork's existing routing domain and configure its gateway and both paths to the exact VIPs on every eligible data uplink; leave management and ordinary egress untouched. Rerun completes partial work without reallocating or restoring deleted state; success means configured, not I/O observed. |
-| `delete_storage_attachment` | After deletion is accepted, stop applies and wait until outstanding work cannot change the fabric; remove only attachment paths and disconnect the gateway, keeping set reservation. Absent succeeds; failures retry; no late apply restores the path. |
+| `delete_storage_attachment` | After deletion is accepted, stop applies and wait until outstanding work cannot change the fabric; remove only attachment paths and disconnect the gateway, keeping set reservation and claim until cleanup completes. Absent succeeds; failures retry; no late apply restores the path. |
 
 ### Failure Handling and Recovery
 
@@ -261,8 +267,9 @@ from the manager. Input is stored once and reused.
 ## Validation Strategy
 
 Unit: endpoint-set and attachment validation (canonical CIDR/VIPs, provider storage-range check, gateway
-conflict, atomic overlap reservation and idempotent retries, entitlement and one active attachment,
-delete winning over apply), capability derivation, readiness projection, gate selection. Component
+conflict, atomic overlap reservation and idempotent retries, entitlement and one attachment with the
+`Deleting` claim held, delete winning over apply), capability derivation, readiness projection, gate
+selection. Component
 integration: prepare/release a set, attach/detach a path, VirtualNetwork delete ordering, drain, revoke,
 and task contract by stable ID. Contract: task input/result goldens, AAP role, wire compatibility. E2E
 on real backends: nine combinations and coexistence, overlapping CIDRs and identical client addresses
@@ -301,8 +308,8 @@ None.
 ## Provenance
 
 Authored: draft @ design 0.14.0 - 70405a6, workspace main @ 0f8cf13cd
-Final: respond @ design 0.14.0 - 70405a6, workspace caas-agentless-ci @ 644f6d034
+Final: respond @ design 0.14.0 - 70405a6, workspace caas-agentless-smoke @ 6b437be70
 
 > Context changed between draft and respond.
 
-<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.14.0","ai_workflows":"70405a6","source_repo":"644f6d034","source_repo_branch":"caas-agentless-ci","commits_behind_main":0,"commits_ahead_main":341,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
+<!-- ai-workflow-provenance:{"schema_version":1,"provenance_kind":"session","workflow":"design","workflow_version":"0.14.0","ai_workflows":"70405a6","source_repo":"6b437be70","source_repo_branch":"caas-agentless-smoke","commits_behind_main":0,"commits_ahead_main":342,"main_ref":"main","phases":["draft","revise","revise","revise","revise","revise","revise","revise","revise","revise","respond","respond","respond","respond","respond","respond"],"authoring_modes":["skill"],"context_changed":true,"origin_untracked":false} -->
